@@ -1,17 +1,15 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import { UI_COPY, type FlowFilter, type Lang } from "../content/guideCopy";
-import { GoalBanner, NextStepBar } from "./GuideBanner";
-import { FlowBadge, FrogSprite, KeycapIcon } from "./PixelSprites";
+import { UI_COPY, type Lang } from "../content/guideCopy";
+import { SectionNextLink } from "./GuidePrimitives";
+import { FrogSprite, KeycapIcon } from "./PixelSprites";
 
 export interface ShowdownAndCheatSheetProps {
   lang: Lang;
-  filter: FlowFilter;
 }
 
 export function ShowdownAndCheatSheet({
   lang,
-  filter,
 }: ShowdownAndCheatSheetProps): JSX.Element {
   const [secondsLeft, setSecondsLeft] = useState(30);
   const [running, setRunning] = useState(false);
@@ -41,150 +39,136 @@ export function ShowdownAndCheatSheet({
       <section id="sec-showdown" class="stone-panel">
         <div class="stone-panel-header">
           <div>
-            <p class="panel-eyebrow">06 · 30-SECOND SWAP & WRAP-UP</p>
+            <p class="panel-eyebrow">04 · 30-SECOND SWAP &amp; WRAP-UP</p>
             <h2>{showCopy.title}</h2>
           </div>
-          <div class="header-pills-row">
-            <span class="header-pill">00:{String(secondsLeft).padStart(2, "0")}</span>
-            <FlowBadge requirement="required" lang={lang} />
-          </div>
+          <span class="header-pill">00:{String(secondsLeft).padStart(2, "0")}</span>
         </div>
 
         <div class="panel-body">
-          <GoalBanner lang={lang} text={showCopy.goal} />
-          <p class="section-lead">{showCopy.desc}</p>
+          <p class="section-subtitle">{showCopy.subtitle}</p>
 
           <div class="two-col-grid">
-            <div class="sub-card">
-              <div class="sub-card-head-row">
-                <h3 class="sub-card-title">{showCopy.timerTitle}</h3>
-                <FlowBadge requirement="required" lang={lang} />
-              </div>
+            <div class="clean-card showdown-card">
+              <h3 class="sub-card-title">{showCopy.timerTitle}</h3>
 
-              <div class="showdown-sim-box">
-                <div class="showdown-frog-banner">
-                  <FrogSprite size="md" label="Frog challenger" />
-                  <div class="showdown-dpad-mini">
+              <div class="showdown-frog-strip">
+                <FrogSprite size="md" label="Frog challenger" />
+                <div class="key-cluster">
+                  <div class="dpad-grid" aria-label="Arrow keys">
+                    <span />
                     <KeycapIcon name="arrow-up" alt="Up" />
-                    <KeycapIcon name="arrow-down" alt="Down" />
+                    <span />
                     <KeycapIcon name="arrow-left" alt="Left" />
+                    <KeycapIcon name="arrow-down" alt="Down" />
                     <KeycapIcon name="arrow-right" alt="Right" />
+                  </div>
+                  <div class="restart-key-box">
                     <KeycapIcon name="r" alt="R" />
+                    <span>Restart</span>
                   </div>
                 </div>
-
-                <p class="showdown-controls-line">{showCopy.frogControlsTitle}</p>
-
-                <div class="countdown-bar-track" aria-label="30 second timer preview">
-                  <div
-                    class={`countdown-bar-fill${secondsLeft <= 8 ? " is-low" : ""}`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-
-                <div class="countdown-controls">
-                  <span class="clock-pill clock-pill--urgent">
-                    TIME 00:{String(secondsLeft).padStart(2, "0")}
-                  </span>
-                  <button
-                    type="button"
-                    class="pixel-btn pixel-btn--play"
-                    onClick={() => {
-                      if (secondsLeft === 0) setSecondsLeft(30);
-                      setRunning((r) => !r);
-                    }}
-                  >
-                    {running ? showCopy.timerPause : showCopy.timerStart}
-                  </button>
-                  <button
-                    type="button"
-                    class="pixel-btn pixel-btn--secondary"
-                    onClick={() => {
-                      setRunning(false);
-                      setSecondsLeft(30);
-                    }}
-                  >
-                    {showCopy.timerReset}
-                  </button>
-                </div>
-
-                <p class="lab-col-note">{showCopy.timerNote}</p>
               </div>
+
+              <div class="countdown-bar-track" aria-label="30 second timer preview">
+                <div
+                  class={`countdown-bar-fill${secondsLeft <= 8 ? " is-low" : ""}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+
+              <div class="countdown-controls">
+                <span class="clock-pill clock-pill--urgent">
+                  TIME 00:{String(secondsLeft).padStart(2, "0")}
+                </span>
+                <button
+                  type="button"
+                  class="pixel-btn pixel-btn--play"
+                  onClick={() => {
+                    if (secondsLeft === 0) setSecondsLeft(30);
+                    setRunning((r) => !r);
+                  }}
+                >
+                  {running ? showCopy.timerPause : showCopy.timerStart}
+                </button>
+                <button
+                  type="button"
+                  class="pixel-btn pixel-btn--secondary"
+                  onClick={() => {
+                    setRunning(false);
+                    setSecondsLeft(30);
+                  }}
+                >
+                  {showCopy.timerReset}
+                </button>
+              </div>
+
+              <p class="lab-col-note">{showCopy.timerNote}</p>
             </div>
 
-            <div class="sub-card">
-              <div class="sub-card-head-row">
-                <h3 class="sub-card-title">{showCopy.resultTitle}</h3>
-                <FlowBadge requirement="required" lang={lang} />
-              </div>
+            <div class="clean-card showdown-card">
+              <h3 class="sub-card-title">{showCopy.resultTitle}</h3>
 
               <div class="results-mockup-grid">
-                <div class="result-col-card result-col-card--win">
-                  <span class="result-col-tag">{showCopy.resultLeftTag}</span>
+                <div class="result-col-item result-col-item--win">
+                  <div class="result-col-head">
+                    <span class="result-col-tag">{showCopy.resultLeftTag}</span>
+                    <span class="result-status-pill result-status-pill--win">
+                      {showCopy.resultLeftBadge}
+                    </span>
+                  </div>
                   <strong class="result-stat">{showCopy.resultSolved}</strong>
                   <p class="result-note">{showCopy.resultNoteLeft}</p>
                 </div>
-                <div class="result-col-card result-col-card--timeout">
-                  <span class="result-col-tag">{showCopy.resultRightTag}</span>
+                <div class="result-col-item result-col-item--timeout">
+                  <div class="result-col-head">
+                    <span class="result-col-tag">{showCopy.resultRightTag}</span>
+                    <span class="result-status-pill result-status-pill--timeout">
+                      {showCopy.resultRightBadge}
+                    </span>
+                  </div>
                   <strong class="result-stat">{showCopy.resultTimedOut}</strong>
                   <p class="result-note">{showCopy.resultNoteRight}</p>
                 </div>
               </div>
 
-              <div class="finish-step-card finish-step-card--required">
-                <div class="mini-rule-head">
-                  <strong>{showCopy.wrapupTitle}</strong>
-                  <FlowBadge requirement="required" lang={lang} />
-                </div>
-                <p>{showCopy.wrapupBody}</p>
-              </div>
+              <p class="wrapup-highlight-line">{showCopy.wrapupText}</p>
             </div>
           </div>
-          <NextStepBar
-            summary={showCopy.nextSummary}
-            buttonLabel={showCopy.nextBtn}
-            targetHref="#sec-cheatsheet"
-          />
+
+          <SectionNextLink label={showCopy.nextLink} href="#sec-cheatsheet" />
         </div>
       </section>
 
       <section id="sec-cheatsheet" class="stone-panel">
         <div class="stone-panel-header">
           <div>
-            <p class="panel-eyebrow">07 · REQUIRED VS OPTIONAL CHEAT SHEET</p>
+            <p class="panel-eyebrow">05 · QUICK CHEAT SHEET</p>
             <h2>{cheatCopy.title}</h2>
           </div>
         </div>
 
         <div class="panel-body">
-          <div class="two-col-grid">
-            {filter !== "optional" ? (
-              <div class="sub-card cheat-card cheat-card--required">
-                <div class="sub-card-head-row">
-                  <h3 class="sub-card-title">{cheatCopy.requiredTitle}</h3>
-                  <FlowBadge requirement="required" lang={lang} />
-                </div>
-                <ol class="cheat-list">
-                  {cheatCopy.requiredList.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ol>
-              </div>
-            ) : null}
+          <p class="section-subtitle">{cheatCopy.subtitle}</p>
 
-            {filter !== "required" ? (
-              <div class="sub-card cheat-card cheat-card--optional">
-                <div class="sub-card-head-row">
-                  <h3 class="sub-card-title">{cheatCopy.optionalTitle}</h3>
-                  <FlowBadge requirement="optional" lang={lang} />
-                </div>
-                <ul class="cheat-list">
-                  {cheatCopy.optionalList.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+          <div class="two-col-grid">
+            <div class="clean-card cheat-card cheat-card--required">
+              <h3 class="sub-card-title">{cheatCopy.requiredTitle}</h3>
+              <ol class="cheat-list">
+                {cheatCopy.requiredList.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ol>
+            </div>
+
+            <div class="clean-card cheat-card cheat-card--optional">
+              <h3 class="sub-card-title">{cheatCopy.optionalTitle}</h3>
+              <ul class="cheat-list">
+                {cheatCopy.optionalList.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
           </div>
 
           <div class="footer-cta-bar">

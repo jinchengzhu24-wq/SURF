@@ -1,26 +1,14 @@
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import {
-  ROADMAP_STEPS,
-  UI_COPY,
-  type FlowFilter,
-  type Lang,
-} from "../content/guideCopy";
-import { GoalBanner, NextStepBar } from "./GuideBanner";
-import { FlowBadge, FoxSprite, FrogSprite } from "./PixelSprites";
+import { UI_COPY, type Lang } from "../content/guideCopy";
+import { FoxSprite, FrogSprite } from "./PixelSprites";
 
-export interface HeroAndRoadmapProps {
+export interface HeroHeaderProps {
   lang: Lang;
-  filter: FlowFilter;
   onChangeLang: (lang: Lang) => void;
-  onChangeFilter: (filter: FlowFilter) => void;
 }
 
-export function HeroHeader({
-  lang,
-  filter,
-  onChangeLang,
-  onChangeFilter,
-}: HeroAndRoadmapProps): JSX.Element {
+export function HeroHeader({ lang, onChangeLang }: HeroHeaderProps): JSX.Element {
   const copy = UI_COPY[lang];
 
   return (
@@ -57,35 +45,9 @@ export function HeroHeader({
             </button>
           </div>
 
-          <div class="filter-bar" role="group" aria-label={copy.filterLabel}>
-            <span class="filter-label">{copy.filterLabel}</span>
-            {(
-              [
-                { id: "all", label: copy.filterAll },
-                { id: "required", label: copy.filterRequired },
-                { id: "optional", label: copy.filterOptional },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                class={`filter-pill${filter === opt.id ? " filter-pill--active" : ""}`}
-                aria-pressed={filter === opt.id}
-                onClick={() => onChangeFilter(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div class="hero-links">
-            <a class="pixel-btn pixel-btn--play" href="/game/">
-              ▶ {copy.backToGame}
-            </a>
-            <a class="pixel-btn pixel-btn--gold" href="/cocreation/">
-              ★ {copy.openSandbox}
-            </a>
-          </div>
+          <a class="pixel-btn pixel-btn--play" href="/game/">
+            ▶ {copy.backToGame}
+          </a>
         </div>
       </div>
       <span class="wood-bolt" aria-hidden="true" />
@@ -93,98 +55,82 @@ export function HeroHeader({
   );
 }
 
-export function QuickNav({ lang }: { lang: Lang }): JSX.Element {
+export function AdventureStepper({ lang }: { lang: Lang }): JSX.Element {
   const copy = UI_COPY[lang];
-  return (
-    <nav class="quick-nav" aria-label="Tutorial sections">
-      {copy.navItems.map((item) => (
-        <a key={item.id} class="quick-nav-link" href={`#${item.id}`}>
-          {item.label}
-        </a>
-      ))}
-    </nav>
-  );
-}
+  const [activeId, setActiveId] = useState<string>(copy.stepper[0].id);
+  const navRef = useRef<HTMLElement | null>(null);
 
-export function CoreLoopStrip({ lang }: { lang: Lang }): JSX.Element {
-  const loop = UI_COPY[lang].coreLoop;
+  useEffect(() => {
+    const ids = UI_COPY[lang].stepper.map((item) => item.id);
+    let rafId = 0;
+
+    const computeActive = () => {
+      rafId = 0;
+      const scrollY = window.scrollY || window.pageYOffset || 0;
+      if (scrollY < 80) {
+        setActiveId(ids[0]);
+        return;
+      }
+
+      const docHeight = document.documentElement.scrollHeight;
+      if (window.innerHeight + scrollY >= docHeight - 24) {
+        setActiveId(ids[ids.length - 1]);
+        return;
+      }
+
+      const stickyHeight = navRef.current
+        ? navRef.current.getBoundingClientRect().height
+        : 52;
+      const threshold = stickyHeight + 36;
+
+      let matched = ids[0];
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= threshold) {
+          matched = id;
+        }
+      }
+      setActiveId(matched);
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(computeActive);
+    };
+
+    computeActive();
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [lang]);
+
   return (
-    <section class="core-loop-strip" aria-label={loop.heading}>
-      <div class="core-loop-head">
-        <strong>{loop.heading}</strong>
-        <span>{loop.lead}</span>
-      </div>
-      <div class="core-loop-grid">
-        {loop.steps.map((st, idx) => (
-          <div key={st.num} class="core-loop-item">
-            <div class="core-loop-card">
-              <span class="core-loop-num">{st.num}</span>
-              <strong>{st.title}</strong>
-              <p>{st.desc}</p>
-            </div>
-            {idx < loop.steps.length - 1 ? (
-              <span class="core-loop-arrow" aria-hidden="true">→</span>
+    <nav ref={navRef} class="adventure-stepper" aria-label={copy.stepperLabel}>
+      {copy.stepper.map((step, idx) => {
+        const isActive = activeId === step.id;
+        return (
+          <div key={step.id} class="stepper-item">
+            <a
+              href={`#${step.id}`}
+              class={`stepper-pill${isActive ? " is-active" : ""}`}
+              aria-current={isActive ? "step" : undefined}
+              onClick={() => setActiveId(step.id)}
+            >
+              <span class="stepper-num">{step.num}</span>
+              <span>{step.label}</span>
+            </a>
+            {idx < copy.stepper.length - 1 ? (
+              <span class="stepper-arrow" aria-hidden="true">→</span>
             ) : null}
           </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-export function RoadmapSection({
-  lang,
-  filter,
-}: {
-  lang: Lang;
-  filter: FlowFilter;
-}): JSX.Element {
-  const copy = UI_COPY[lang];
-  const visibleSteps = ROADMAP_STEPS.filter((step) => {
-    if (filter === "all") return true;
-    if (filter === "required") return step.requirement === "required";
-    return Boolean(step.optionalTip) || step.requirement === "optional";
-  });
-
-  return (
-    <section id="sec-roadmap" class="stone-panel">
-      <div class="stone-panel-header">
-        <div>
-          <p class="panel-eyebrow">02 · ADVENTURE ROADMAP</p>
-          <h2>{copy.roadmapSection.title}</h2>
-        </div>
-        <span class="header-pill">
-          {visibleSteps.length} / {ROADMAP_STEPS.length}
-        </span>
-      </div>
-
-      <div class="panel-body">
-        <GoalBanner lang={lang} text={copy.roadmapSection.goal} />
-        <p class="section-lead">{copy.roadmapSection.desc}</p>
-        <ol class="roadmap-grid">
-          {visibleSteps.map((step) => (
-            <li key={step.id} class="roadmap-card">
-              <a class="roadmap-card-link" href={`#${step.anchor}`}>
-                <div class="roadmap-card-top">
-                  <span class="step-chip">{step.stepNum}</span>
-                  <FlowBadge requirement={step.requirement} lang={lang} />
-                </div>
-                <h3 class="roadmap-card-title">{step.title[lang]}</h3>
-                <p class="roadmap-card-body">{step.blurb[lang]}</p>
-                {step.optionalTip && filter !== "required" ? (
-                  <p class="roadmap-optional-tip">✦ {step.optionalTip[lang]}</p>
-                ) : null}
-                <span class="roadmap-jump-hint">{copy.roadmapSection.clickHint}</span>
-              </a>
-            </li>
-          ))}
-        </ol>
-        <NextStepBar
-          summary={copy.roadmapSection.nextSummary}
-          buttonLabel={copy.roadmapSection.nextBtn}
-          targetHref="#sec-prematch"
-        />
-      </div>
-    </section>
+        );
+      })}
+    </nav>
   );
 }

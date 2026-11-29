@@ -1,5 +1,4 @@
 import type { JSX } from "preact";
-import type { FlowRequirement, Lang } from "../content/guideCopy";
 
 export function FoxSprite({
   size = "md",
@@ -81,28 +80,5 @@ export function KeycapIcon({
       height={36}
       decoding="async"
     />
-  );
-}
-
-export function FlowBadge({
-  requirement,
-  lang,
-}: {
-  requirement: FlowRequirement;
-  lang: Lang;
-}): JSX.Element {
-  const isReq = requirement === "required";
-  const text = isReq
-    ? lang === "zh"
-      ? "必经"
-      : "Required"
-    : lang === "zh"
-      ? "可选"
-      : "Optional";
-  return (
-    <span class={`flow-badge flow-badge--${requirement}`}>
-      {isReq ? "★ " : "✦ "}
-      {text}
-    </span>
   );
 }

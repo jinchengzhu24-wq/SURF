@@ -11,15 +11,12 @@ import {
   ROUTE_SHORTCUT_COORDS,
   ROUTE_SOUTH_COORDS,
   UI_COPY,
-  type FlowFilter,
   type Lang,
 } from "../content/guideCopy";
-import { GoalBanner, NextStepBar } from "./GuideBanner";
-import { FlowBadge } from "./PixelSprites";
+import { OptionalTip, SectionNextLink } from "./GuidePrimitives";
 
 export interface WorkbenchShowcaseProps {
   lang: Lang;
-  filter: FlowFilter;
 }
 
 type WorkbenchTab = "overview" | "proposal" | "editor";
@@ -56,10 +53,7 @@ function validateMapRules(rows: readonly string[]): {
   return { ok, outerOpen, players, boxes, targets };
 }
 
-export function WorkbenchShowcase({
-  lang,
-  filter,
-}: WorkbenchShowcaseProps): JSX.Element {
+export function WorkbenchShowcase({ lang }: WorkbenchShowcaseProps): JSX.Element {
   const [tab, setTab] = useState<WorkbenchTab>("overview");
 
   // Tab 1: Overview & Route Hints
@@ -123,18 +117,14 @@ export function WorkbenchShowcase({
     <section id="sec-workbench" class="stone-panel">
       <div class="stone-panel-header">
         <div>
-          <p class="panel-eyebrow">05 · EMBEDDED CO-CREATION LAB</p>
+          <p class="panel-eyebrow">03 · AI CO-CREATION LAB</p>
           <h2>{copy.title}</h2>
         </div>
-        <div class="header-pills-row">
-          <span class="header-pill">20:00</span>
-          <FlowBadge requirement="required" lang={lang} />
-        </div>
+        <span class="header-pill">20:00</span>
       </div>
 
       <div class="panel-body">
-        <GoalBanner lang={lang} text={copy.goal} />
-        <p class="section-lead">{copy.desc}</p>
+        <p class="section-subtitle">{copy.subtitle}</p>
 
         <div class="workbench-tabs" role="tablist" aria-label="Co-creation demos">
           {copy.tabs.map((item) => (
@@ -153,19 +143,17 @@ export function WorkbenchShowcase({
 
         {tab === "overview" ? (
           <div class="workbench-tab-wrap" role="tabpanel">
-            <div class="mission-strip">
-              <div class="mission-checklist">
-                <strong>{copy.overview.missionTitle}</strong>
-                <div class="mission-tasks">
-                  <span class={`mission-task${switchedToStage2 ? " is-done" : ""}`}>
-                    {switchedToStage2 ? "✓ " : "○ "}
-                    {copy.overview.mission1}
-                  </span>
-                  <span class={`mission-task${toggledRoute ? " is-done" : ""}`}>
-                    {toggledRoute ? "✓ " : "○ "}
-                    {copy.overview.mission2}
-                  </span>
-                </div>
+            <div class="workbench-try-bar">
+              <div class="try-tasks-inline">
+                <strong>{copy.tryPrefix}</strong>
+                <span class={`try-chip${switchedToStage2 ? " is-done" : ""}`}>
+                  {switchedToStage2 ? "✓ " : "○ "}
+                  {copy.overview.mission1}
+                </span>
+                <span class={`try-chip${toggledRoute ? " is-done" : ""}`}>
+                  {toggledRoute ? "✓ " : "○ "}
+                  {copy.overview.mission2}
+                </span>
               </div>
               <button
                 type="button"
@@ -176,13 +164,10 @@ export function WorkbenchShowcase({
               </button>
             </div>
 
-            <div class="workbench-pane workbench-pane--3col">
-              <div class="lab-column lab-column--history">
+            <div class="workbench-grid workbench-grid--3col">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.overview.historyTitle}</strong>
-                  {filter !== "required" ? (
-                    <FlowBadge requirement="optional" lang={lang} />
-                  ) : null}
                 </div>
                 <p class="lab-col-note">{copy.overview.historyNote}</p>
 
@@ -220,42 +205,49 @@ export function WorkbenchShowcase({
                 </div>
               </div>
 
-              <div class="lab-column lab-column--chat">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.overview.chatTitle}</strong>
-                  {filter !== "required" ? (
-                    <FlowBadge requirement="optional" lang={lang} />
-                  ) : null}
                 </div>
-                <p class="lab-col-note">{copy.overview.chatPromptHint}</p>
 
-                <div class="ai-chat-bubble">
-                  <span class="ai-avatar-badge">AI</span>
-                  <p>
-                    {copy.overview.chatBefore}
-                    <button
-                      type="button"
-                      class={`route-link-btn${activeRoute === "shortcut" ? " is-active" : ""}`}
-                      onClick={() => {
-                        setToggledRoute(true);
-                        setActiveRoute((cur) => (cur === "shortcut" ? null : "shortcut"));
-                      }}
-                    >
-                      {copy.overview.chatLink1}
-                    </button>
-                    {copy.overview.chatMid}
-                    <button
-                      type="button"
-                      class={`route-link-btn${activeRoute === "south" ? " is-active" : ""}`}
-                      onClick={() => {
-                        setToggledRoute(true);
-                        setActiveRoute((cur) => (cur === "south" ? null : "south"));
-                      }}
-                    >
-                      {copy.overview.chatLink2}
-                    </button>
-                    {copy.overview.chatAfter}
-                  </p>
+                <div class="lab-window-frame">
+                  <div class="lab-window-bar">
+                    <span class="lab-window-dots" aria-hidden="true">
+                      <span class="win-dot win-dot--red" />
+                      <span class="win-dot win-dot--gold" />
+                      <span class="win-dot win-dot--green" />
+                    </span>
+                    <span class="lab-window-title">{copy.overview.windowTitle}</span>
+                  </div>
+
+                  <div class="ai-chat-bubble">
+                    <span class="ai-avatar-badge">AI</span>
+                    <p>
+                      {copy.overview.chatBefore}
+                      <button
+                        type="button"
+                        class={`route-link-btn${activeRoute === "shortcut" ? " is-active" : ""}`}
+                        onClick={() => {
+                          setToggledRoute(true);
+                          setActiveRoute((cur) => (cur === "shortcut" ? null : "shortcut"));
+                        }}
+                      >
+                        {copy.overview.chatLink1}
+                      </button>
+                      {copy.overview.chatMid}
+                      <button
+                        type="button"
+                        class={`route-link-btn${activeRoute === "south" ? " is-active" : ""}`}
+                        onClick={() => {
+                          setToggledRoute(true);
+                          setActiveRoute((cur) => (cur === "south" ? null : "south"));
+                        }}
+                      >
+                        {copy.overview.chatLink2}
+                      </button>
+                      {copy.overview.chatAfter}
+                    </p>
+                  </div>
                 </div>
 
                 {activeRoute ? (
@@ -276,9 +268,11 @@ export function WorkbenchShowcase({
                     <p class="progress-drawer-body">{copy.overview.progressBody}</p>
                   ) : null}
                 </div>
+
+                <OptionalTip text={copy.overview.optionalTip} />
               </div>
 
-              <div class="lab-column lab-column--map">
+              <div class="clean-card lab-column lab-column--map">
                 <div class="lab-col-head">
                   <strong>{copy.overview.mapTitle}</strong>
                   <span class="header-pill">Stage {selectedStage}</span>
@@ -301,21 +295,19 @@ export function WorkbenchShowcase({
 
         {tab === "proposal" ? (
           <div class="workbench-tab-wrap" role="tabpanel">
-            <div class="mission-strip">
-              <div class="mission-checklist">
-                <strong>{copy.proposal.missionTitle}</strong>
-                <div class="mission-tasks">
-                  <span class={`mission-task${pickedPlanOption ? " is-done" : ""}`}>
-                    {pickedPlanOption ? "✓ " : "○ "}
-                    {copy.proposal.mission1}
-                  </span>
-                  <span
-                    class={`mission-task${proposalOutcome !== "pending" ? " is-done" : ""}`}
-                  >
-                    {proposalOutcome !== "pending" ? "✓ " : "○ "}
-                    {copy.proposal.mission2}
-                  </span>
-                </div>
+            <div class="workbench-try-bar">
+              <div class="try-tasks-inline">
+                <strong>{copy.tryPrefix}</strong>
+                <span class={`try-chip${pickedPlanOption ? " is-done" : ""}`}>
+                  {pickedPlanOption ? "✓ " : "○ "}
+                  {copy.proposal.mission1}
+                </span>
+                <span
+                  class={`try-chip${proposalOutcome !== "pending" ? " is-done" : ""}`}
+                >
+                  {proposalOutcome !== "pending" ? "✓ " : "○ "}
+                  {copy.proposal.mission2}
+                </span>
               </div>
               <button
                 type="button"
@@ -326,67 +318,62 @@ export function WorkbenchShowcase({
               </button>
             </div>
 
-            <div class="workbench-pane workbench-pane--2col">
-              <div class="lab-column">
+            <div class="workbench-grid workbench-grid--2col">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.proposal.switchLabel}</strong>
-                  <FlowBadge requirement="optional" lang={lang} />
                 </div>
 
-                <div class="plan-switch-row">
+                <button
+                  type="button"
+                  class={`plan-switch-toggle${planSwitchOn ? " is-on" : ""}`}
+                  aria-pressed={planSwitchOn}
+                  onClick={() => setPlanSwitchOn((v) => !v)}
+                >
+                  <span class="switch-knob" />
+                  <span>{planSwitchOn ? copy.proposal.switchOn : copy.proposal.switchOff}</span>
+                </button>
+
+                <p class="binary-card-prompt">{copy.proposal.binaryPrompt}</p>
+                <div class="binary-btn-stack">
                   <button
                     type="button"
-                    class={`plan-switch-toggle${planSwitchOn ? " is-on" : ""}`}
-                    aria-pressed={planSwitchOn}
-                    onClick={() => setPlanSwitchOn((v) => !v)}
+                    class={`binary-sim-btn${selectedChoice === "A" ? " is-selected" : ""}`}
+                    onClick={() => {
+                      setSelectedChoice("A");
+                      setPickedPlanOption(true);
+                      setProposalOutcome("pending");
+                    }}
                   >
-                    <span class="switch-knob" />
-                    <span>{planSwitchOn ? copy.proposal.switchOn : copy.proposal.switchOff}</span>
+                    {copy.proposal.optionA}
                   </button>
-                  <p class="lab-col-note">{copy.proposal.switchTip}</p>
+                  <button
+                    type="button"
+                    class={`binary-sim-btn${selectedChoice === "B" ? " is-selected" : ""}`}
+                    onClick={() => {
+                      setSelectedChoice("B");
+                      setPickedPlanOption(true);
+                      setProposalOutcome("pending");
+                    }}
+                  >
+                    {copy.proposal.optionB}
+                  </button>
                 </div>
 
-                <div class="binary-card-sim">
-                  <p class="binary-card-prompt">{copy.proposal.binaryPrompt}</p>
-                  <div class="binary-btn-stack">
-                    <button
-                      type="button"
-                      class={`binary-sim-btn${selectedChoice === "A" ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setSelectedChoice("A");
-                        setPickedPlanOption(true);
-                        setProposalOutcome("pending");
-                      }}
-                    >
-                      {copy.proposal.optionA}
-                    </button>
-                    <button
-                      type="button"
-                      class={`binary-sim-btn${selectedChoice === "B" ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setSelectedChoice("B");
-                        setPickedPlanOption(true);
-                        setProposalOutcome("pending");
-                      }}
-                    >
-                      {copy.proposal.optionB}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="boundary-callout">
+                <div class="boundary-note">
                   <strong>{copy.proposal.boundaryTitle}</strong>
                   <p class="boundary-ok">✓ {copy.proposal.boundaryAi}</p>
                   <p class="boundary-warn">✎ {copy.proposal.boundaryHuman}</p>
                 </div>
+
+                <OptionalTip text={copy.proposal.optionalTip} />
               </div>
 
-              <div class="lab-column">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.proposal.previewTitle} ({selectedChoice})</strong>
                   <span class="header-pill">18 steps · 9 pushes</span>
                 </div>
-                <p class="lab-col-note">{copy.proposal.previewDiffNote}</p>
 
                 <div class="sokoban-map-frame">
                   <SokobanMap
@@ -430,26 +417,25 @@ export function WorkbenchShowcase({
 
         {tab === "editor" ? (
           <div class="workbench-tab-wrap" role="tabpanel">
-            <div class="mission-strip">
-              <div class="mission-checklist">
-                <strong>{copy.editor.missionTitle}</strong>
-                <div class="mission-tasks">
-                  <span class={`mission-task${editedTile ? " is-done" : ""}`}>
-                    {editedTile ? "✓ " : "○ "}
-                    {copy.editor.mission1}
-                  </span>
-                  <span class="mission-task">
-                    ★ {copy.editor.mission2}
-                  </span>
-                </div>
+            <div class="workbench-try-bar">
+              <div class="try-tasks-inline">
+                <strong>{copy.tryPrefix}</strong>
+                <span class={`try-chip${editedTile ? " is-done" : ""}`}>
+                  {editedTile ? "✓ " : "○ "}
+                  {copy.editor.mission1}
+                </span>
+                <span class="try-chip">★ {copy.editor.mission2}</span>
               </div>
             </div>
 
-            <div class="workbench-pane workbench-pane--2col">
-              <div class="lab-column">
+            <div class="workbench-grid workbench-grid--2col">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.editor.paletteTitle}</strong>
-                  <FlowBadge requirement="optional" lang={lang} />
+                  <span class="active-brush-pill">
+                    {copy.editor.currentBrushPrefix}
+                    {copy.editor.brushes.find((b) => b.tile === brushTile)?.label ?? brushTile}
+                  </span>
                 </div>
 
                 <div class="brush-palette">
@@ -461,19 +447,21 @@ export function WorkbenchShowcase({
                       aria-pressed={brushTile === b.tile}
                       onClick={() => setBrushTile(b.tile)}
                     >
-                      <span class={`tile brush-swatch tile-${
-                        b.tile === "#"
-                          ? "wall"
-                          : b.tile === "@"
-                            ? "water"
-                            : b.tile === "p"
-                              ? "player"
-                              : b.tile === "s"
-                                ? "box"
-                                : b.tile === "t"
-                                  ? "target"
-                                  : "floor"
-                      }`} />
+                      <span
+                        class={`tile brush-swatch tile-${
+                          b.tile === "#"
+                            ? "wall"
+                            : b.tile === "@"
+                              ? "water"
+                              : b.tile === "p"
+                                ? "player"
+                                : b.tile === "s"
+                                  ? "box"
+                                  : b.tile === "t"
+                                    ? "target"
+                                    : "floor"
+                        }`}
+                      />
                       <span>{b.label}</span>
                     </button>
                   ))}
@@ -503,32 +491,25 @@ export function WorkbenchShowcase({
                 </div>
               </div>
 
-              <div class="lab-column">
+              <div class="clean-card lab-column">
                 <div class="lab-col-head">
                   <strong>{copy.editor.actionsTitle}</strong>
                 </div>
 
-                <div class="finish-step-card">
-                  <div class="mini-rule-head">
-                    <strong>{copy.editor.saveStepTitle}</strong>
-                    <FlowBadge requirement="optional" lang={lang} />
-                  </div>
+                <div class="finish-step-item">
+                  <strong>{copy.editor.saveStepTitle}</strong>
                   <p>{copy.editor.saveStepDesc}</p>
                 </div>
 
-                <div class="finish-step-card">
-                  <div class="mini-rule-head">
-                    <strong>{copy.editor.playtestTitle}</strong>
-                    <FlowBadge requirement="optional" lang={lang} />
-                  </div>
+                <div class="finish-step-item">
+                  <strong>{copy.editor.playtestTitle}</strong>
                   <p>{copy.editor.playtestDesc}</p>
                 </div>
 
-                <div class="finish-step-card finish-step-card--required">
-                  <div class="mini-rule-head">
-                    <strong>{copy.editor.finalizeTitle}</strong>
-                    <FlowBadge requirement="required" lang={lang} />
-                  </div>
+                <OptionalTip text={copy.editor.optionalTip} />
+
+                <div class="finish-step-item finish-step-item--required">
+                  <strong>{copy.editor.finalizeTitle}</strong>
                   <p>{copy.editor.finalizeDesc}</p>
                 </div>
               </div>
@@ -536,11 +517,7 @@ export function WorkbenchShowcase({
           </div>
         ) : null}
 
-        <NextStepBar
-          summary={copy.nextSummary}
-          buttonLabel={copy.nextBtn}
-          targetHref="#sec-showdown"
-        />
+        <SectionNextLink label={copy.nextLink} href="#sec-showdown" />
       </div>
     </section>
   );
