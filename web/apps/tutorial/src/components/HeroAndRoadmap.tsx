@@ -5,6 +5,7 @@ import {
   type FlowFilter,
   type Lang,
 } from "../content/guideCopy";
+import { GoalBanner, NextStepBar } from "./GuideBanner";
 import { FlowBadge, FoxSprite, FrogSprite } from "./PixelSprites";
 
 export interface HeroAndRoadmapProps {
@@ -105,6 +106,32 @@ export function QuickNav({ lang }: { lang: Lang }): JSX.Element {
   );
 }
 
+export function CoreLoopStrip({ lang }: { lang: Lang }): JSX.Element {
+  const loop = UI_COPY[lang].coreLoop;
+  return (
+    <section class="core-loop-strip" aria-label={loop.heading}>
+      <div class="core-loop-head">
+        <strong>{loop.heading}</strong>
+        <span>{loop.lead}</span>
+      </div>
+      <div class="core-loop-grid">
+        {loop.steps.map((st, idx) => (
+          <div key={st.num} class="core-loop-item">
+            <div class="core-loop-card">
+              <span class="core-loop-num">{st.num}</span>
+              <strong>{st.title}</strong>
+              <p>{st.desc}</p>
+            </div>
+            {idx < loop.steps.length - 1 ? (
+              <span class="core-loop-arrow" aria-hidden="true">→</span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function RoadmapSection({
   lang,
   filter,
@@ -132,6 +159,7 @@ export function RoadmapSection({
       </div>
 
       <div class="panel-body">
+        <GoalBanner lang={lang} text={copy.roadmapSection.goal} />
         <p class="section-lead">{copy.roadmapSection.desc}</p>
         <ol class="roadmap-grid">
           {visibleSteps.map((step) => (
@@ -146,10 +174,16 @@ export function RoadmapSection({
                 {step.optionalTip && filter !== "required" ? (
                   <p class="roadmap-optional-tip">✦ {step.optionalTip[lang]}</p>
                 ) : null}
+                <span class="roadmap-jump-hint">{copy.roadmapSection.clickHint}</span>
               </a>
             </li>
           ))}
         </ol>
+        <NextStepBar
+          summary={copy.roadmapSection.nextSummary}
+          buttonLabel={copy.roadmapSection.nextBtn}
+          targetHref="#sec-prematch"
+        />
       </div>
     </section>
   );

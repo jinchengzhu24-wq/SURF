@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { ControlsAndCast } from "./components/ControlsAndCast";
 import {
+  CoreLoopStrip,
   HeroHeader,
   QuickNav,
   RoadmapSection,
@@ -37,6 +38,7 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
         />
 
         <QuickNav lang={lang} />
+        <CoreLoopStrip lang={lang} />
 
         <main class="tutorial-main">
           <ControlsAndCast lang={lang} filter={filter} />

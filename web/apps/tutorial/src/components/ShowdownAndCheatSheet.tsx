@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { UI_COPY, type FlowFilter, type Lang } from "../content/guideCopy";
+import { GoalBanner, NextStepBar } from "./GuideBanner";
 import { FlowBadge, FrogSprite, KeycapIcon } from "./PixelSprites";
 
 export interface ShowdownAndCheatSheetProps {
@@ -50,6 +51,7 @@ export function ShowdownAndCheatSheet({
         </div>
 
         <div class="panel-body">
+          <GoalBanner lang={lang} text={showCopy.goal} />
           <p class="section-lead">{showCopy.desc}</p>
 
           <div class="two-col-grid">
@@ -138,6 +140,11 @@ export function ShowdownAndCheatSheet({
               </div>
             </div>
           </div>
+          <NextStepBar
+            summary={showCopy.nextSummary}
+            buttonLabel={showCopy.nextBtn}
+            targetHref="#sec-cheatsheet"
+          />
         </div>
       </section>
 

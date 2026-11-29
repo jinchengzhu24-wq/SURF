@@ -19,10 +19,11 @@ describe("@sokoban/tutorial interactive player guide", () => {
     cleanup();
   });
 
-  it("renders Chinese by default, toggles to English, and avoids academic jargon", () => {
+  it("renders Chinese by default with 10s core loop, toggles to English, and avoids academic jargon", () => {
     const { container } = render(<App initialLang="zh" />);
 
     expect(screen.getByText(/推箱子共创大冒险/)).toBeTruthy();
+    expect(screen.getByText(/10 秒看懂：这一局到底怎么玩/)).toBeTruthy();
     expect(screen.getAllByText(/小狐狸/).length).toBeGreaterThan(0);
 
     const zhText = container.textContent || "";
@@ -32,6 +33,7 @@ describe("@sokoban/tutorial interactive player guide", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "English" })[0]);
     expect(screen.getByText(/Sokoban Co-Create & Swap/)).toBeTruthy();
+    expect(screen.getByText(/Learn the whole game in 10 seconds/)).toBeTruthy();
 
     const enText = container.textContent || "";
     for (const pat of FORBIDDEN_ACADEMIC_PATTERNS) {
@@ -65,23 +67,24 @@ describe("@sokoban/tutorial interactive player guide", () => {
     expect(screen.getByText("第 2 / 4 题")).toBeTruthy();
   });
 
-  it("supports workbench tabs: route highlight, A/B proposal preview, and live brush editing", () => {
+  it("guides through workbench steps 1 -> 2 -> 3 with live checklist, route hints, A/B plans, and brush editing", () => {
     render(<App initialLang="zh" />);
 
-    // Tab 1: route highlight toggle
-    const routeBtn = screen.getByRole("button", { name: /打通上路走廊/ });
+    // Step 1: Stage switch + route highlight (1-based coordinates 3,5 -> 3,10) + Next Step CTA
+    fireEvent.click(screen.getByRole("button", { name: /Stage 2/ }));
+    const routeBtn = screen.getByRole("button", { name: /打通上路走廊 \(3,5\)→\(3,10\)/ });
     expect(routeBtn.className).toContain("is-active");
     fireEvent.click(routeBtn);
     expect(routeBtn.className).not.toContain("is-active");
 
-    // Tab 2: Plan switch & A/B proposal accept/reject
-    fireEvent.click(screen.getByRole("tab", { name: /让 AI 出方案/ }));
+    // Advance from Step 1 to Step 2 via guided Next button
+    fireEvent.click(screen.getByRole("button", { name: /下一步：去试「请 AI 出方案」/ }));
     fireEvent.click(screen.getByRole("button", { name: /B：拆掉右下角两块石墙/ }));
     fireEvent.click(screen.getByRole("button", { name: "就用这个，存成新版本" }));
-    expect(screen.getByText(/已采纳并存成新 Stage/)).toBeTruthy();
+    expect(screen.getByText(/已采纳并保存为新 Stage|已采纳并存成新 Stage/)).toBeTruthy();
 
-    // Tab 3: Live brush editor & reset (SokobanMap in editor mode uses role="group")
-    fireEvent.click(screen.getByRole("tab", { name: /手动画笔/ }));
+    // Advance from Step 2 to Step 3 via guided Next button
+    fireEvent.click(screen.getByRole("button", { name: /下一步：去手动画笔与定稿/ }));
     expect(screen.getByText(/地图体检通过/)).toBeTruthy();
     const mapGrid = screen.getByRole("group", { name: "Playable tutorial brush editor" });
     const firstTile = mapGrid.querySelector("button.tile");

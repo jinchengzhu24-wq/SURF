@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { UI_COPY, type FlowFilter, type Lang } from "../content/guideCopy";
+import { GoalBanner, NextStepBar } from "./GuideBanner";
 import {
   FlowBadge,
   FoxSprite,
@@ -35,6 +36,7 @@ export function ControlsAndCast({
       </div>
 
       <div class="panel-body cast-layout">
+        <GoalBanner lang={lang} text={copy.goal} />
         <p class="section-lead">{copy.desc}</p>
 
         <div class="cast-switcher-grid">
@@ -169,6 +171,11 @@ export function ControlsAndCast({
             </div>
           </div>
         </div>
+        <NextStepBar
+          summary={copy.nextSummary}
+          buttonLabel={copy.nextBtn}
+          targetHref="#sec-roadmap"
+        />
       </div>
     </section>
   );

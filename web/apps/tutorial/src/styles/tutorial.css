@@ -209,10 +209,142 @@
   .panel-eyebrow {
     margin: 0 0 3px;
     color: var(--gold-light);
-    font-family: var(--font-pixel);
-    font-size: 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.08em;
+  }
+
+  /* 10-second Core Loop Strip */
+  .core-loop-strip {
+    padding: 12px 16px;
+    border: 3px solid var(--wood-dark);
+    border-radius: 4px;
+    background: #fff9e6;
+    box-shadow: var(--pixel-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .core-loop-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    font-size: 14px;
+    color: var(--brand-dark);
+  }
+
+  .core-loop-head span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .core-loop-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .core-loop-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .core-loop-card {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    padding: 10px 12px;
+    border: 2px solid var(--border);
+    border-radius: 3px;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .core-loop-num {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 1px 6px;
+    border-radius: 2px;
+    background: var(--metal);
+    color: #fff6d1;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 900;
+  }
+
+  .core-loop-card strong {
+    font-size: 13px;
+    color: var(--brand-dark);
+  }
+
+  .core-loop-card p {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .core-loop-arrow {
+    flex: 0 0 auto;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 900;
+    color: var(--amber);
+  }
+
+  /* Lightweight compact Goal & Next-Step guidance bars */
+  .goal-banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-left: 4px solid var(--brand);
+    background: #edf5f8;
+    border-radius: 2px;
+  }
+
+  .goal-banner-tag {
+    flex: 0 0 auto;
+    padding: 2px 7px;
+    border-radius: 2px;
+    background: var(--brand);
+    color: #fff6d1;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  .goal-banner-text {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--brand-dark);
+    line-height: 1.45;
+  }
+
+  .next-step-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 2px dashed rgba(51, 59, 64, 0.22);
+  }
+
+  .next-step-summary {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
   }
 
   .stone-panel-header h2 {
@@ -711,6 +843,14 @@
     font-weight: 800;
   }
 
+  .roadmap-jump-hint {
+    margin-top: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--brand);
+  }
+
   /* Main Menu & Lobby Mockup */
   .pixel-unity-frame {
     display: flex;
@@ -1092,6 +1232,51 @@
     background: var(--metal);
   }
 
+  .workbench-tab-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mission-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border: 2px solid var(--amber);
+    border-radius: var(--radius-pixel);
+    background: #fff9e3;
+  }
+
+  .mission-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mission-checklist strong {
+    font-size: 13px;
+    color: var(--brand-dark);
+  }
+
+  .mission-tasks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+
+  .mission-task {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .mission-task.is-done {
+    color: var(--green);
+  }
+
   .workbench-pane {
     padding: 14px;
     border: 3px solid var(--border-strong);
@@ -1102,13 +1287,24 @@
   }
 
   .workbench-pane--3col {
-    grid-template-columns: 210px 1fr auto;
-    align-items: start;
+    grid-template-columns: 232px minmax(260px, 1fr) minmax(308px, 344px);
+    align-items: stretch;
   }
 
   .workbench-pane--2col {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 410px);
+    align-items: stretch;
+  }
+
+  .workbench-pane .sokoban-map-frame {
+    max-width: 100%;
+    padding: 10px;
+    --tile-size: 23px;
+  }
+
+  .workbench-pane--2col .sokoban-map-frame {
+    --tile-size: 25px;
+    padding: 12px;
   }
 
   .lab-column {
@@ -1120,6 +1316,14 @@
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+  }
+
+  .map-legend-footer {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    text-align: center;
   }
 
   .lab-col-head {
@@ -1165,6 +1369,27 @@
     font-family: var(--font-mono);
     font-size: 11px;
     margin-bottom: 6px;
+  }
+
+  .stage-mini-map-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 6px;
+    border-radius: 2px;
+    background: #27342f;
+    overflow: hidden;
+  }
+
+  .stage-mini-card .sokoban-map--mini {
+    grid-template-columns: repeat(12, 13px) !important;
+    min-width: 0;
+    gap: 1px;
+  }
+
+  .stage-mini-card .sokoban-map--mini .tile {
+    width: 13px;
+    height: 13px;
+    font-size: 7px;
   }
 
   .ai-chat-bubble {
@@ -1512,7 +1737,7 @@
 
 @layer responsive {
 
-  @media (max-width: 960px) {
+  @media (max-width: 1100px) {
     .workbench-pane--3col {
       grid-template-columns: 1fr;
     }
@@ -1523,11 +1748,22 @@
     .cast-switcher-grid,
     .tiles-and-timers,
     .two-col-grid,
+    .core-loop-grid,
     .workbench-pane--2col,
     .roadmap-grid,
     .lobby-sim-grid,
     .results-mockup-grid {
       grid-template-columns: 1fr;
+    }
+
+    .core-loop-arrow {
+      display: none;
+    }
+
+    .workbench-pane .sokoban-map-frame,
+    .workbench-pane--2col .sokoban-map-frame {
+      --tile-size: 20px;
+      padding: 8px;
     }
 
     .tutorial-hero-cast {

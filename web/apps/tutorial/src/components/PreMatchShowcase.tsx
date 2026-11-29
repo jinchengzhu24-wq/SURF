@@ -9,6 +9,7 @@ import {
   type FlowFilter,
   type Lang,
 } from "../content/guideCopy";
+import { GoalBanner, NextStepBar } from "./GuideBanner";
 import { FlowBadge, FoxSprite, FrogSprite, TilesetSprite } from "./PixelSprites";
 
 export interface PreMatchShowcaseProps {
@@ -77,6 +78,7 @@ export function PreMatchShowcase({
         </div>
 
         <div class="panel-body">
+          <GoalBanner lang={lang} text={preCopy.goal} />
           <p class="section-lead">{preCopy.desc}</p>
 
           <div class="two-col-grid">
@@ -189,6 +191,11 @@ export function PreMatchShowcase({
               </div>
             </div>
           </div>
+          <NextStepBar
+            summary={preCopy.nextSummary}
+            buttonLabel={preCopy.nextBtn}
+            targetHref="#sec-draft"
+          />
         </div>
       </section>
 
@@ -202,6 +209,7 @@ export function PreMatchShowcase({
         </div>
 
         <div class="panel-body">
+          <GoalBanner lang={lang} text={draftCopy.goal} />
           <p class="section-lead">{draftCopy.desc}</p>
 
           <div class="two-col-grid">
@@ -386,6 +394,11 @@ export function PreMatchShowcase({
               </div>
             </div>
           </div>
+          <NextStepBar
+            summary={draftCopy.nextSummary}
+            buttonLabel={draftCopy.nextBtn}
+            targetHref="#sec-workbench"
+          />
         </div>
       </section>
     </>
