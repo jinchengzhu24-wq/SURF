@@ -9,8 +9,7 @@ public class MenuController : MonoBehaviour
     public string creativeWorkshopSceneName = "Questionnaire(Before)";
     public string matchmakingSceneName = "Online_Lobby";
     public string tutorialUrl =
-        PublicEndpointResolver.ProductionOrigin
-        + "/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf";
+        PublicEndpointResolver.ProductionOrigin + "/tutorial/";
     public Image tryTransitionPanel;
     public float tryTransitionFadeTime = 1f;
 
@@ -87,7 +86,7 @@ public class MenuController : MonoBehaviour
     {
         string targetUrl = PublicEndpointResolver.ResolvePublicUrl(
             tutorialUrl,
-            "/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf"
+            "/tutorial/"
         );
         if (TryGetHttpUrl(targetUrl, "Tutorial", out string resolvedTutorialUrl))
         {

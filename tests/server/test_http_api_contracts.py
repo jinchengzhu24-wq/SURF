@@ -50,8 +50,16 @@ def test_health_readiness_default_secret_warning_and_static_mounts(
 
         if bundle.settings.dashboard_dist_dir.exists():
             assert client.get("/frontend/").status_code == 200
-            pdf = client.get("/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf")
-            assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+            legacy_pdf = client.get(
+                "/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf",
+                follow_redirects=False,
+            )
+            assert legacy_pdf.status_code == 307
+            assert legacy_pdf.headers["location"] == "/tutorial/"
+            assert legacy_pdf.headers.get("cache-control") == "no-cache, must-revalidate"
+        if bundle.settings.tutorial_dist_dir.exists():
+            tutorial_resp = client.get("/tutorial/")
+            assert tutorial_resp.status_code == 200
         if bundle.settings.cocreation_dist_dir.exists():
             assert client.get("/cocreation/").status_code == 200
 

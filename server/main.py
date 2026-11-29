@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -68,12 +68,16 @@ _NO_CACHE_PATHS = frozenset(
         "/frontend",
         "/frontend/",
         "/frontend/index.html",
+        "/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf",
         "/cocreation",
         "/cocreation/",
         "/cocreation/index.html",
         "/survey",
         "/survey/",
         "/survey/index.html",
+        "/tutorial",
+        "/tutorial/",
+        "/tutorial/index.html",
         "/game",
         "/game/",
         "/game/index.html",
@@ -389,6 +393,13 @@ def create_app(
         application.include_router(integrations.router, prefix=api_prefix)
         application.include_router(play_attempts.router, prefix=api_prefix)
 
+    @application.get(
+        "/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf",
+        include_in_schema=False,
+    )
+    async def redirect_legacy_tutorial_pdf() -> RedirectResponse:
+        return RedirectResponse(url="/tutorial/", status_code=307)
+
     # Built static frontends & Unity WebGL build
     if active_settings.dashboard_dist_dir.exists():
         application.mount(
@@ -407,6 +418,12 @@ def create_app(
             "/survey",
             StaticFiles(directory=str(active_settings.survey_dist_dir), html=True),
             name="survey",
+        )
+    if active_settings.tutorial_dist_dir.exists():
+        application.mount(
+            "/tutorial",
+            StaticFiles(directory=str(active_settings.tutorial_dist_dir), html=True),
+            name="tutorial",
         )
     if active_settings.webgl_build_dir.exists():
         application.mount(

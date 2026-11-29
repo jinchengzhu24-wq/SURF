@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Stage 1: Build Vite + Preact frontends (`web/dist/dashboard`, `web/dist/cocreation`, and `web/dist/survey`)
+# Stage 1: Build Vite + Preact frontends (`web/dist/dashboard`, `web/dist/cocreation`, `web/dist/survey`, and `web/dist/tutorial`)
 FROM node:22-alpine AS web-builder
 
 WORKDIR /src/web
@@ -10,12 +10,13 @@ COPY web/packages/ui-core/package.json ./packages/ui-core/package.json
 COPY web/apps/dashboard/package.json ./apps/dashboard/package.json
 COPY web/apps/cocreation/package.json ./apps/cocreation/package.json
 COPY web/apps/survey/package.json ./apps/survey/package.json
+COPY web/apps/tutorial/package.json ./apps/tutorial/package.json
 COPY web/apps/webgl-bridge/package.json ./apps/webgl-bridge/package.json
 
 RUN npm ci
 
 COPY web/ ./
-RUN npm run build --workspace=@sokoban/dashboard --workspace=@sokoban/cocreation --workspace=@sokoban/survey
+RUN npm run build --workspace=@sokoban/dashboard --workspace=@sokoban/cocreation --workspace=@sokoban/survey --workspace=@sokoban/tutorial
 
 # Stage 2: Minimal Python 3.12 runtime for unified FastAPI server
 FROM python:3.12-slim AS runtime

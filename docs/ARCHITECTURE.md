@@ -10,10 +10,11 @@ flowchart TD
     DashboardUI["Matchmaking Dashboard (/frontend/)"]
     CoCreationUI["Co-Creation Workbench (/cocreation/ iframe or demo)"]
     SurveyUI["Bilingual Survey App (/survey/)"]
+    TutorialUI["Interactive Player Guide (/tutorial/)"]
     Nginx["Nginx Reverse Proxy (deploy/nginx-sokoban.conf)"]
 
     subgraph UnifiedServer["Unified FastAPI Server (server/main.py create_app --factory :8000)"]
-        Static["Static Mounts (/game/, /frontend/, /cocreation/, /survey/)"]
+        Static["Static Mounts (/game/, /frontend/, /cocreation/, /survey/, /tutorial/)"]
         OnlineAPI["Online Matchmaking, DG, Study & Dashboard API"]
         CoCreationAPI["Co-Creation API (/api/* & /cocreation/api/*)"]
         Application["Application Layer (server/application/) - In-Process ACID Sync"]
@@ -32,6 +33,7 @@ flowchart TD
     DashboardUI --> Nginx
     CoCreationUI --> Nginx
     SurveyUI --> Nginx
+    TutorialUI --> Nginx
     Nginx -->|"Single upstream 127.0.0.1:8000"| Static
     Nginx --> OnlineAPI
     Nginx --> CoCreationAPI
@@ -110,7 +112,8 @@ A single ASGI application factory (`server/main.py`, served via `uvicorn server.
 An npm workspace (`web/package.json`) using **Vite + TypeScript + Preact + `@preact/signals` + Zod**:
 
 - `web/packages/ui-core` (`@sokoban/ui-core`): Canonical pixel-adventure design tokens (`tokens.css`), accessible 12×10 `SokobanMap` (readonly + event-delegated editor), native `<dialog>` `ConfirmDialog`, `NoticeBanner`, typed `fetchJson` / `ApiError` / `validateSafeNavigationUrl`, and canonical `PROTOCOL_VERSION = 5` bridge schemas (`src/bridge/protocol.ts`).
-- `web/apps/dashboard`: Matchmaking Dashboard built to `web/dist/dashboard` and served at `/frontend/` (preserving static `/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf`). Provides a dual-tab workspace (`Matches & Sessions` with per-match side-by-side P1/P2 `MatchSurveysPanel` + `Survey Analytics` WJX-style statistics view via `SurveyAnalyticsView`, `SurveyQuestionChart`, and `SurveyResponsesTable`, plus a Developer tools `Export Surveys (CSV)` shortcut), independent `AbortController` request cancellation (`activeSurveyController`), signals-based live filtering, cross-tab refresh/delete sync, and JSONL/CSV export links.
+- `web/apps/dashboard`: Matchmaking Dashboard built to `web/dist/dashboard` and served at `/frontend/`. Provides a dual-tab workspace (`Matches & Sessions` with per-match side-by-side P1/P2 `MatchSurveysPanel` + `Survey Analytics` WJX-style statistics view via `SurveyAnalyticsView`, `SurveyQuestionChart`, and `SurveyResponsesTable`, plus a Developer tools `Export Surveys (CSV)` shortcut), independent `AbortController` request cancellation (`activeSurveyController`), signals-based live filtering, cross-tab refresh/delete sync, and JSONL/CSV export links.
+- `web/apps/tutorial` (`@sokoban/tutorial`): Interactive bilingual pixel-adventure player guide built to `web/dist/tutorial` and served at `/tutorial/` with `no-cache` entry headers (plus a 307 redirect from legacy `/frontend/tutorial/Sokoban_Tutorial_Bilingual.pdf` -> `/tutorial/` in `server/main.py`).
 - `web/apps/cocreation`: Bilingual (`en`, `zh-CN`) Co-Creation Workbench built to `web/dist/cocreation` and served at `/cocreation/`. Features modular Signal workflows under `src/store/workflows/`, server-anchored monotonic deadline countdowns, Policy 2 binary choice cards, structured revision/intent/disagreement cards, and protocol v5 iframe messaging.
 - `web/apps/survey` (`@sokoban/survey`): Self-hosted bilingual (`zh-CN` / `en`) Pre-Match (`?type=pre`) and Post-Game (`?type=post`) questionnaire app driven by declarative `src/surveyDefinitions.ts` with lightweight Likert slider tick styling (`src/styles/survey.css`), built to `web/dist/survey` and served at `/survey/` with `no-cache` entry headers and query-preserving `/survey` redirects. Supports dual `entrySource` (`unity_matchmaking` vs `standalone`), hidden Unity tracking params, `localStorage` formal anti-duplicate protection, and idempotent `responseId` submission to `POST /record-survey-response`.
 - `web/apps/webgl-bridge`: Builds a self-contained IIFE bundle directly to `Assets/WebGLTemplates/SokobanPixel/TemplateData/sokoban-bridge.js`. Hosts the single `window` message router (strict origin allowlist rejecting `"null"`), deterministic iframe handshake, `ResizeObserver` lobby room-code overlay, native `<dialog>` dashboard password gate, and all `window.Sokoban*` / Unity `SendMessage` exports.
