@@ -17,6 +17,8 @@ from .binary_discovery import (
     binary_signature,
     check_promises,
     compile_choice_requirements_deterministic,
+    corridor_candidates,
+    fallback_branch_templates,
     parse_binary_step,
     render_protected_refusal,
 )
@@ -127,6 +129,8 @@ __all__ = [
     "binary_signature",
     "build_tradeoff_notice",
     "check_promises",
+    "corridor_candidates",
+    "fallback_branch_templates",
     "compile_choice_requirements_deterministic",
     "component_positions",
     "connected_outer_shell",

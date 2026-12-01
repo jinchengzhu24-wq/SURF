@@ -386,6 +386,12 @@ def validate_visible_language(text: str | None, language: str = "en") -> list[st
     return [f"Leaked internal identifier: {tok}" for tok in dict.fromkeys(leaked)]
 
 
+def find_internal_player_terms(text: str | None) -> list[str]:
+    """Return internal analysis terms that must not appear in player-facing text."""
+    found = gp.PLAYER_TEXT_BANNED_RE.findall(str(text or ""))
+    return list(dict.fromkeys(term.strip() for term in found if term.strip()))
+
+
 def route_exists(
     grid_or_rows: Grid | Sequence[str],
     start: tuple[int, int],

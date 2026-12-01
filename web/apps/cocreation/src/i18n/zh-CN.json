@@ -360,6 +360,8 @@
   "errors.MODEL_VALIDATION_FAILED": "模型回复未通过校验；可使用原消息安全重试，不会产生重复记录。",
   "errors.MODEL_RESPONSE_INVALID": "Kimi 尚未可靠核实这次请求或回复；可使用原消息安全重试，不会产生重复记录。",
   "errors.MODEL_LOW_QUALITY_RESPONSE": "Kimi 未能在本次请求预算内生成可靠回复；可使用原消息安全重试，不会产生重复记录。",
+  "errors.PLAYER_TEXT_INTERNAL_TERMS": "Kimi 的回复使用了内部分析措辞，而不是直接对你说话。请重试，不会产生重复消息。",
+  "errors.PLAYER_TEXT_QUESTION": "Kimi 的回复在只需复述你的理由时提出了问题。请重试，不会产生重复消息。",
   "errors.RETRYABLE_REQUEST_FAILED": "请求中断或服务器返回了无法读取的错误；可用原消息安全重试，不会产生重复记录。",
   "errors.INVALID_RESPONSE": "服务器响应不完整或无法读取，可重试原操作。",
   "errors.INVALID_MESSAGE_ACTION": "卡片操作无效，请刷新后重试。",

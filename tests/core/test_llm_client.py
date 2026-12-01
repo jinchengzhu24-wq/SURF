@@ -618,3 +618,39 @@ def test_prepare_schema_for_mode_strict_and_title_stripping() -> None:
     assert "anyOf" in branch_node
     assert branch_node["anyOf"][0]["additionalProperties"] is False
     assert branch_node["anyOf"][0]["required"] == ["kind"]
+
+
+async def test_repair_hint_reaches_retry_prompt_untruncated_and_stays_out_of_errors() -> None:
+    hint = "verifiedFeasibleOptions: " + "x" * 1500 + " END"
+    seen: list[int] = []
+
+    def _validator(parsed: SampleSchema) -> SampleSchema:
+        seen.append(parsed.score)
+        if parsed.score < 0:
+            raise LLMValidationError("BAD_SCORE", "score must be >= 0", repair_hint=hint)
+        return parsed
+
+    transport = FakeTransport(
+        [
+            TransportResponse(content=json.dumps({"move_hint": "a", "score": -1})),
+            TransportResponse(content=json.dumps({"move_hint": "b", "score": -2})),
+        ]
+    )
+    with pytest.raises(LLMValidationError) as excinfo:
+        await call_structured(
+            transport,
+            task="hint_gen",
+            model="kimi-k2.6",
+            messages=[{"role": "user", "content": "Hint?"}],
+            response_model=SampleSchema,
+            validator=_validator,
+            max_attempts=2,
+            clock=FakeClock(),
+        )
+
+    repair = transport.calls[1]["messages"][-1]["content"]
+    assert "score must be >= 0" in repair
+    assert hint in repair  # beyond the 800-char validation-error cap, intact
+    assert hint not in str(excinfo.value)
+    assert excinfo.value.repair_hint == hint
+    assert seen == [-1, -2]

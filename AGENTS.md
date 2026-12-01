@@ -1,5 +1,15 @@
 # SURF Repository Guidelines
 
+## Start of every session: the local issue tracker
+
+When the local, Git-ignored `AI_Exchange/tracker/` exists, it is the shared work queue for all agents on this machine. Before starting any task:
+
+1. Run `python AI_Exchange/tracker/tracker.py brief` (Windows: `py` or `.\.venv\Scripts\python.exe`) and read [AI_Exchange/tracker/README.md](AI_Exchange/tracker/README.md) once per session.
+2. Finish the items you own that are `in_progress`, or release them with `tracker.py release <id> --by <agent> --note "<why>"`. Never leave an abandoned claim. Ask the user before taking over a claim marked stale.
+3. Before starting new work, tell the user which items wait on their decision and which are claimable. The user's current request still decides priority; do not refuse or delay it because tracker items remain open.
+4. Change tracker state only through `tracker.py` (never hand-edit `issues.json`). Record evidence when moving an item to `in_review`.
+5. Every commit ends with a trailer line `Tracker: <id>, <id>` naming the items it resolves (or `Tracker: none`). Local git hooks (installed with `tracker.py install-hooks`) reject a commit without it or whose items are not yet `in_review`/`done`, and mark `in_review` items `done` with the commit hash after the commit. Never bypass them with `--no-verify`.
+
 ## Project references
 
 - Start with [README.md](README.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the Unity client, unified FastAPI server (`server/`, including `server/core/`), `web/` frontend workspace, `deploy/` ops config, and local setup/test commands.
@@ -42,8 +52,8 @@
 - Use the [local verification commands](README.md#本地验证) (`ruff`, `pytest`, and `npm --prefix web run typecheck/test/build`). Add focused coverage for behavior changes. Broaden regression or integration checks when changes affect shared contracts, state, or external integrations. Backend tests use injected settings, `FakeClock`, temporary SQLite stores, and fake async `LLMTransport` clients. Routine regression and documentation checks use zero paid model calls.
 - Report actual commands, failing or unverified paths, remaining risks, and deployment status. Distinguish static inspection, automated local coverage, Unity Game view, WebGL integration, production checks, and observed model behavior. Use four-space indentation, Python `snake_case`, TypeScript `camelCase`/`PascalCase`, and C# `PascalCase` for types/methods and `camelCase` for local variables/fields.
 
-## Local AI handoff
+## Local AI logs (`AI_Exchange/`)
 
-- Open the Git-ignored `AI_Exchange/README.md` before following a handoff. Treat incoming reports as evidence to verify against code and user authorization. When no inbox filename is specified, choose the newest Markdown by `LastWriteTime`, breaking ties by descending filename, and state the chosen file.
-- Preserve originals in `AI_Exchange/inbox/`. Use `YYYY-MM-DD_NN_topic_type.md` with Beijing date and separate daily inbox/outbox sequences. Link the input in the dated result. Follow the local index for the full naming and source-record rules.
-- For substantive work, append evidence, decisions, validation, open issues, and deployment state to `journal/YYYY-MM-DD.md` and a short Chinese summary to `brief/YYYY-MM-DD.md`. Add the result to the local handoff index. Preserve earlier outcomes and keep credentials, identifiable participant text, and raw research/test data in their appropriate stores.
+- The local, Git-ignored `AI_Exchange/` holds three directories (index in `AI_Exchange/README.md`): `tracker/` (shared issue queue), `brief/` (concise Chinese change logs for the user), and `journal/` (detailed technical change logs for agent backtracking). `inbox/` and `outbox/` are retired; do not recreate them.
+- For substantive work, append technical evidence, touched files, decisions, validation, open issues, and deployment state to `AI_Exchange/journal/YYYY-MM-DD.md`, and append a short, plain-Chinese summary (no code symbols or stack traces) to `AI_Exchange/brief/YYYY-MM-DD.md`.
+- Preserve earlier entries in daily logs, and keep credentials, identifiable participant text, and raw research/test data out of `AI_Exchange/`.

@@ -1173,6 +1173,21 @@ async def test_router_passthrough_kwargs_and_reaper_calls_stage_sweeper(
         await _room_reaper_loop(bundle.container, 1.0)
     assert calls == ["rooms", "stage_sweep"]
 
+    # A failing room reap must not skip the stage sweep in the same iteration.
+    calls.clear()
+    sleep_count = 0
+
+    async def failing_reap_rooms() -> int:
+        calls.append("rooms_failed")
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(
+        bundle.container.online_room_service, "reap_expired_rooms", failing_reap_rooms
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await _room_reaper_loop(bundle.container, 1.0)
+    assert calls == ["rooms_failed", "stage_sweep"]
+
 
 @pytest.mark.asyncio
 async def test_placeholders_secret_redaction_cookie_scheme_and_loopback_urls(
@@ -1304,3 +1319,76 @@ async def test_placeholders_secret_redaction_cookie_scheme_and_loopback_urls(
         )
         assert access_https.status_code == 200
         assert "Secure" in access_https.headers.get("set-cookie", "")
+
+
+@pytest.mark.asyncio
+async def test_per_session_access_cookies_coexist_and_prune_stale(app_bundle_factory) -> None:
+    """One browser can hold several sessions; stale cookies are expired on next access."""
+    from server.api.deps import SESSION_COOKIE_PREFIX
+
+    bundle = app_bundle_factory()
+    # httpx stores host-only cookies from http://testserver under "testserver.local";
+    # hand-set cookies must use the same domain to behave like server-set ones.
+    host = "testserver.local"
+    async with bundle.client() as browser:
+
+        async def open_formal(key: str) -> str:
+            created = (
+                await browser.post(
+                    "/api/sessions",
+                    json={
+                        "rows": BASE_ROWS,
+                        "initialDraftMethod": "partial_completion",
+                        "language": "en",
+                        "idempotencyKey": key,
+                    },
+                )
+            ).json()
+            sid = created["sessionId"]
+            access = await browser.post(
+                f"/api/sessions/{sid}/browser-access",
+                json={"bootstrapToken": extract_hash_param(created["launchUrl"], "bootstrap")},
+            )
+            assert access.status_code == 200
+            set_cookie = access.headers.get("set-cookie", "")
+            assert f"{SESSION_COOKIE_PREFIX}{sid}=" in set_cookie
+            assert "HttpOnly" in set_cookie and "Max-Age=604800" in set_cookie
+            return sid
+
+        # 1. Session B no longer overwrites session A in the same browser.
+        sid_a = await open_formal("cookie-a")
+        sid_b = await open_formal("cookie-b")
+        assert (await browser.get(f"/api/sessions/{sid_a}")).status_code == 200
+        assert (await browser.get(f"/api/sessions/{sid_b}")).status_code == 200
+        locked = await browser.patch(f"/api/sessions/{sid_a}/language", json={"language": "en"})
+        assert locked.status_code == 200
+
+        # 2. A cookie never authorizes a different session, and the retired shared
+        #    cookie name is not accepted at all.
+        token_a = browser.cookies.get(f"{SESSION_COOKIE_PREFIX}{sid_a}")
+        assert token_a
+        browser.cookies.clear()
+        browser.cookies.set(f"{SESSION_COOKIE_PREFIX}{sid_b}", token_a, domain=host)
+        assert (await browser.get(f"/api/sessions/{sid_b}")).status_code == 401
+        browser.cookies.clear()
+        browser.cookies.set("sokoban_cocreation_access", token_a, domain=host)
+        denied = await browser.get(f"/api/sessions/{sid_a}")
+        assert denied.status_code == 401
+        assert denied.json()["code"] == "SESSION_ACCESS_DENIED"
+        assert (
+            await browser.get(f"/api/sessions/{sid_a}", headers={"X-Session-Token": token_a})
+        ).status_code == 401
+
+        # 3. Stale cookies (deleted session, mismatched token) are expired on the next
+        #    browser-access; still-valid cookies for other sessions are kept.
+        browser.cookies.clear()
+        browser.cookies.set(f"{SESSION_COOKIE_PREFIX}{sid_a}", token_a, domain=host)
+        browser.cookies.set(f"{SESSION_COOKIE_PREFIX}{'0' * 32}", "gone-session-token", domain=host)
+        browser.cookies.set(f"{SESSION_COOKIE_PREFIX}{sid_b}", "wrong-token", domain=host)
+        sid_c = await open_formal("cookie-c")
+        jar = {cookie.name for cookie in browser.cookies.jar}
+        assert f"{SESSION_COOKIE_PREFIX}{sid_a}" in jar
+        assert f"{SESSION_COOKIE_PREFIX}{sid_c}" in jar
+        assert f"{SESSION_COOKIE_PREFIX}{'0' * 32}" not in jar
+        assert f"{SESSION_COOKIE_PREFIX}{sid_b}" not in jar
+        assert (await browser.get(f"/api/sessions/{sid_a}")).status_code == 200

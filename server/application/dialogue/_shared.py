@@ -36,6 +36,11 @@ from server.domain.memory import (
 )
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.i18n.messages import format_verified_diff_summary, get_message
+from server.llm.grounding import (
+    find_internal_player_terms,
+    sanitize_visible_text,
+    validate_visible_language,
+)
 from server.persistence.database import dump_json
 from server.persistence.models import (
     ConversationTurnRecord,
@@ -243,12 +248,49 @@ def serialize_turns_for_llm(turns: Sequence[ConversationTurnRecord]) -> list[dic
     ]
 
 
+_MAX_OFFER_REASON_CHARS = 240
+
+
+def proposal_display_reason(
+    revision_plan: Mapping[str, Any] | None,
+    diagnostics: Mapping[str, Any] | None,
+    language: str,
+) -> str:
+    """The selected strategy's model-written reason, or "" when unsafe to show the player.
+
+    Tries `displayReason`, then the one-line `playObjective`. A candidate is rejected when it
+    is longer than the card allows (never truncated mid-sentence), has digits (plan
+    coordinates are not verified against the final diff), leaked internal identifiers, or
+    internal analysis vocabulary.
+    """
+    strategies = list((revision_plan or {}).get("strategies") or [])
+    index = (diagnostics or {}).get("selectedStrategyIndex")
+    if not isinstance(index, int) or not 1 <= index <= len(strategies):
+        if len(strategies) != 1:
+            return ""
+        index = 1
+    strategy = strategies[index - 1]
+    if not isinstance(strategy, Mapping):
+        return ""
+    for key in ("displayReason", "playObjective"):
+        text = sanitize_visible_text(str(strategy.get(key) or ""), language)
+        if (
+            text
+            and len(text) <= _MAX_OFFER_REASON_CHARS
+            and not any(ch.isdigit() for ch in text)
+            and not validate_visible_language(text, language)
+            and not find_internal_player_terms(text)
+        ):
+            return text
+    return ""
+
+
 def build_proposal_offer_and_binding(
     *,
     base_version: LevelVersionRecord,
     candidate_rows: Sequence[str],
-    summary: str,
     language: str,
+    reason: str = "",
     rationale: str = "",
     available_actions: Sequence[str] | None = None,
     solve_result: Mapping[str, Any] | None = None,
@@ -257,14 +299,20 @@ def build_proposal_offer_and_binding(
     verified_actions: Sequence[str] | None = None,
     binary_compact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Construct Policy-2 proposalOffer (with optional v2 presentation) and execution binding."""
+    """Construct Policy-2 proposalOffer (with optional v2 presentation) and execution binding.
+
+    The summary is always the deterministic description of the verified diff (it also feeds
+    challenge review and the disagreement card); `reason` is an optional player-safe model
+    reason (see `proposal_display_reason`) shown on the card instead of the rationale.
+    """
     clean_rows = list(candidate_rows)
     diff = describe_diff(base_version.rows, clean_rows)
     transitions = derive_entity_transitions(base_version.rows, clean_rows)
     change_summary = summarize_stage_changes(base_version.rows, clean_rows).to_wire_dict()
     verified_diff = format_verified_diff_summary(diff, language)
-    clean_summary = summary.strip()
+    clean_summary = verified_diff
     clean_rationale = rationale.strip() or clean_summary
+    clean_reason = reason.strip() or clean_rationale
     offer: dict[str, Any] = {
         "summary": clean_summary,
         "rationale": clean_rationale,
@@ -288,7 +336,7 @@ def build_proposal_offer_and_binding(
             "summary": clean_summary,
             "rationale": clean_rationale,
             "changes": changes_v2,
-            "reason": clean_rationale,
+            "reason": clean_reason,
         }
         if binary_compact:
             presentation["binaryCompact"] = True

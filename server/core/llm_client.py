@@ -46,7 +46,12 @@ class LLMError(Exception):
 
 
 class LLMValidationError(LLMError):
-    """Raised when model output is empty, truncated, malformed JSON, or invalid."""
+    """Raised when model output is empty, truncated, malformed JSON, or invalid.
+
+    `repair_hint` is extra guidance for the model's retry only (e.g. verified feasible
+    options). It is appended to the repair prompt untruncated (up to its own cap) and is
+    never part of the error message shown in logs or API responses.
+    """
 
     def __init__(
         self,
@@ -55,6 +60,7 @@ class LLMValidationError(LLMError):
         *,
         request_id: str = "",
         attempts_used: int = 0,
+        repair_hint: str = "",
     ) -> None:
         super().__init__(
             code,
@@ -63,6 +69,7 @@ class LLMValidationError(LLMError):
             request_id=request_id,
             attempts_used=attempts_used,
         )
+        self.repair_hint = str(repair_hint or "")
 
 
 class UpstreamLLMError(LLMError):
@@ -402,13 +409,18 @@ class AsyncOpenAITransport:
                     await http_client.aclose()
 
 
+_MAX_REPAIR_HINT_CHARS = 4000
+
+
 def _build_repair_messages(
     original_messages: Sequence[Mapping[str, Any]],
     raw_content: str,
     validation_error: str,
     *,
     error_code: str = "",
+    repair_hint: str = "",
 ) -> list[dict[str, Any]]:
+    hint = f"\n{repair_hint[:_MAX_REPAIR_HINT_CHARS]}" if repair_hint else ""
     repaired = [dict(message) for message in original_messages]
     if error_code == "MODEL_OUTPUT_TRUNCATED":
         if raw_content:
@@ -427,7 +439,7 @@ def _build_repair_messages(
                     f"({len(raw_content)} chars). Keep every text field concise and compact, "
                     "avoid verbose explanations, and output one complete, closed, valid JSON "
                     "object matching the required schema only. "
-                    f"Validation error: {validation_error[:400]}"
+                    f"Validation error: {validation_error[:400]}{hint}"
                 ),
             }
         )
@@ -440,7 +452,7 @@ def _build_repair_messages(
             "content": (
                 "Your previous JSON response failed schema or domain validation. "
                 "Return valid JSON matching the required schema only. "
-                f"Validation error: {validation_error[:800]}"
+                f"Validation error: {validation_error[:800]}{hint}"
             ),
         }
     )
@@ -739,6 +751,7 @@ async def call_structured[T: BaseModel](
                         redact_secrets(str(exc), secret_tuple),
                         request_id=resolved_request_id,
                         attempts_used=attempt,
+                        repair_hint=redact_secrets(exc.repair_hint, secret_tuple),
                     ) from exc
                 except ValueError as exc:
                     raise LLMValidationError(
@@ -758,6 +771,7 @@ async def call_structured[T: BaseModel](
                 redact_secrets(raw_content, secret_tuple),
                 str(err),
                 error_code=err.code,
+                repair_hint=err.repair_hint,
             )
             if retry_delay_seconds > 0:
                 await active_clock.async_sleep(retry_delay_seconds)

@@ -35,6 +35,7 @@ from .._shared import (
     build_proposal_offer_and_binding,
     generate_safe_failure_analysis,
     insert_turn_tx,
+    proposal_display_reason,
     require_current_version_tx,
 )
 
@@ -535,12 +536,13 @@ async def commit_binary_step_impl(
             notice = proposal_res.tradeoff_notice or format_solver_delta_notice(
                 current_ver.solver, proposal_res.solve_result, session.language
             )
-            summary = str(req_record.get("summary") or initial_request)[:240]
             answer_labels = [str(c.get("label") or "") for c in clean_choices if c.get("label")]
             offer, binding = build_proposal_offer_and_binding(
                 base_version=current_ver,
                 candidate_rows=proposal_res.candidate_grid.rows,
-                summary=summary,
+                reason=proposal_display_reason(
+                    proposal_res.revision_plan, proposal_res.diagnostics, session.language
+                ),
                 rationale=notice,
                 language=session.language,
                 solve_result=proposal_res.solve_result.as_dict(),
@@ -551,7 +553,7 @@ async def commit_binary_step_impl(
             )
             binding["requirementRecord"] = proposal_res.requirement_record
             binding["revisionPlan"] = proposal_res.revision_plan
-            assistant_text = notice or summary
+            assistant_text = notice or offer["summary"]
             guidance = {
                 "move": "offer_revision",
                 "proposalOffer": offer,
@@ -659,6 +661,7 @@ async def commit_binary_step_impl(
             int(getattr(proposal_res, "attempts_used", 0) or 0) if proposal_res is not None else 0
         )
         is_deterministic = action == "protected_refusal" and total_attempts == 0
+        salvaged = tuple(getattr(step_res, "deterministic_branch_indices", ()) or ())
         append_audit_event_tx(
             conn,
             cur_session.session_id,
@@ -672,7 +675,8 @@ async def commit_binary_step_impl(
                 "modelGenerationSucceeded": not search_exhausted and not is_deterministic,
                 "deterministicReceipt": is_deterministic,
                 "reliableBodyDelivered": True,
-                "fullQualityPassed": proposal_res is not None or action == "ask",
+                "fullQualityPassed": proposal_res is not None
+                or (action == "ask" and not salvaged),
                 "verifiedProposal": proposal_res is not None,
                 "proposalRequested": True,
                 "attemptsUsed": total_attempts,
@@ -682,6 +686,8 @@ async def commit_binary_step_impl(
                     if search_exhausted
                     else {}
                 ),
+                # L7: A/B slots filled from the verified deterministic menu (1-based).
+                **({"deterministicBranchIndices": list(salvaged)} if salvaged else {}),
             },
             now_iso,
         )

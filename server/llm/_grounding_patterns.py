@@ -228,3 +228,13 @@ TILE_CLAIM_MAP: dict[str, str] = {
     "target": TILE_TARGET,
     "goal": TILE_TARGET,
 }
+
+
+# Internal analysis vocabulary that must never reach player-facing text (challenge replies,
+# manual-edit reviews, offer reasons). Matching text is rejected so the model retries.
+PLAYER_TEXT_BANNED_RE = re.compile(
+    r"\b(?:hypothes[ie]s|the user|the designer|designer's|lineage|verified diff|diffs?"
+    r"|confirmed directions?|solver|searched states|evidence ids?)\b"
+    r"|假设|用户|设计者|谱系|方向指引|已确认(?:的)?方向|求解器|解算器|差异记录|证据\s*ID",
+    re.IGNORECASE,
+)

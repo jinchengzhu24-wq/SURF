@@ -1309,6 +1309,7 @@ async def test_challenge_flow_revise_exit_and_revision_execution_outcome(
         {
             "relation": "different",
             "merit": "reasonable",
+            "reply": "You want to keep that part because it shapes the route.",
             "comparison": "Your idea protects central blocking while aiming for flow.",
         }
     )
@@ -1970,6 +1971,7 @@ async def test_purple_card_guards_challenge_lifecycle_and_ordinary_strip(
         {
             "relation": "different",
             "merit": "reasonable",
+            "reply": "You want to keep that part because it shapes the route.",
             "comparison": "Comparing keeping vs revising the wall removal.",
         }
     )
@@ -3119,3 +3121,59 @@ async def test_play_attempt_bootstrap_rewrites_loopback_return_url(
         assert c_boot.status_code == 200
         assert c_boot.json()["returnUrl"].startswith("https://custom.example/cocreation")
     await custom_container.close()
+
+
+async def test_message_failure_audit_error_does_not_mask_turn_error_or_pin_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing failure-audit write must keep the original error and release the key."""
+    import sqlite3
+
+    from server.application.dialogue import orchestrator as orchestrator_mod
+
+    env = _build_env(tmp_path, responses=[])
+    created = await env["lifecycle"].create_formal_session(
+        rows=BASE_ROWS,
+        initial_draft_method="partial_completion",
+        language="en",
+        idempotency_key="c-audit-fail",
+    )
+    sid = created["sessionId"]
+    access = (
+        await env["lifecycle"].authorize_browser_access(
+            sid, _extract_hash_param(created["launchUrl"], "bootstrap")
+        )
+    )["accessToken"]
+    v1 = (await env["lifecycle"].update_language(sid, access, language="en"))[
+        "currentVersionId"
+    ]
+
+    async def _turn_fails(**_kwargs: Any) -> Any:
+        raise UpstreamLLMError("MODEL_UNAVAILABLE", "route timeout", retryable=True)
+
+    def _audit_locked(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(env["orchestrator"], "_dispatch_inside_guard", _turn_fails)
+    monkeypatch.setattr(orchestrator_mod, "record_message_failure_audit_tx", _audit_locked)
+
+    # 1. Audit write fails -> original upstream error surfaces and the key is released.
+    with pytest.raises(UpstreamLLMError) as first:
+        await env["orchestrator"].send_message(
+            sid, access, base_version_id=v1, idempotency_key="msg-audit-1", content="Hi"
+        )
+    assert first.value.code == "MODEL_UNAVAILABLE"
+    key = env["op_repo"].get_key(sid, "message", "msg-audit-1")
+    assert key is not None and key.status == "failed"
+
+    # 2. Key release also fails -> original error is still not masked.
+    def _release_fails(*_args: Any, **_kwargs: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(env["op_repo"], "complete_key", _release_fails)
+    with pytest.raises(UpstreamLLMError) as second:
+        await env["orchestrator"].send_message(
+            sid, access, base_version_id=v1, idempotency_key="msg-audit-2", content="Hi again"
+        )
+    assert second.value.code == "MODEL_UNAVAILABLE"

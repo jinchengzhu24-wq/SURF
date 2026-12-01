@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
-from server.i18n.messages import format_protected_refusal
+from server.i18n.messages import format_protected_refusal, get_message
 
 from .models import _WALKABLE_TILES, EDITABLE_OPERATORS, BinaryError
 from .plan_parser import parse_revision_plan
@@ -621,6 +621,100 @@ def check_promises(
             detail=f"Candidate did not realize branch promise(s): {summary}.",
         )
     return outcomes
+
+
+def corridor_candidates(rows: Sequence[str], limit: int = 2) -> list[tuple[int, int, str]]:
+    """Walkable 1-based cells whose narrow cross-section satisfies widen_corridor geometry.
+
+    Same geometry as `check_promises` (0 < width < length, length >= 3), narrowest first.
+    """
+    found: list[tuple[int, int, int, int, str]] = []
+    for row in range(2, GRID_HEIGHT):
+        for col in range(2, GRID_WIDTH):
+            for axis in ("vertical", "horizontal"):
+                width = _corridor_span(rows, row, col, axis)
+                if width == 0:
+                    continue
+                along = _corridor_span(
+                    rows, row, col, "horizontal" if axis == "vertical" else "vertical"
+                )
+                if along >= 3 and width < along:
+                    found.append((width, -along, row, col, axis))
+    found.sort()
+    picked: list[tuple[int, int, str]] = []
+    for _, _, row, col, axis in found:
+        if all(abs(row - r) + abs(col - c) > 2 for r, c, _ in picked):
+            picked.append((row, col, axis))
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def fallback_branch_templates(
+    rows: Sequence[str], language: str | None
+) -> list[dict[str, Any]]:
+    """Deterministic candidate A/B branches (label, strategy, promise) for this Stage.
+
+    Used when model-proposed branches fail preflight: the binary pipeline verifies each
+    template with the same deterministic search before offering or using it.
+    """
+    templates: list[dict[str, Any]] = [
+        {
+            "label": get_message("binary.fallback.reduce_walls", language),
+            "strategy": {
+                "effect": "open_route",
+                "focus": None,
+                "operators": ["remove_wall"],
+                "preserve": ["water"],
+                "editBudget": 2,
+            },
+            "promise": {"kind": "reduce_obstacles", "component": "internal_walls", "focus": None},
+        },
+        {
+            "label": get_message("binary.fallback.reduce_water", language),
+            "strategy": {
+                "effect": "open_route",
+                "focus": None,
+                "operators": ["remove_water"],
+                "preserve": ["walls"],
+                "editBudget": 2,
+            },
+            "promise": {"kind": "reduce_obstacles", "component": "water", "focus": None},
+        },
+        {
+            "label": get_message("binary.fallback.shorter_solution", language),
+            "strategy": {
+                "effect": "open_route",
+                "focus": None,
+                "operators": ["remove_wall", "remove_water"],
+                "preserve": [],
+                "editBudget": 3,
+            },
+            "promise": {"kind": "shorter_solution", "component": "obstacles", "focus": None},
+        },
+    ]
+    for row, col, axis in corridor_candidates(rows):
+        templates.append(
+            {
+                "label": get_message(
+                    "binary.fallback.widen_corridor", language, row=row, column=col
+                ),
+                "strategy": {
+                    "effect": "open_route",
+                    "focus": {"row": row, "column": col, "radius": 1},
+                    "operators": ["remove_wall", "remove_water"],
+                    "preserve": [],
+                    "editBudget": 2,
+                },
+                "promise": {
+                    "kind": "widen_corridor",
+                    "component": "obstacles",
+                    "focus": None,
+                    "corridor": {"row": row, "column": col, "axis": axis},
+                },
+            }
+        )
+    return templates
 
 
 def compile_choice_requirements_deterministic(

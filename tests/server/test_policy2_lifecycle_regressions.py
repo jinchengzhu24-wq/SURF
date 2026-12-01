@@ -95,6 +95,7 @@ def _make_review_reason_json() -> str:
         {
             "relation": "different",
             "merit": "reasonable",
+            "reply": "You want to keep that part because it shapes the route.",
             "comparison": (
                 "Keeping the central wall preserves structure while water removal opens space."
             ),

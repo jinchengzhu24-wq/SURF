@@ -14,6 +14,7 @@ from server.core.llm_client import LLMTransport, LLMValidationError, call_struct
 from server.i18n.messages import normalize_language
 from server.llm.grounding import (
     build_stage_facts,
+    find_internal_player_terms,
     sanitize_visible_text,
     validate_visible_language,
     verify_grounding,
@@ -184,6 +185,7 @@ class ChallengeReasonResult:
     relation: str
     merit: str
     comparison: str
+    reply: str
     attempts_used: int
     request_id: str
     latency_ms: int
@@ -482,6 +484,14 @@ class UnderstandingPipeline:
                         ("conflict.nextQuestion", c_next),
                     )
                 )
+            for field_name, text in labeled_texts:
+                internal_terms = find_internal_player_terms(text)
+                if internal_terms:
+                    raise LLMValidationError(
+                        "PLAYER_TEXT_INTERNAL_TERMS",
+                        f"{field_name} is shown to the player and must not contain internal "
+                        f"analysis terms {internal_terms}; address the player as 'you'.",
+                    )
             grounding_msgs: list[str] = []
             leak_msgs: list[str] = []
             for field_name, text in labeled_texts:
@@ -599,6 +609,21 @@ class UnderstandingPipeline:
             if leaks:
                 joined = "; ".join(dict.fromkeys(leaks[:4]))
                 raise LLMValidationError("INTERNAL_TOKEN_LEAK", f"comparison: {joined}")
+            reply = sanitize_visible_text(parsed.reply, locale)
+            if not reply:
+                raise LLMValidationError("EMPTY_BODY", "reply cannot be empty after sanitization.")
+            internal_terms = find_internal_player_terms(reply)
+            if internal_terms:
+                raise LLMValidationError(
+                    "PLAYER_TEXT_INTERNAL_TERMS",
+                    "reply is shown to the player and must not contain internal analysis "
+                    f"terms {internal_terms}; address the player as 'you'.",
+                )
+            if "?" in reply or "？" in reply:
+                raise LLMValidationError(
+                    "PLAYER_TEXT_QUESTION",
+                    "reply must not ask a question; the interface asks the follow-up.",
+                )
             return parsed
 
         result = await call_structured(
@@ -621,6 +646,7 @@ class UnderstandingPipeline:
             result.parsed.relation,
             result.parsed.merit,
             sanitize_visible_text(result.parsed.comparison, locale),
+            sanitize_visible_text(result.parsed.reply, locale),
             result.attempts_used,
             result.request_id,
             result.latency_ms,

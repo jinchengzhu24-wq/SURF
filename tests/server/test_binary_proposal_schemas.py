@@ -1532,6 +1532,8 @@ async def test_binary_pipeline_fast_preflight_widen_corridor_and_empty_focus(
         return real_search(*args, **kwargs)
 
     monkeypatch.setattr(binary_pipeline_mod, "search_revision_plan", _spy_search)
+    # Isolate the fast precondition check: no deterministic feasibility menu (tested separately).
+    monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
 
     valid_attempt_2 = {
         "action": "ask",
@@ -1578,7 +1580,8 @@ async def test_binary_pipeline_fast_preflight_widen_corridor_and_empty_focus(
         language="en",
     )
     assert res_nonwalk.attempts_used == 2
-    assert len(search_calls) == 2  # Only attempt 2's 2 branches ran beam search
+    # Attempt 1: only the surviving water branch is searched; attempt 2: both branches.
+    assert len(search_calls) == 3
     msg_nonwalk = t_nonwalk.calls[1]["messages"][-1]["content"]
     assert "Branch 1 widen_corridor cell (4,6) is not walkable (tile='#')" in msg_nonwalk
     assert "'reduce_obstacles' or 'shorter_solution'" in msg_nonwalk
@@ -1618,7 +1621,7 @@ async def test_binary_pipeline_fast_preflight_widen_corridor_and_empty_focus(
         language="en",
     )
     assert res_geom.attempts_used == 2
-    assert len(search_calls) == 2
+    assert len(search_calls) == 3  # surviving branch of attempt 1 + attempt 2's two
     msg_geom = t_geom.calls[1]["messages"][-1]["content"]
     assert "Branch 1 widen_corridor at (2,2) axis='horizontal' fails corridor geometry" in msg_geom
     assert "width=10, orthogonal length=8" in msg_geom
@@ -1666,7 +1669,7 @@ async def test_binary_pipeline_fast_preflight_widen_corridor_and_empty_focus(
         language="en",
     )
     assert res_shell.attempts_used == 2
-    assert len(search_calls) == 2
+    assert len(search_calls) == 3  # surviving branch of attempt 1 + attempt 2's two
     msg_shell = t_shell.calls[1]["messages"][-1]["content"]
     assert "Branch 1 reduce_obstacles/internal_walls" in msg_shell
     assert "contains 0 matching editable tiles" in msg_shell
@@ -1712,7 +1715,7 @@ async def test_binary_pipeline_fast_preflight_widen_corridor_and_empty_focus(
         language="en",
     )
     assert res_empty_water.attempts_used == 2
-    assert len(search_calls) == 2
+    assert len(search_calls) == 3  # surviving branch of attempt 1 + attempt 2's two
     msg_empty_water = t_empty_water.calls[1]["messages"][-1]["content"]
     assert "Branch 1 reshape_water/water" in msg_empty_water
     assert "requires both '@'" in msg_empty_water
@@ -2322,6 +2325,8 @@ async def test_binary_pipeline_intersection_preflight_and_non_circular_retry_hin
         return real_search(*args, **kwargs)
 
     monkeypatch.setattr(binary_pipeline_mod, "search_revision_plan", _spy_search)
+    # Isolate the fast precondition check: no deterministic feasibility menu (tested separately).
+    monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
 
     valid_attempt_2 = {
         "action": "ask",
@@ -2374,7 +2379,8 @@ async def test_binary_pipeline_intersection_preflight_and_non_circular_retry_hin
         language="en",
     )
     assert res_disjoint.attempts_used == 2
-    assert len(search_calls) == 2  # Only attempt 2's 2 branches searched
+    # Attempt 1: only the surviving branch is searched; attempt 2: both branches.
+    assert len(search_calls) == 3
     msg_disjoint = t_disjoint.calls[1]["messages"][-1]["content"]
     assert "contains 0 matching editable tiles inside strategy.focus=" in msg_disjoint
 
@@ -2452,7 +2458,8 @@ async def test_binary_pipeline_intersection_preflight_and_non_circular_retry_hin
         initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
         language="en",
     )
-    assert len(search_calls) == 0
+    # Attempt 1's failing branch is never searched; its surviving branch is (to allow salvage).
+    assert len(search_calls) == 1
     msg_nodest = t_nodest.calls[1]["messages"][-1]["content"]
     assert "requires both '@' (got 2) and destination '.' or editable '#' (got 0)" in msg_nodest
 

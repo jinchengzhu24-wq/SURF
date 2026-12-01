@@ -166,6 +166,23 @@ MESSAGES: dict[str, dict[str, str]] = {
     # ------------------------------------------------------------------
     # Binary Discovery & Protected Refusals
     # ------------------------------------------------------------------
+    "binary.fallback.question": {
+        "en": "Which direction should we try first?",
+        "zh-CN": "你想先试哪个方向？",
+    },
+    "binary.fallback.reduce_walls": {
+        "en": "Remove some internal walls",
+        "zh-CN": "移除部分内墙",
+    },
+    "binary.fallback.reduce_water": {"en": "Remove some water", "zh-CN": "移除部分水域"},
+    "binary.fallback.shorter_solution": {
+        "en": "Make the solution shorter",
+        "zh-CN": "缩短通关路线",
+    },
+    "binary.fallback.widen_corridor": {
+        "en": "Widen the passage near row {row}, column {column}",
+        "zh-CN": "拓宽第{row}行第{column}列附近的通道",
+    },
     "binary.entity.targets": {"en": "targets", "zh-CN": "目标点"},
     "binary.entity.boxes": {"en": "boxes", "zh-CN": "箱子"},
     "binary.entity.player": {"en": "player start", "zh-CN": "玩家起点"},

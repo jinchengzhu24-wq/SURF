@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import json
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,10 +16,12 @@ from server.core.llm_client import LLMTransport, LLMValidationError, call_struct
 from server.core.solver import SolveResult, solve_min_steps
 from server.domain.proposals import (
     BinaryError,
+    BinaryPromise,
     ProposalSearchExhausted,
     binary_signature,
     check_promises,
     connected_outer_shell,
+    fallback_branch_templates,
     normalize_requirement_record,
     parse_binary_step,
     parse_revision_plan,
@@ -26,7 +31,7 @@ from server.domain.proposals import (
     validate_requirement_record,
 )
 from server.domain.proposals.binary_discovery import _corridor_span, _focus_cells
-from server.i18n.messages import normalize_language
+from server.i18n.messages import get_message, normalize_language
 from server.llm._schemas_proposals import select_binary_discovery_schema
 from server.llm._schemas_tasks import StrictSchema
 from server.llm.grounding import (
@@ -38,6 +43,13 @@ from server.llm.grounding import (
 from server.llm.prompts.binary import build_binary_discovery_messages
 
 from .proposal import format_preflight_issues, merge_revision_strategies
+
+logger = logging.getLogger(__name__)
+
+# Deterministic feasibility menu (L7): verified once per request, only after a branch fails.
+_MENU_BUDGET_SECONDS = 6.0
+_MENU_TEMPLATE_SECONDS = 1.5
+_MENU_MAX_OPTIONS = 4
 
 
 def _check_branch_promise_precondition(
@@ -151,6 +163,49 @@ def _check_branch_promise_precondition(
             )
 
 
+def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
+    detail = str(exc)
+    if not isinstance(exc, ProposalSearchExhausted):
+        return detail
+    reasons = (exc.diagnostics or {}).get("failureReasons")
+    if not reasons:
+        return detail
+    detail = f"{detail} failureReasons={reasons}"
+    if "BINARY_PROMISE_NOT_REALIZED" not in str(reasons):
+        return detail
+    kind = str(promise.get("kind") or "")
+    if kind == "reduce_obstacles":
+        alt_hint = "switching to 'shorter_solution' or 'reshape_water'"
+    elif kind == "shorter_solution":
+        alt_hint = "switching to 'reduce_obstacles' or 'reshape_water'"
+    else:
+        alt_hint = "switching to 'reduce_obstacles' or 'shorter_solution'"
+    return (
+        f"{detail} Try broadening/aligning strategy.focus and promise.focus (or focus=null), "
+        f"increasing editBudget, {alt_hint}, or returning action='blocked' if the request is "
+        "contradictory/impossible."
+    )
+
+
+def _menu_hint(menu: Sequence[Mapping[str, Any]]) -> str:
+    """Repair hint listing branches verified feasible on this Stage (L7)."""
+    if not menu:
+        return (
+            "No deterministic branch was verified feasible on this Stage; return "
+            "action='blocked' if no safe editable change exists."
+        )
+    options = [
+        {"strategy": item["branch"]["strategy"], "promise": item["branch"]["promise"]}
+        for item in menu
+    ]
+    return (
+        "verifiedFeasibleOptions (each realized by deterministic search on this Stage; build "
+        "BOTH branches from two different entries, copying strategy and promise exactly, and "
+        "write your own labels and question): "
+        + json.dumps(options, ensure_ascii=False, separators=(",", ":"))
+    )
+
+
 def _normalize_binary_payload_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Fill context-omitted fields and defaults so downstream domain structures stay consistent."""
     normalized: dict[str, Any] = dict(raw)
@@ -212,6 +267,8 @@ class BinaryDiscoveryResult:
     request_id: str = ""
     latency_ms: int = 0
     usage: dict[str, int | None] = field(default_factory=dict)
+    # 1-based branch indices filled from the verified deterministic menu (L7 salvage).
+    deterministic_branch_indices: tuple[int, ...] = ()
 
 
 class BinaryDiscoveryPipeline:
@@ -290,6 +347,100 @@ class BinaryDiscoveryPipeline:
             needs_initial_requirements=verified_initial_requirements is None,
             can_ask=question_count < 3,
         )
+
+        def _effective_strategy(strategy: Mapping[str, Any]) -> Mapping[str, Any]:
+            return (
+                merge_revision_strategies([*prior_strategies, strategy])
+                if prior_strategies
+                else strategy
+            )
+
+        async def _preflight_branch(
+            idx: int,
+            branch: Mapping[str, Any],
+            base_solve: SolveResult,
+            branch_deadline: float,
+        ) -> BranchPreflightCandidate:
+            """Deterministically realize one branch (strategy + cumulative promises)."""
+            # Binary strategies omit metricGoals (always empty in Policy 2, see
+            # _validate_binary_strategy_dict); the revision-plan parser requires the key.
+            plan = parse_revision_plan(
+                {"strategies": [{"metricGoals": [], **_effective_strategy(branch["strategy"])}]}
+            )
+            cumulative_promises = [*prior_promises, branch["promise"]]
+            outcomes_holder: dict[str, list[dict[str, Any]]] = {}
+
+            def _branch_validator(rows: list[str]) -> SolveResult:
+                rem = remaining_seconds(branch_deadline, clock=self.clock)
+                solved = solve_min_steps(rows, deadline_seconds=min(2.0, rem), clock=self.clock)
+                outcomes_holder["outcomes"] = check_promises(
+                    grid.rows, rows, cumulative_promises, base_solve, solved
+                )
+                return solved
+
+            try:
+                res = await asyncio.to_thread(
+                    search_revision_plan,
+                    grid.rows,
+                    plan,
+                    _branch_validator,
+                    baseline_metrics=base_solve.as_dict(),
+                    deadline=branch_deadline,
+                    maximum_valid_candidates=1,
+                    monotonic_fn=self.clock.monotonic,
+                )
+            except (ProposalSearchExhausted, BinaryError, TimeoutError, ValueError) as exc:
+                raise LLMValidationError(
+                    "BINARY_PREFLIGHT_NOT_FOUND",
+                    (
+                        f"Branch {idx} (promise={branch['promise']['kind']}/"
+                        f"{branch['promise']['component']}) failed deterministic preflight: "
+                        f"{_search_failure_detail(exc, branch['promise'])}"
+                    ),
+                ) from exc
+            return BranchPreflightCandidate(
+                branch_index=idx,
+                label=sanitize_visible_text(branch["label"], locale),
+                rows=res.rows,
+                solve_result=res.validation,
+                promise_outcomes=tuple(outcomes_holder.get("outcomes", ())),
+                strategy=dict(branch["strategy"]),
+            )
+
+        async def _feasible_menu(base_solve: SolveResult) -> list[dict[str, Any]]:
+            """Verified fallback branches for this Stage, computed once per request."""
+            if "menu" in state_holder:
+                return state_holder["menu"]
+            menu: list[dict[str, Any]] = []
+            menu_deadline = self.clock.monotonic() + _MENU_BUDGET_SECONDS
+            if deadline is not None:
+                menu_deadline = min(menu_deadline, deadline)
+            for template in fallback_branch_templates(grid.rows, locale):
+                if len(menu) >= _MENU_MAX_OPTIONS or self.clock.monotonic() >= menu_deadline:
+                    break
+                promise = BinaryPromise.model_validate(template["promise"]).model_dump()
+                if binary_signature(promise) in prior_sigs:
+                    continue
+                branch = {**template, "promise": promise}
+                try:
+                    _check_branch_promise_precondition(
+                        grid.rows,
+                        outer_shell,
+                        branch_index=0,
+                        promise=promise,
+                        strategy=_effective_strategy(template["strategy"]),
+                    )
+                    candidate = await _preflight_branch(
+                        0,
+                        branch,
+                        base_solve,
+                        min(menu_deadline, self.clock.monotonic() + _MENU_TEMPLATE_SECONDS),
+                    )
+                except LLMValidationError:
+                    continue
+                menu.append({"branch": branch, "candidate": candidate})
+            state_holder["menu"] = menu
+            return menu
 
         async def _validate(parsed: StrictSchema) -> StrictSchema:
             nonlocal preflight_remaining
@@ -406,138 +557,64 @@ class BinaryDiscoveryPipeline:
 
             candidates: list[BranchPreflightCandidate] = []
             if step["action"] == "ask":
+                failures: list[str] = []
+                passing: list[tuple[int, Mapping[str, Any]]] = []
                 for idx, branch in enumerate(step["branches"], start=1):
-                    eff_strat = (
-                        merge_revision_strategies([*prior_strategies, branch["strategy"]])
-                        if prior_strategies
-                        else branch["strategy"]
-                    )
-                    _check_branch_promise_precondition(
-                        grid.rows,
-                        outer_shell,
-                        branch_index=idx,
-                        promise=branch["promise"],
-                        strategy=eff_strat,
-                    )
+                    try:
+                        _check_branch_promise_precondition(
+                            grid.rows,
+                            outer_shell,
+                            branch_index=idx,
+                            promise=branch["promise"],
+                            strategy=_effective_strategy(branch["strategy"]),
+                        )
+                    except LLMValidationError as exc:
+                        failures.append(str(exc))
+                        continue
+                    passing.append((idx, branch))
                 base_solve = await _get_baseline()
-                if preflight_remaining <= 0.0:
+                if passing:
+                    if preflight_remaining <= 0.0:
+                        raise LLMValidationError(
+                            "BINARY_PREFLIGHT_NOT_FOUND",
+                            "Deterministic preflight budget exhausted across retries.",
+                        )
+                    pf_start = self.clock.monotonic()
+                    preflight_deadline = pf_start + preflight_remaining
+                    if deadline is not None:
+                        preflight_deadline = min(preflight_deadline, deadline)
+                    try:
+                        per_branch = max(
+                            0.5, (preflight_deadline - self.clock.monotonic()) / len(passing)
+                        )
+                        for idx, branch in passing:
+                            branch_deadline = min(
+                                preflight_deadline, self.clock.monotonic() + per_branch
+                            )
+                            try:
+                                candidate = await _preflight_branch(
+                                    idx, branch, base_solve, branch_deadline
+                                )
+                            except LLMValidationError as exc:
+                                failures.append(str(exc))
+                                continue
+                            candidates.append(candidate)
+                    finally:
+                        preflight_remaining = max(
+                            0.0,
+                            preflight_remaining - max(0.0, self.clock.monotonic() - pf_start),
+                        )
+                if failures:
+                    state_holder["partial"] = {
+                        "step": step,
+                        "initial_requirements": initial_req,
+                        "valid": tuple(candidates),
+                    }
+                    menu = await _feasible_menu(base_solve)
                     raise LLMValidationError(
                         "BINARY_PREFLIGHT_NOT_FOUND",
-                        "Deterministic preflight budget exhausted across retries.",
-                    )
-                pf_start = self.clock.monotonic()
-                preflight_deadline = pf_start + preflight_remaining
-                if deadline is not None:
-                    preflight_deadline = min(preflight_deadline, deadline)
-                try:
-                    per_branch = max(0.5, (preflight_deadline - self.clock.monotonic()) / 2.0)
-
-                    for idx, branch in enumerate(step["branches"], start=1):
-                        strategy_for_search = (
-                            merge_revision_strategies([*prior_strategies, branch["strategy"]])
-                            if prior_strategies
-                            else branch["strategy"]
-                        )
-                        plan = parse_revision_plan({"strategies": [strategy_for_search]})
-                        cumulative_promises = [*prior_promises, branch["promise"]]
-                        branch_deadline = min(
-                            preflight_deadline, self.clock.monotonic() + per_branch
-                        )
-                        promise_outcomes_holder: dict[str, list[dict[str, Any]]] = {}
-
-                        def _branch_validator(
-                            rows: list[str],
-                            *,
-                            _promises: list[dict[str, Any]] = cumulative_promises,
-                            _holder: dict[str, list[dict[str, Any]]] = promise_outcomes_holder,
-                            _b_deadline: float = branch_deadline,
-                        ) -> SolveResult:
-                            rem = remaining_seconds(_b_deadline, clock=self.clock)
-                            solved = solve_min_steps(
-                                rows, deadline_seconds=min(2.0, rem), clock=self.clock
-                            )
-                            outcomes = check_promises(
-                                grid.rows, rows, _promises, base_solve, solved
-                            )
-                            _holder["outcomes"] = outcomes
-                            return solved
-
-                        try:
-                            res = await asyncio.to_thread(
-                                search_revision_plan,
-                                grid.rows,
-                                plan,
-                                _branch_validator,
-                                baseline_metrics=base_solve.as_dict(),
-                                deadline=branch_deadline,
-                                maximum_valid_candidates=1,
-                                monotonic_fn=self.clock.monotonic,
-                            )
-                        except (
-                            ProposalSearchExhausted,
-                            BinaryError,
-                            TimeoutError,
-                            ValueError,
-                        ) as exc:
-                            detail = str(exc)
-                            advice = ""
-                            if isinstance(exc, ProposalSearchExhausted):
-                                reasons = (exc.diagnostics or {}).get("failureReasons")
-                                if reasons:
-                                    detail = f"{detail} failureReasons={reasons}"
-                                    if (
-                                        isinstance(reasons, Mapping)
-                                        and "BINARY_PROMISE_NOT_REALIZED" in reasons
-                                    ) or (
-                                        isinstance(reasons, str)
-                                        and "BINARY_PROMISE_NOT_REALIZED" in reasons
-                                    ):
-                                        p_kind = str(branch["promise"].get("kind") or "")
-                                        if p_kind == "reduce_obstacles":
-                                            alt_hint = (
-                                                "switching to 'shorter_solution' or 'reshape_water'"
-                                            )
-                                        elif p_kind == "shorter_solution":
-                                            alt_hint = (
-                                                "switching to 'reduce_obstacles' or 'reshape_water'"
-                                            )
-                                        else:
-                                            alt_hint = (
-                                                "switching to 'reduce_obstacles' or "
-                                                "'shorter_solution'"
-                                            )
-                                        advice = (
-                                            " Try broadening/aligning strategy.focus and "
-                                            f"promise.focus (or focus=null), increasing "
-                                            f"editBudget, {alt_hint}, or returning "
-                                            "action='blocked' if the request is "
-                                            "contradictory/impossible."
-                                        )
-                            raise LLMValidationError(
-                                "BINARY_PREFLIGHT_NOT_FOUND",
-                                (
-                                    f"Branch {idx} (promise={branch['promise']['kind']}/"
-                                    f"{branch['promise']['component']}) failed deterministic "
-                                    f"preflight: {detail}{advice}"
-                                ),
-                            ) from exc
-
-                        candidates.append(
-                            BranchPreflightCandidate(
-                                branch_index=idx,
-                                label=sanitize_visible_text(branch["label"], locale),
-                                rows=res.rows,
-                                solve_result=res.validation,
-                                promise_outcomes=tuple(
-                                    promise_outcomes_holder.get("outcomes", ())
-                                ),
-                                strategy=branch["strategy"],
-                            )
-                        )
-                finally:
-                    preflight_remaining = max(
-                        0.0,
-                        preflight_remaining - max(0.0, self.clock.monotonic() - pf_start),
+                        " ".join(failures),
+                        repair_hint=_menu_hint(menu),
                     )
 
             step["question"] = sanitize_visible_text(step["question"], locale)
@@ -549,6 +626,65 @@ class BinaryDiscoveryPipeline:
             state_holder["initial_requirements"] = initial_req
             state_holder["candidates"] = tuple(candidates)
             return parsed
+
+        def _salvage(exc: LLMValidationError) -> BinaryDiscoveryResult | None:
+            """Keep the model's verified branches and fill the rest from the verified menu."""
+            partial = state_holder.get("partial")
+            menu = state_holder.get("menu") or []
+            if exc.code != "BINARY_PREFLIGHT_NOT_FOUND" or not partial:
+                return None
+            model_step = partial["step"]
+            chosen: list[tuple[dict[str, Any], BranchPreflightCandidate]] = [
+                (dict(model_step["branches"][cand.branch_index - 1]), cand)
+                for cand in partial["valid"]
+            ][:2]
+            kept = len(chosen)
+            for option in menu:
+                if len(chosen) >= 2:
+                    break
+                sigs = {binary_signature(branch["promise"]) for branch, _ in chosen}
+                labels = {branch["label"] for branch, _ in chosen}
+                branch = option["branch"]
+                if binary_signature(branch["promise"]) in sigs or branch["label"] in labels:
+                    continue
+                chosen.append((dict(branch), option["candidate"]))
+            if len(chosen) < 2:
+                return None
+            raw_step = {
+                "action": "ask",
+                "question": get_message("binary.fallback.question", locale),
+                "note": "",
+                "branches": [
+                    {"label": b["label"], "strategy": b["strategy"], "promise": b["promise"]}
+                    for b, _ in chosen
+                ],
+                "planStrategies": [],
+                "protectedEntities": [],
+                "initialRequirements": model_step["initialRequirements"],
+            }
+            try:
+                step = parse_binary_step(raw_step, question_count)
+            except BinaryError:
+                return None
+            filled = tuple(range(kept + 1, len(chosen) + 1))
+            logger.warning(
+                "binary discovery salvaged with deterministic branches request_id=%s "
+                "filled=%s attempts=%s",
+                exc.request_id,
+                filled,
+                exc.attempts_used,
+            )
+            return BinaryDiscoveryResult(
+                step=step,
+                initial_requirements=partial["initial_requirements"],
+                branch_candidates=tuple(
+                    dataclasses.replace(cand, branch_index=i, label=b["label"])
+                    for i, (b, cand) in enumerate(chosen, start=1)
+                ),
+                attempts_used=exc.attempts_used,
+                request_id=exc.request_id,
+                deterministic_branch_indices=filled,
+            )
 
         now_mono = self.clock.monotonic()
         if deadline is not None:
@@ -563,22 +699,28 @@ class BinaryDiscoveryPipeline:
             model_deadline = None
             attempt_timeout = 70.0
 
-        result = await call_structured(
-            self.transport,
-            task="binary_discovery",
-            model=self.model,
-            messages=messages,
-            response_model=response_model,
-            validator=_validate,
-            deadline=model_deadline,
-            max_attempts=max_attempts,
-            temperature=0.6,
-            max_tokens=4096,
-            attempt_timeout_seconds=attempt_timeout,
-            extra_body=self.extra_body,
-            clock=self.clock,
-            request_id=request_id,
-        )
+        try:
+            result = await call_structured(
+                self.transport,
+                task="binary_discovery",
+                model=self.model,
+                messages=messages,
+                response_model=response_model,
+                validator=_validate,
+                deadline=model_deadline,
+                max_attempts=max_attempts,
+                temperature=0.6,
+                max_tokens=4096,
+                attempt_timeout_seconds=attempt_timeout,
+                extra_body=self.extra_body,
+                clock=self.clock,
+                request_id=request_id,
+            )
+        except LLMValidationError as exc:
+            salvaged = _salvage(exc)
+            if salvaged is None:
+                raise
+            return salvaged
         step = state_holder["step"]
         refusal = (
             render_protected_refusal(step["protectedEntities"], initial_request, locale)

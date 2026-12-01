@@ -13,6 +13,7 @@ import httpx
 import pytest
 from server.container import AppContainer, build_container
 from server.core.clock import FakeClock
+from server.core.generator import generate_demo_level
 from server.core.llm_client import TransportResponse
 from server.main import create_app
 from server.settings import SokobanSettings
@@ -77,8 +78,8 @@ class AppTestBundle:
     settings: SokobanSettings
     container: AppContainer
     clock: FakeClock
-    deepseek_transport: FakeLLMTransport
-    cocreation_transport: FakeLLMTransport
+    deepseek_transport: Any
+    cocreation_transport: Any
 
     def client(self) -> httpx.AsyncClient:
         transport = httpx.ASGITransport(app=self.app)
@@ -92,11 +93,19 @@ def build_test_app_bundle(
     delete_password: str = "delete-pass-123",
     deepseek_responses: list[Any] | None = None,
     cocreation_responses: list[Any] | None = None,
+    deepseek_transport: Any = None,
+    cocreation_transport: Any = None,
+    demo_level_generator: Any = None,
 ) -> AppTestBundle:
-    """Build an isolated FastAPI test app with fake transports and temp SQLite DB."""
+    """Build an isolated FastAPI test app with fake transports and temp SQLite DB.
+
+    Pass `*_transport` to use a custom LLMTransport instead of the queued fakes.
+    """
     clock = FakeClock()
-    deepseek_transport = FakeLLMTransport(deepseek_responses)
-    cocreation_transport = FakeLLMTransport(cocreation_responses)
+    if deepseek_transport is None:
+        deepseek_transport = FakeLLMTransport(deepseek_responses)
+    if cocreation_transport is None:
+        cocreation_transport = FakeLLMTransport(cocreation_responses)
     settings = SokobanSettings(
         data_dir=tmp_path / "data",
         db_path=tmp_path / "data" / "test_sokoban.sqlite3",
@@ -110,6 +119,7 @@ def build_test_app_bundle(
         clock=clock,
         deepseek_transport=deepseek_transport,
         cocreation_transport=cocreation_transport,
+        demo_level_generator=demo_level_generator or generate_demo_level,
     )
     container.db.initialize()
     app = create_app(settings=settings, container=container)

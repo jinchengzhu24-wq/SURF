@@ -8,6 +8,7 @@
 - 每条请求的 `dialogueEvidence` 保留真实 Turn ID、Stage 和用户原话（当前 Stage 最近 24 条 Turn 加活动主题已固定用户来源）。授权新动作或变更状态须绑定当前用户原话或正式操作，助手建议不产生用户约束。
 - **原生结构化 JSON 输出**：所有活跃 LLM 任务均通过 `server.core.llm_client.call_structured`（[llm_client.py](../server/core/llm_client.py)）与 Pydantic v2 `StrictSchema` 模型（`server/llm/schemas.py`、`server/llm/_schemas_tasks.py`、`server/llm/_schemas_proposals.py`：`StageOpeningPayload`、`OrdinaryChatReplyPayload` / `OrdinaryChatWithDisagreementPayload`、`TurnRoutingPayload` / `TurnRoutingWithHumanEditPayload`、`HumanEditEngagementRecoveryPayload`、`BinaryDiscovery*Payload`（含 `BinaryStrategyPayload` 与 `BinaryPromisePayload`）、`RequirementRecordPayload`、`RevisionPlanPayload`、`MapOperationsPayload`、`ManualEditReviewNoConflictPayload` / `ManualEditReviewWithConflictPayload`、`ManualEditConflictClassificationPayload`、`ChallengeReasonReviewPayload`、`PlainTranslationPayload` / `TranslationPayload`、`TranslationVerificationPayload`、`DGGuideSummaryPayload`、`LevelPlanPayload`）进行权威结构化校验。生产环境 Moonshot/Kimi 传输层在启动时显式声明 `response_format_mode="json_object"`，DeepSeek 传输层显式声明 `response_format_mode="prompt_only"`（请求体不传 `response_format` 字段，搭配 `extra_body={"thinking": {"type": "disabled"}}`），两者均由 `call_structured` 将精简后的 Pydantic JSON Schema 注入系统提示词（并在校验失败的修复重试中持续保留）及做单层代码围栏剥离，以规避上游专有 JSON Schema 方言或模型 `response_format` 限制造成的不可重试 HTTP 400 拒收；`call_structured` 仍保留对兼容传输层的 `json_schema` 支持，并彻底废除旧版 `<GUIDANCE>||` 文本拼接解析及运行时遇到 400/422 静默降级的做法。
 - `server/llm/grounding.py` 使用模块级预编译正则对照 `Grid` 快照核验实体、坐标、可达性及 `coordinateLinks`，不破坏正常正文，不把错误地图句或未验证结论写入回复、记忆、卡片或提案。
+- **面向玩家的文字**：质疑理由回复、人工编辑审查（开场、点评、冲突卡）和紫卡理由一律以第二人称直接对玩家说话。`server/llm/grounding.py` 的 `find_internal_player_terms` 拦截内部分析用语（hypothesis、the user/designer、diff、lineage、confirmed direction、solver，以及假设、用户、设计者、谱系、方向指引、求解器等），命中即作为可重试的 `PLAYER_TEXT_INTERNAL_TERMS` 校验失败交给 `call_structured` 重试，不改写文本。
 - 正常正文、可选卡片、链接、进度和记忆分别验收。可选组件无效时保留已验证正文；普通聊天和路线讨论耗尽机会后返回可重试错误且不写助手回合；仅已定义的 Stage 开场允许使用快照兜底。Stage assessment 仅归档，前端不展示独立评价卡。
 
 ## 请求预算、幂等与提交
@@ -31,6 +32,7 @@
 - **三问上限与具体可执行 A/B**：
   - 信息充分时直接进入规划；需澄清时每次发布一道问题与两个具备实质差异的 A/B 按钮，同一主题最多发布三道题（幂等重试、失败发布或翻译不消耗题数）。
   - 两个选项均须基于同一不可变 `StageSnapshot` 生成可执行、可解候选，满足权限、结构、既有固定要求与累计动作，全主题总改动预算不超过 **12 格**（`MAX_EDIT_BUDGET = 12`）。
+  - **预检失败的恢复**：A/B 分支逐一做确定性预检（快速前置条件和有界搜索），并收集全部失败，而不是遇到第一个失败就停止。任一分支失败时，服务端在同一请求内（最多 6 秒）用确定性搜索验证本 Stage 上可行的分支模板（减少内墙、减少水域、缩短解法、在合格走廊格子处拓宽通道），通过 `LLMValidationError.repair_hint` 只附在重试提示中（`verifiedFeasibleOptions`，不进入错误信息、日志或 API 响应）。最后一次尝试仍失败时，保留模型已通过预检的分支，其余位置用已验证的模板分支补足（问题与按钮文字取自 `server/i18n/messages.py` 的 `binary.fallback.*`），并重新经过 `parse_binary_step` 校验；`reply_delivery_outcome` 记录 `deterministicBranchIndices`，同时 `fullQualityPassed=false`。没有任何已验证模板时，保持原来的可重试 `BINARY_PREFLIGHT_NOT_FOUND`。
   - 澄清中仅允许点击当前 A/B 按钮或专用取消（取消不调用模型、不创建 Stage），禁止自由文本绕过。
   - 选择接口 `POST /api/sessions/{session_id}/proposal-discovery/choices` 与取消接口 `POST /api/sessions/{session_id}/proposal-discovery/cancel`（及 `/cocreation/api/...` 别名）绑定 Stage、主题、问题、选项、展示语言与幂等键。
   - 主题私有状态（候选、证明、实施格子）存储在独立索引表 `binary_discovery_topics`（而非从 `audit_events` 扫描），公开 `proposalFlowState` 仅投影问题、选项标签、状态与可重试动作。
@@ -41,13 +43,14 @@
 1. **要求核验**：`RequirementRecordPayload` 核验属性、实体、单位、范围、值与显式转换。确定性归一化清理平台固定保护项的冗余条目，对数值与精确坐标转换保持严格原文证据校验。`invariant` 不可放宽，`goal` 可部分满足但不得反向，`preference` 保留不确定性。
 2. **确定性地图权限**：AI 编辑严格限定于 [grid.py](../server/core/grid.py) 与 [server/domain/proposals/](../server/domain/proposals/) 定义的四种操作——`add_wall`、`remove_wall`、`add_water`、`remove_water`；严禁移动或增删外壳（`outer_shell`）、玩家（`p`）、箱子（`s`）和目标点（`t`）。墙体授权不延伸到水域，反之亦然。
 3. **修改与求解验证**：`ProposalPipeline` 输出局部操作候选并结合有界束搜索回落（`BEAM_WIDTH=24`、`BEAM_DEPTH=3`），通过 [solver.py](../server/core/solver.py) 执行确定性验证：`solve_min_steps`（带静态死锁裁剪）验证可解性与最少步数，**仅当要求涉及推箱数时才惰性调用 `solve_min_pushes`**。任何分支均不得交付未经验证或无实际有效改动的地图。
-4. **紫卡动作与采用**：候选通过复验后冻结逐格 `executionBrief`。紫卡仅对当前 Stage 最新有效 `proposalOffer` 开放 `availableActions`，旧卡保持只读；后端拒绝过期 `sourceTurnId`（区分 `INVALID_CARD_SOURCE` 与 `PROPOSAL_STALE`）。`execute_revision` 仅重放原冻结差异并复验生成待审 proposal，用户明确采用时再次确定性校验和求解后才创建新 Stage。拒绝、失效和失败均保留原图。
+4. **紫卡摘要与理由**：`proposalOffer.summary`（同时写入 `executionBrief.summary`，并作为质疑复核的方案描述和分歧卡的 AI 立场）一律由已验证差异确定性生成（`format_verified_diff_summary`），不使用用户原话或模型文字。卡片理由取所选策略（`diagnostics.selectedStrategyIndex`）的 `displayReason`，仅在不含数字坐标、内部标识和内部分析用语时展示，否则回退为复验说明（`_shared.proposal_display_reason`）。
+5. **紫卡动作与采用**：候选通过复验后冻结逐格 `executionBrief`。紫卡仅对当前 Stage 最新有效 `proposalOffer` 开放 `availableActions`，旧卡保持只读；后端拒绝过期 `sourceTurnId`（区分 `INVALID_CARD_SOURCE` 与 `PROPOSAL_STALE`）。`execute_revision` 仅重放原冻结差异并复验生成待审 proposal，用户明确采用时再次确定性校验和求解后才创建新 Stage。拒绝、失效和失败均保留原图。
 
 ## 质疑、人工编辑与分歧
 
 - 仅使用具体地图、求解、试玩或明确目标证据陈述风险。`WARNING` 须有具体条件证据；不同意 AI、搜索失败或使用人工编辑器本身不构成警告。
-- 标准 `REVISION` 卡允许执行、质疑或替代。首次质疑邀请说明理由；清晰理由复核后生成 `ai_revision_challenge` 选择卡（`challengeCardSchemaVersion=2`）。`choice_pending` 选择“是”重验原冻结差异，“否”在排除旧候选的前提下生成仅允许 `execute_revision` 的新紫卡；`retain_current` 结束分歧且不创建 Stage。
-- 手工编辑通过保存校验即创建新 `human_edit` Stage。`UnderstandingPipeline` 产出 `ManualEditReviewPayload`（观察与基于差异/求解/证据的比较），仅在存在具体冲突时增加一次 `LET'S DISCUSS`，不附带 `WARNING`，也不自动撤回编辑。`humanEditEngagement` 在绑定最新用户原话后记为 `acknowledged` 并解除提案阻塞。
+- 标准 `REVISION` 卡允许执行、质疑或替代。首次质疑邀请说明理由；清晰理由复核后生成 `ai_revision_challenge` 选择卡（`challengeCardSchemaVersion=2`）。`ChallengeReasonReviewPayload` 同时输出 `comparison`（内部比较，仅写入审查记录与看板的挑战卡数据）和 `reply`（第二人称复述玩家理由、不提问、不出现假设等内部用语）；聊天回复与分歧卡 `coreDisagreement` 只使用 `reply`。`choice_pending` 选择“是”重验原冻结差异，“否”在排除旧候选的前提下生成仅允许 `execute_revision` 的新紫卡；`retain_current` 结束分歧且不创建 Stage。
+- 手工编辑通过保存校验即创建新 `human_edit` Stage。`UnderstandingPipeline` 产出 `ManualEditReviewNoConflictPayload` / `ManualEditReviewWithConflictPayload`（第二人称告诉玩家改了哪些格子及经验证的路线影响；仅在提供了已确认方向时以“你之前的想法”进行比较，没有已确认方向时不推测修改动机），仅在存在具体冲突时增加一次 `LET'S DISCUSS`，不附带 `WARNING`，也不自动撤回编辑。`humanEditEngagement` 在绑定最新用户原话后记为 `acknowledged` 并解除提案阻塞。
 
 ## DesignContext、意图与问题进度
 

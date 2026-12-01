@@ -730,7 +730,7 @@
                 {
                   "entryId": "card:0000002b20264000800000000000002b:offer",
                   "kind": "card",
-                  "text": "Make center simpler",
+                  "text": "Verified tile changes (2 total): row 4, column 6: wall → floor; row 6, column 10: wall → floor.",
                   "label": "Proposal direction",
                   "occurredAt": "2026-11-27T08:02:42Z",
                   "language": "en"
@@ -756,7 +756,7 @@
                 {
                   "entryId": "challenge-start:chg_0000002c20264000",
                   "kind": "player_action",
-                  "text": "Challenge this plan: Make center simpler",
+                  "text": "Challenge this plan: Verified tile changes (2 total): row 4, column 6: wall → floor; row 6, column 10: wall → floor.",
                   "label": "Player action",
                   "occurredAt": "2026-11-27T08:02:52Z",
                   "language": "en"
@@ -780,7 +780,7 @@
                 {
                   "entryId": "llm:00000030202640008000000000000030",
                   "kind": "llm_message",
-                  "text": "Removing the water tile opens vertical movement while removing the wall opens the upper center lane.",
+                  "text": "You want to keep that part because it shapes the route.",
                   "label": "LLM",
                   "occurredAt": "2026-11-27T08:03:02Z",
                   "language": "en"
@@ -831,7 +831,7 @@
                 {
                   "entryId": "card:00000032202640008000000000000032:repl-offer",
                   "kind": "card",
-                  "text": "I prefer to remove the water tile instead of the wall.",
+                  "text": "Verified tile changes (1 total): row 5, column 6: water → floor.",
                   "label": "Replacement proposal direction",
                   "occurredAt": "2026-11-27T08:03:12Z",
                   "language": "en"
@@ -1319,7 +1319,7 @@
                 {
                   "entryId": "card:00000049202640008000000000000049:offer",
                   "kind": "card",
-                  "text": "Make center simpler",
+                  "text": "Verified tile changes (1 total): row 4, column 6: wall → floor.",
                   "label": "Proposal direction",
                   "occurredAt": "2026-11-27T08:25:37Z",
                   "language": "en"
@@ -1345,7 +1345,7 @@
                 {
                   "entryId": "challenge-start:chg_0000004a20264000",
                   "kind": "player_action",
-                  "text": "Challenge this plan: Make center simpler",
+                  "text": "Challenge this plan: Verified tile changes (1 total): row 4, column 6: wall → floor.",
                   "label": "Player action",
                   "occurredAt": "2026-11-27T08:25:47Z",
                   "language": "en"
@@ -1369,7 +1369,7 @@
                 {
                   "entryId": "llm:0000004e20264000800000000000004e",
                   "kind": "llm_message",
-                  "text": "Removing the water tile opens vertical movement while removing the wall opens the upper center lane.",
+                  "text": "You want to keep that part because it shapes the route.",
                   "label": "LLM",
                   "occurredAt": "2026-11-27T08:25:57Z",
                   "language": "en"

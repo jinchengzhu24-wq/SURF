@@ -61,13 +61,18 @@ _MANUAL_EDIT_REVIEW_BASE = (
     "All coordinates are 1-based (row, column) matching stageSnapshot and reviewContext.diff "
     "(verifiedDiff); when mentioning changed cells, cite the exact 1-based row and column from "
     "reviewContext.diff.\n"
-    "openingMessage: concise declarative card-free observation of the saved Stage "
-    "(no '?' or '？').\n"
+    "openingMessage, reviewMessage, and any conflict text are shown directly to the player: "
+    "speak to them in the second person ('you' / '你') in the requested language, and never use "
+    "analysis vocabulary such as diff, lineage, confirmed direction, solver, hypothesis, 'the "
+    "user', 'the designer' (or 谱系、方向指引、已确认方向、求解器、假设、用户、设计者).\n"
+    "openingMessage: one or two declarative sentences about the saved Stage (no '?' or '？').\n"
     "assessment: populate non-empty solutionSummary, non-empty difficultyOpinion, features, and "
     "suggestions.\n"
-    "reviewMessage: declarative comparison of the verified diff against confirmed directions and "
-    "lineage (no '?' or '？', no raw evidence IDs, no invented motives when no confirmed direction "
-    "exists)."
+    "reviewMessage: tell the player which cells they changed and the verified effect on the "
+    "route (minimum moves and pushes before and after from reviewContext). Compare with earlier "
+    "design directions only when confirmed ones are supplied, phrased as the player's own earlier "
+    "idea. When none are supplied, describe only what changed and its effect: do not guess why "
+    "the player made the edit or what it is for. No '?' or '？', no evidence IDs."
 )
 
 _MANUAL_EDIT_REVIEW_CONFLICT_ADDENDUM = (
@@ -78,9 +83,16 @@ _MANUAL_EDIT_REVIEW_CONFLICT_ADDENDUM = (
 
 _CHALLENGE_REASON_SYSTEM = (
     "Classify the designer's challenge reason against the active proposal and tentative "
-    "hypotheses. Return ONLY JSON matching ChallengeReasonReviewPayload with relation "
-    "('primary', 'secondary', 'different', 'unclear'), merit ('reasonable', 'not_yet_reasonable', "
-    "'unclear'), and a concise non-empty comparison in the requested language (no internal keys)."
+    "hypotheses. Return ONLY JSON matching ChallengeReasonReviewPayload.\n"
+    "relation: 'primary', 'secondary', 'different', or 'unclear'. merit: 'reasonable', "
+    "'not_yet_reasonable', or 'unclear'.\n"
+    "comparison: internal analysis for researchers only (never shown to the player); compare "
+    "the reason with proposalSummary and the hypotheses in the requested language.\n"
+    "reply: the message shown directly to the player in the requested language. Speak to them "
+    "in the second person ('you' / '你'), restate their reason in your own words in one or two "
+    "short sentences, and stay neutral about who is right. Do not ask a question (the interface "
+    "asks next). Never mention hypotheses, 'the user', 'the designer', the proposal summary, "
+    "internal keys, or analysis terms (假设、用户、设计者).\n"
 )
 
 

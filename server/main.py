@@ -175,18 +175,24 @@ def _error_envelope(
 async def _room_reaper_loop(container: AppContainer, interval_seconds: float) -> None:
     interval = max(1.0, float(interval_seconds))
     secrets_tuple = container.settings.secret_values()
+    jobs = (
+        ("room reaper", container.online_room_service.reap_expired_rooms),
+        ("stage operation sweep", container.stage_service.sweep_expired_operations),
+    )
     while True:
         await asyncio.sleep(interval)
-        try:
-            await container.online_room_service.reap_expired_rooms()
-            await container.stage_service.sweep_expired_operations()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.warning(
-                "Background room reaper iteration failed: %s",
-                redact_secrets(repr(exc), secrets_tuple),
-            )
+        # Each job is isolated so one failing job never skips the other.
+        for label, job in jobs:
+            try:
+                await job()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "Background %s iteration failed: %s",
+                    label,
+                    redact_secrets(repr(exc), secrets_tuple),
+                )
 
 
 def create_app(

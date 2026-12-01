@@ -640,11 +640,13 @@ async def test_understanding_manual_edit_review_classification_and_challenge_val
             {
                 "relation": "primary",
                 "merit": "reasonable",
+                "reply": "You want to keep that part because it shapes the route.",
                 "comparison": "Inspect entityBindings before editing.",
             },
             {
                 "relation": "primary",
                 "merit": "reasonable",
+                "reply": "You want to keep that part because it shapes the route.",
                 "comparison": "The reason directly addresses the central wall tradeoff.",
             },
         ]

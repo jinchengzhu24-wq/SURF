@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from server.application.analytics import DashboardService
 from server.application.dialogue.handlers import (
@@ -24,6 +26,7 @@ from server.application.sessions import (
 )
 from server.application.study import DGGuideService, LevelPlanService, StudyRecordsService
 from server.core.clock import SYSTEM_CLOCK, Clock
+from server.core.generator import generate_demo_level
 from server.core.llm_client import AsyncOpenAITransport, LLMTransport
 from server.llm.pipelines.binary import BinaryDiscoveryPipeline
 from server.llm.pipelines.chat import ChatPipeline
@@ -121,6 +124,7 @@ def build_container(
     db: SQLiteDatabase | None = None,
     deepseek_transport: LLMTransport | None = None,
     cocreation_transport: LLMTransport | None = None,
+    demo_level_generator: Callable[[], Any] = generate_demo_level,
 ) -> AppContainer:
     """Construct the full service graph with strict DeepSeek vs Moonshot isolation."""
     resolved_settings = settings if settings is not None else load_settings()
@@ -258,6 +262,7 @@ def build_container(
         room_sync=online_room_service,
         clock=resolved_clock,
         settings=cocreation_settings,
+        demo_level_generator=demo_level_generator,
     )
     stage_service = StageService(
         resolved_db,
@@ -269,6 +274,7 @@ def build_container(
         room_sync=online_room_service,
         clock=resolved_clock,
         settings=cocreation_settings,
+        demo_level_generator=demo_level_generator,
     )
 
     ordinary_handler = OrdinaryChatHandler(

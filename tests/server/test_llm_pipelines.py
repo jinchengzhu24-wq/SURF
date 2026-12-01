@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -279,6 +280,7 @@ async def test_understanding_pipeline_routing_manual_edit_and_challenge() -> Non
             {
                 "relation": "primary",
                 "merit": "reasonable",
+                "reply": "You want to keep that part because it shapes the route.",
                 "comparison": "The designer directly questions whether removing one wall suffices.",
             },
         ]
@@ -428,6 +430,71 @@ async def test_proposal_pipeline_lazy_min_pushes_and_fallback(
     assert res2.diagnostics["lazyMinPushes"] is True
     assert len(push_calls) > 0
     assert res2.solve_result.solvable is True
+
+
+async def test_proposal_pipeline_runs_solver_off_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Baseline and candidate BFS solves must run in worker threads, never on the loop."""
+    clock = FakeClock()
+    grid = parse_grid(SAMPLE_ROWS)
+    loop_thread = threading.get_ident()
+    solve_threads: list[int] = []
+
+    def _spy_min_steps(*args: Any, **kwargs: Any) -> Any:
+        solve_threads.append(threading.get_ident())
+        return solve_min_steps(*args, **kwargs)
+
+    monkeypatch.setattr(proposal_mod, "solve_min_steps", _spy_min_steps)
+    monkeypatch.setattr(_proposal_eval, "solve_min_steps", _spy_min_steps)
+
+    transport = FakeAsyncTransport(
+        [
+            {
+                "strategies": [
+                    {
+                        "effect": "open_route",
+                        "focus": None,
+                        "operators": ["remove_wall"],
+                        "preserve": [
+                            "outer_shell",
+                            "player",
+                            "boxes",
+                            "targets",
+                            "water",
+                            "unrelated_areas",
+                        ],
+                        "editBudget": 2,
+                        "metricGoals": [],
+                        "requiredTransitions": [],
+                        "anchorEntities": [],
+                        "playObjective": "Open center",
+                        "displayReason": "Remove central wall",
+                    }
+                ]
+            },
+            {
+                "candidates": [
+                    {
+                        "strategyIndex": 1,
+                        "rationale": "Remove wall at (4,6)",
+                        "operations": [
+                            {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."}
+                        ],
+                    }
+                ]
+            },
+        ]
+    )
+    pipeline = ProposalPipeline(transport, model="kimi-k2.6", clock=clock)
+    result = await pipeline.generate_proposal(
+        grid_or_rows=grid, authorized_brief="Clear the middle wall"
+    )
+
+    assert result.source == "llm_operations"
+    # One baseline solve plus at least one candidate validation solve.
+    assert len(solve_threads) >= 2
+    assert loop_thread not in solve_threads
 
 
 # ---------------------------------------------------------------------------
@@ -735,6 +802,44 @@ async def test_level_plan_pipeline_honors_zero_water_and_preferences() -> None:
     assert res.plan["maxWaterAreas"] == 0
     assert res.plan["archetype"] == "goal_room"
     assert transport.calls[0]["max_tokens"] == 4096
+
+
+_BLOCKING_SOLVER_CALLS = frozenset(
+    {"solve_min_steps", "solve_min_pushes", "compute_route_features", "search_revision_plan"}
+)
+
+
+def _direct_calls_in_async_body(fn: ast.AsyncFunctionDef) -> list[tuple[str, int]]:
+    """Collect blocking solver calls made directly by an async function.
+
+    Nested sync defs/lambdas are skipped: they are the callables handed to
+    `asyncio.to_thread`, which is the sanctioned way to run CPU-bound search.
+    """
+    found: list[tuple[str, int]] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name in _BLOCKING_SOLVER_CALLS:
+                found.append((name, node.lineno))
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def test_llm_pipelines_never_run_solver_on_event_loop() -> None:
+    """Guard: async pipeline code must offload BFS/beam search via asyncio.to_thread."""
+    offenders: list[str] = []
+    for path in sorted(Path("server/llm/pipelines").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef):
+                for name, lineno in _direct_calls_in_async_body(node):
+                    offenders.append(f"{path}:{lineno} {node.name}() calls {name}()")
+    assert offenders == [], "Blocking solver calls on the event loop:\n" + "\n".join(offenders)
 
 
 def test_grounding_precompiled_regexes_coordinate_links_and_visible_language() -> None:

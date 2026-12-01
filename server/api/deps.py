@@ -8,13 +8,18 @@ from collections.abc import Mapping
 from typing import Annotated, Any
 from urllib.parse import urlparse
 
-from fastapi import Cookie, Depends, Header, Request, Response
+from fastapi import Depends, Header, Request, Response
 
 from server.application.dialogue.orchestrator import MessageAction
 from server.container import AppContainer
 from server.domain.errors import ValidationError
 
-SESSION_COOKIE_NAME = "sokoban_cocreation_access"
+# One HttpOnly cookie per session (`<prefix><session_id>`): a shared cookie name let a
+# second session in the same browser overwrite the first, and the one-time bootstrap
+# token made that lockout permanent.
+SESSION_COOKIE_PREFIX = "sokoban_cocreation_access_"
+SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
+MAX_SESSION_COOKIES_INSPECTED = 64
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -28,8 +33,23 @@ def get_container(request: Request) -> AppContainer:
 
 
 ContainerDep = Annotated[AppContainer, Depends(get_container)]
-AccessCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)]
-SessionTokenHeader = Annotated[str | None, Header(alias="X-Session-Token")]
+
+
+def session_cookie_name(session_id: str) -> str | None:
+    """Return the per-session access cookie name, or None for unsafe session IDs."""
+    clean = str(session_id or "")
+    if not REQUEST_ID_PATTERN.fullmatch(clean):
+        return None
+    return f"{SESSION_COOKIE_PREFIX}{clean}"
+
+
+def get_session_access_token(request: Request, session_id: str) -> str | None:
+    """Read the browser access token for the `{session_id}` path parameter."""
+    name = session_cookie_name(session_id)
+    return request.cookies.get(name) if name is not None else None
+
+
+AccessCookie = Annotated[str | None, Depends(get_session_access_token)]
 PlayerTokenHeader = Annotated[str | None, Header(alias="X-Player-Token")]
 DeletePasswordHeader = Annotated[str | None, Header(alias="X-Delete-Password")]
 AuthorizationHeader = Annotated[str | None, Header(alias="Authorization")]
@@ -224,18 +244,53 @@ def rewrite_loopback_url(
     return f"{request_origin}{url[len(default_origin):]}"
 
 
-def set_session_access_cookie(request: Request, response: Response, token: str) -> None:
-    """Attach the HttpOnly session cookie with transport-aware Secure flag."""
-    is_https = request.url.scheme == "https"
+def set_session_access_cookie(
+    request: Request, response: Response, session_id: str, token: str
+) -> None:
+    """Attach the per-session HttpOnly access cookie with transport-aware Secure flag."""
+    name = session_cookie_name(session_id)
+    if name is None:
+        raise ValidationError(
+            "INVALID_IDENTIFIER",
+            "error.invalid_identifier",
+            message="session_id is invalid.",
+        )
     response.set_cookie(
-        SESSION_COOKIE_NAME,
+        name,
         token,
         httponly=True,
         samesite="lax",
-        secure=is_https,
-        max_age=60 * 60 * 24 * 30,
+        secure=request.url.scheme == "https",
+        max_age=SESSION_COOKIE_MAX_AGE_SECONDS,
         path="/",
     )
+
+
+def list_session_access_cookies(request: Request) -> dict[str, str]:
+    """Return {session_id: token} for per-session cookies on the request (bounded)."""
+    found: dict[str, str] = {}
+    for name, value in request.cookies.items():
+        if len(found) >= MAX_SESSION_COOKIES_INSPECTED:
+            break
+        if not name.startswith(SESSION_COOKIE_PREFIX) or not value:
+            continue
+        session_id = name[len(SESSION_COOKIE_PREFIX) :]
+        if REQUEST_ID_PATTERN.fullmatch(session_id):
+            found[session_id] = value
+    return found
+
+
+def clear_session_access_cookies(
+    request: Request, response: Response, session_ids: list[str]
+) -> None:
+    """Expire per-session cookies whose sessions are gone or no longer accept the token."""
+    is_https = request.url.scheme == "https"
+    for session_id in session_ids:
+        name = session_cookie_name(session_id)
+        if name is not None:
+            response.delete_cookie(
+                name, path="/", secure=is_https, httponly=True, samesite="lax"
+            )
 
 
 async def resolve_challenge_proposal_id(
@@ -276,15 +331,19 @@ __all__ = [
     "IntegrationTokenHeader",
     "PlayerTokenHeader",
     "REQUEST_ID_PATTERN",
-    "SESSION_COOKIE_NAME",
-    "SessionTokenHeader",
+    "SESSION_COOKIE_MAX_AGE_SECONDS",
+    "SESSION_COOKIE_PREFIX",
+    "clear_session_access_cookies",
     "ensure_session_shape",
     "extract_bearer_token",
     "get_container",
     "get_llm_deadline",
     "get_request_id",
+    "get_session_access_token",
+    "list_session_access_cookies",
     "resolve_challenge_proposal_id",
     "rewrite_loopback_url",
+    "session_cookie_name",
     "set_session_access_cookie",
     "validate_fields",
     "validate_identifier",

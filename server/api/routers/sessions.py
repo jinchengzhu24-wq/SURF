@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
@@ -9,10 +10,11 @@ from fastapi import APIRouter, Request, Response
 from server.api.deps import (
     AccessCookie,
     ContainerDep,
-    SessionTokenHeader,
+    clear_session_access_cookies,
     ensure_session_shape,
     get_llm_deadline,
     get_request_id,
+    list_session_access_cookies,
     rewrite_loopback_url,
     set_session_access_cookie,
     validate_identifier,
@@ -26,7 +28,6 @@ from server.api.schemas import (
     LanguageRequest,
     TranslationRequest,
 )
-from server.domain.errors import AuthError
 from server.settings import DEFAULT_PUBLIC_BASE_URL
 
 router = APIRouter()
@@ -84,8 +85,19 @@ async def authorize_browser_access(
     granted = await container.session_lifecycle_service.authorize_browser_access(
         session_id, payload.bootstrapToken
     )
-    set_session_access_cookie(request, response, granted["accessToken"])
-    return {"sessionId": granted["sessionId"]}
+    granted_id = str(granted["sessionId"])
+    set_session_access_cookie(request, response, granted_id, granted["accessToken"])
+    others = {
+        sid: token
+        for sid, token in list_session_access_cookies(request).items()
+        if sid != granted_id
+    }
+    if others:
+        stale = await asyncio.to_thread(
+            container.session_lifecycle_service.find_stale_browser_tokens, others
+        )
+        clear_session_access_cookies(request, response, stale)
+    return {"sessionId": granted_id}
 
 
 @router.get("/sessions/{session_id}")
@@ -93,14 +105,8 @@ async def get_session(
     session_id: str,
     container: ContainerDep,
     access_cookie: AccessCookie = None,
-    session_token: SessionTokenHeader = None,
 ) -> dict[str, Any]:
-    try:
-        container.session_lifecycle_service.require_browser_session(session_id, access_cookie)
-    except AuthError:
-        if not session_token:
-            raise
-        container.session_lifecycle_service.require_browser_session(session_id, session_token)
+    container.session_lifecycle_service.require_browser_session(session_id, access_cookie)
     return ensure_session_shape(
         await container.session_read_model_service.get_session_payload(session_id)
     )

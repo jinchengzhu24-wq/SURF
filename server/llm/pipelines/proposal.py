@@ -461,15 +461,21 @@ class ProposalPipeline:
 
         need_pushes = requirements_mention_pushes(resolved_record, plan)
         budget = step_budget(deadline, self.clock)
-        baseline_solve = solve_min_steps(base_grid, deadline_seconds=budget, clock=self.clock)
-        baseline_features = compute_route_features(
-            base_grid,
-            baseline_solve,
-            entity_bindings=entity_bindings,
-            need_min_pushes=need_pushes,
-            deadline_seconds=budget,
-            clock=self.clock,
-        )
+
+        def _solve_baseline() -> tuple[SolveResult, dict[str, Any]]:
+            solved = solve_min_steps(base_grid, deadline_seconds=budget, clock=self.clock)
+            features = compute_route_features(
+                base_grid,
+                solved,
+                entity_bindings=entity_bindings,
+                need_min_pushes=need_pushes,
+                deadline_seconds=budget,
+                clock=self.clock,
+            )
+            return solved, features
+
+        # CPU-bound BFS (plus optional min-push search) must not block the event loop.
+        baseline_solve, baseline_features = await asyncio.to_thread(_solve_baseline)
         excluded_set = set(excluded_fingerprints)
         outcomes_by_fp: dict[str, list[dict[str, Any]]] = {}
         validate_candidate = build_candidate_validator(
@@ -573,12 +579,20 @@ class ProposalPipeline:
                 request_id=request_id,
             )
             attempts_total += op_res.attempts_used
-            for cand_grid, strategy_index in applicable_candidates:
-                try:
-                    solved = validate_candidate(cand_grid.rows)
-                    verified.append((cand_grid, solved, strategy_index))
-                except (GridValidationError, SolverError, ValueError):
-                    continue
+
+            def _verify_candidates() -> list[tuple[Grid, SolveResult, int]]:
+                accepted: list[tuple[Grid, SolveResult, int]] = []
+                for cand_grid, strategy_index in applicable_candidates:
+                    try:
+                        solved = validate_candidate(cand_grid.rows)
+                        accepted.append((cand_grid, solved, strategy_index))
+                    except (GridValidationError, SolverError, ValueError):
+                        continue
+                return accepted
+
+            # Candidates are validated sequentially in one worker thread, so the shared
+            # `outcomes_by_fp` dict is never written concurrently.
+            verified.extend(await asyncio.to_thread(_verify_candidates))
         except LLMError:
             pass
 

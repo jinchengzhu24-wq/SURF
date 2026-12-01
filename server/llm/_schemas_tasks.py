@@ -140,14 +140,19 @@ class ManualEditReviewPayload(ManualEditReviewNoConflictPayload):
 
 
 class ChallengeReasonReviewPayload(StrictSchema):
+    """Challenge-reason review: internal `comparison` plus the player-facing `reply`."""
+
     relation: Literal["primary", "secondary", "different", "unclear"]
     merit: Literal["reasonable", "not_yet_reasonable", "unclear"]
     comparison: str = Field(min_length=1, max_length=800)
+    reply: str = Field(min_length=1, max_length=400)
 
     @model_validator(mode="after")
     def _validate_non_blank(self) -> ChallengeReasonReviewPayload:
         if not self.comparison.strip():
             raise ValueError("comparison must not be blank.")
+        if not self.reply.strip():
+            raise ValueError("reply must not be blank.")
         return self
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 
 from server.core.clock import SYSTEM_CLOCK, Clock
@@ -82,6 +82,23 @@ class SessionLifecycleService:
         ):
             raise AuthError("SESSION_ACCESS_DENIED", "error.session_access_denied")
         return session
+
+    def find_stale_browser_tokens(self, tokens: Mapping[str, str]) -> list[str]:
+        """Return session IDs whose stored browser token is gone or no longer matches.
+
+        Used to prune per-session access cookies (e.g. TTL-deleted demos) so a browser
+        never accumulates unbounded cookies. Read-only; never touches research rows.
+        """
+        stale: list[str] = []
+        for session_id, token in tokens.items():
+            session = self._sessions_repo.get_session(session_id)
+            if session is None or not token_matches(
+                token,
+                session.access_token_hash,
+                secret_bytes=self._settings.token_secret_bytes,
+            ):
+                stale.append(session_id)
+        return stale
 
     def require_active_session(
         self,

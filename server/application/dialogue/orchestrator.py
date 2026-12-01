@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Mapping
 from typing import Any, Literal
@@ -42,6 +43,8 @@ from .handlers import (
     OrdinaryChatHandler,
     RevisionCardHandler,
 )
+
+logger = logging.getLogger(__name__)
 
 MessageAction = Literal[
     "send",
@@ -418,24 +421,54 @@ class MessageOrchestrator:
         exc: Exception,
         mark_key_failed: bool = False,
     ) -> None:
-        code, retryable, details = classify_failure(exc)
-        with self._db.write_tx() as conn:
-            record_message_failure_audit_tx(
-                conn,
-                session_id=session_id,
-                base_version_id=base_version_id,
-                message_key=idempotency_key,
-                request_id=request_id,
-                code=code,
-                retryable=retryable,
-                details=details,
-                now_iso=self._clock.utc_now(),
-                emit_reply_failure=isinstance(exc, (LLMError, TimeoutError)),
-            )
-            if mark_key_failed:
-                self._operational_repo.complete_key_tx(
-                    conn, session_id, "message", idempotency_key, status="failed"
+        """Best-effort failure audit that never masks the original turn exception.
+
+        If the combined audit + key update fails (e.g. SQLITE_BUSY), retry only the
+        idempotency key release so the client can retry instead of waiting for the
+        150-second stale takeover.
+        """
+        try:
+            code, retryable, details = classify_failure(exc)
+            with self._db.write_tx() as conn:
+                record_message_failure_audit_tx(
+                    conn,
+                    session_id=session_id,
+                    base_version_id=base_version_id,
+                    message_key=idempotency_key,
+                    request_id=request_id,
+                    code=code,
+                    retryable=retryable,
+                    details=details,
+                    now_iso=self._clock.utc_now(),
+                    emit_reply_failure=isinstance(exc, (LLMError, TimeoutError)),
                 )
+                if mark_key_failed:
+                    self._operational_repo.complete_key_tx(
+                        conn, session_id, "message", idempotency_key, status="failed"
+                    )
+            return
+        except Exception as audit_exc:
+            logger.warning(
+                "Message failure audit could not be recorded session_id=%s request_id=%s "
+                "error_type=%s",
+                session_id,
+                request_id,
+                type(audit_exc).__name__,
+            )
+        if not mark_key_failed:
+            return
+        try:
+            self._operational_repo.complete_key(
+                session_id, "message", idempotency_key, status="failed"
+            )
+        except Exception as release_exc:
+            logger.warning(
+                "Message idempotency key could not be released session_id=%s "
+                "request_id=%s error_type=%s",
+                session_id,
+                request_id,
+                type(release_exc).__name__,
+            )
 
 
 def _find_active_challenge(

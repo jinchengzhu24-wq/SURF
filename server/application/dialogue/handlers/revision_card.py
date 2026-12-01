@@ -27,6 +27,7 @@ from .._shared import (
     build_proposal_offer_and_binding,
     generate_safe_failure_analysis,
     insert_turn_tx,
+    proposal_display_reason,
     require_current_version_tx,
 )
 
@@ -363,7 +364,7 @@ class RevisionCardHandler:
             source_turn_id=assistant_turn_id,
             candidate_rows=list(res.candidate_grid.rows),
             solver_dict=res.solve_result.as_dict(),
-            summary=str((res.requirement_record or {}).get("summary") or brief)[:240],
+            reason=proposal_display_reason(res.revision_plan, res.diagnostics, session.language),
             user_text=user_text or brief,
             idempotency_key=idempotency_key,
             request_id=request_id,
@@ -466,7 +467,7 @@ class RevisionCardHandler:
         source_turn_id: str | None,
         candidate_rows: list[str],
         solver_dict: dict[str, Any],
-        summary: str,
+        reason: str,
         user_text: str,
         idempotency_key: str,
         source: str,
@@ -491,11 +492,11 @@ class RevisionCardHandler:
             )
             diff = describe_diff(cur_ver.rows, candidate_rows)
             verified_diff = format_verified_diff_summary(diff, cur_session.language)
-            assistant_text = tradeoff_notice or verified_diff or summary
+            assistant_text = tradeoff_notice or verified_diff
             offer, binding = build_proposal_offer_and_binding(
                 base_version=cur_ver,
                 candidate_rows=candidate_rows,
-                summary=summary,
+                reason=reason,
                 rationale=assistant_text,
                 language=cur_session.language,
                 solve_result=solver_dict,

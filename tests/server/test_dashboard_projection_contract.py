@@ -256,6 +256,7 @@ def _make_challenge_review_json() -> str:
         {
             "relation": "different",
             "merit": "reasonable",
+            "reply": "You want to keep that part because it shapes the route.",
             "comparison": (
                 "Removing the water tile opens vertical movement while removing the wall "
                 "opens the upper center lane."

@@ -19,7 +19,7 @@ from server.domain.errors import ConflictError, NotFoundError, ValidationError
 from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.domain.proposals import ProposalSearchExhausted
 from server.domain.sessions import describe_diff
-from server.i18n.messages import format_solver_delta_notice, get_message
+from server.i18n.messages import format_solver_delta_notice
 from server.llm.pipelines.proposal import ProposalPipeline
 from server.llm.pipelines.understanding import UnderstandingPipeline
 from server.persistence.database import SQLiteDatabase, dump_json, load_json
@@ -38,6 +38,7 @@ from .._shared import (
     classify_failure,
     generate_safe_failure_analysis,
     insert_turn_tx,
+    proposal_display_reason,
     require_current_version_tx,
 )
 from .revision_card import _collect_excluded_fingerprints, _proposal_review_guidance
@@ -636,15 +637,13 @@ class ChallengeHandler:
                     notice = prop_res.tradeoff_notice or format_solver_delta_notice(
                         current_ver.solver, prop_res.solve_result, session.language
                     )
-                    summary = str(
-                        (prop_res.requirement_record or {}).get("summary") or brief
-                    )[:240]
-                    assistant_text = notice or summary
                     offer, new_binding = build_proposal_offer_and_binding(
                         base_version=current_ver,
                         candidate_rows=candidate_rows,
-                        summary=summary,
-                        rationale=assistant_text,
+                        reason=proposal_display_reason(
+                            prop_res.revision_plan, prop_res.diagnostics, session.language
+                        ),
+                        rationale=notice,
                         language=session.language,
                         available_actions=["execute_revision"],
                         solve_result=prop_res.solve_result.as_dict(),
@@ -652,6 +651,7 @@ class ChallengeHandler:
                     )
                     new_binding["requirementRecord"] = prop_res.requirement_record
                     new_binding["revisionPlan"] = prop_res.revision_plan
+                    assistant_text = notice or offer["summary"]
                     replacement_offer_generated = True
                     model = active_prop_pipe.model
                     attempts_used = prop_res.attempts_used
@@ -756,7 +756,7 @@ class ChallengeHandler:
                     )
                 raise
             next_status = "awaiting_choice"
-            assistant_text = review.comparison or get_message("error.internal", session.language)
+            assistant_text = review.reply
             reviews.append(
                 {
                     "reasonTurnId": user_turn_id,
@@ -764,6 +764,7 @@ class ChallengeHandler:
                     "relation": review.relation,
                     "merit": review.merit,
                     "comparison": review.comparison,
+                    "reply": review.reply,
                     "createdAt": now_iso,
                 }
             )
@@ -781,7 +782,7 @@ class ChallengeHandler:
                 "disagreementId": challenge.challenge_id,
                 "userPosition": user_text.strip()[:400],
                 "aiPosition": proposal_summary[:400],
-                "coreDisagreement": review.comparison,
+                "coreDisagreement": review.reply,
                 "nextQuestion": next_q,
                 "proposalSummary": proposal_summary,
                 "acceptedReason": user_text.strip()[:1200],

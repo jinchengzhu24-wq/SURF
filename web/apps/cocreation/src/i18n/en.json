@@ -360,6 +360,8 @@
   "errors.MODEL_VALIDATION_FAILED": "The model response failed validation checks. Retry without creating a duplicate.",
   "errors.MODEL_RESPONSE_INVALID": "Kimi could not reliably verify this request or reply. Retry without creating a duplicate message.",
   "errors.MODEL_LOW_QUALITY_RESPONSE": "Kimi did not produce a reliable reply within this request's budget. Retry without creating a duplicate message.",
+  "errors.PLAYER_TEXT_INTERNAL_TERMS": "Kimi's reply used internal analysis wording instead of speaking to you. Retry without creating a duplicate message.",
+  "errors.PLAYER_TEXT_QUESTION": "Kimi's reply asked a question where it should only acknowledge your reason. Retry without creating a duplicate message.",
   "errors.RETRYABLE_REQUEST_FAILED": "The request was interrupted or the server returned an unreadable error. Retry the same message without creating a duplicate.",
   "errors.INVALID_RESPONSE": "The server response was incomplete or unreadable. Retry the original operation.",
   "errors.INVALID_MESSAGE_ACTION": "That card action is invalid. Refresh and try again.",
