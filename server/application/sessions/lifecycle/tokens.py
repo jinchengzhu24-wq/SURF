@@ -32,30 +32,27 @@ def generate_session_secret() -> str:
     return secrets.token_hex(32)
 
 
-def hash_token(token: str, *, secret_bytes: bytes | None = None) -> str:
-    """Hash a token with keyed HMAC-SHA256 (or SHA-256 when unkeyed) for storage."""
+def hash_token(token: str, *, secret_bytes: bytes) -> str:
+    """Hash a token with keyed HMAC-SHA256 for storage."""
+    if not secret_bytes:
+        raise ValueError("secret_bytes must be non-empty")
     raw = str(token).encode("utf-8")
-    if secret_bytes:
-        return hmac.new(secret_bytes, raw, hashlib.sha256).hexdigest()
-    return hashlib.sha256(raw).hexdigest()
+    return hmac.new(secret_bytes, raw, hashlib.sha256).hexdigest()
 
 
 def token_matches(
     supplied_token: str | None,
     expected_hash: str | None,
     *,
-    secret_bytes: bytes | None = None,
+    secret_bytes: bytes,
 ) -> bool:
-    """Constant-time verification of a supplied token against a stored hash."""
+    """Constant-time verification of a supplied token against a stored HMAC-SHA256 hash."""
+    if not secret_bytes:
+        raise ValueError("secret_bytes must be non-empty")
     if not supplied_token or not expected_hash:
         return False
     candidate_hmac = hash_token(supplied_token, secret_bytes=secret_bytes)
-    if safe_compare_digest(candidate_hmac, expected_hash):
-        return True
-    if secret_bytes:
-        candidate_plain = hash_token(supplied_token, secret_bytes=None)
-        return safe_compare_digest(candidate_plain, expected_hash)
-    return False
+    return safe_compare_digest(candidate_hmac, expected_hash)
 
 
 def build_launch_url(

@@ -184,14 +184,16 @@ class TranslationService:
         translation_pipeline: TranslationPipeline | None,
         *,
         clock: Clock = SYSTEM_CLOCK,
-        settings: CoCreationAppSettings | None = None,
+        settings: CoCreationAppSettings,
     ) -> None:
+        if settings is None:
+            raise ValueError("settings is required")
         self._sessions_repo = sessions_repo
         self._dialogue_repo = dialogue_repo
         self._read_model = read_model
         self._translation_pipeline = translation_pipeline
         self._clock = clock
-        self._settings = settings or CoCreationAppSettings()
+        self._settings = settings
 
     async def translate_turns(
         self,

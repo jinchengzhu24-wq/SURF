@@ -14,7 +14,7 @@ from server.application.dialogue.translation_service import (
     _apply_translated_guidance,
     _build_translation_item,
 )
-from server.application.sessions import SessionReadModelService
+from server.application.sessions import CoCreationAppSettings, SessionReadModelService
 from server.core.clock import FakeClock
 from server.core.grid import parse_grid
 from server.core.llm_client import (
@@ -508,7 +508,10 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
     sessions_repo = SessionsRepository(db)
     dialogue_repo = DialogueRepository(db)
     op_repo = OperationalRepository(db)
-    read_model = SessionReadModelService(sessions_repo, dialogue_repo, op_repo)
+    test_settings = CoCreationAppSettings(token_secret="unit-test-secret")
+    read_model = SessionReadModelService(
+        sessions_repo, dialogue_repo, op_repo, settings=test_settings
+    )
 
     now = clock.utc_now()
     with db.write_tx() as conn:
@@ -552,6 +555,7 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
         read_model,
         understanding_pipeline=understanding,
         clock=clock,
+        settings=test_settings,
     )
     await rec_svc._recover_human_edit_engagement(
         session_id="s1",

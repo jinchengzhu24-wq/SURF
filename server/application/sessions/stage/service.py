@@ -61,9 +61,11 @@ class StageService(_PlayLifecycleMixin, _DraftRegenLifecycleMixin):
         understanding_pipeline: UnderstandingPipeline | None = None,
         room_sync: RoomSyncWriter | None = None,
         clock: Clock = SYSTEM_CLOCK,
-        settings: CoCreationAppSettings | None = None,
+        settings: CoCreationAppSettings,
         demo_level_generator: Callable[..., Any] = generate_demo_level,
     ) -> None:
+        if settings is None:
+            raise ValueError("settings is required")
         self._db = db
         self._sessions_repo = sessions_repo
         self._operational_repo = operational_repo
@@ -72,7 +74,7 @@ class StageService(_PlayLifecycleMixin, _DraftRegenLifecycleMixin):
         self._understanding_pipeline = understanding_pipeline
         self._room_sync = room_sync
         self._clock = clock
-        self._settings = settings or CoCreationAppSettings()
+        self._settings = settings
         self._demo_level_generator = demo_level_generator
 
     async def save_version(

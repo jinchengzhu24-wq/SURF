@@ -62,8 +62,10 @@ class ProposalService:
         *,
         room_sync: RoomSyncWriter | None = None,
         clock: Clock = SYSTEM_CLOCK,
-        settings: CoCreationAppSettings | None = None,
+        settings: CoCreationAppSettings,
     ) -> None:
+        if settings is None:
+            raise ValueError("settings is required")
         self._db = db
         self._sessions_repo = sessions_repo
         self._operational_repo = operational_repo
@@ -71,7 +73,7 @@ class ProposalService:
         self._binary_handler = binary_handler
         self._room_sync = room_sync
         self._clock = clock
-        self._settings = settings or CoCreationAppSettings()
+        self._settings = settings
 
     async def decide_proposal(
         self,

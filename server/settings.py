@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, field_validator
 from pydantic_settings import NoDecode
 
+from server.api.rate_limit import DEFAULT_TRUSTED_PROXIES
 from server.core.settings import BaseSokobanSettings, parse_allowed_origins
 
 logger = logging.getLogger(__name__)
@@ -50,12 +51,7 @@ DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash"
 DEFAULT_COCREATION_BASE_URL = "https://api.moonshot.cn/v1"
 DEFAULT_COCREATION_MODEL = "kimi-k2.6"
-DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
-    "https://sokobanaidemo.top",
-    "https://www.sokobanaidemo.top",
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
-)
+DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = ()
 
 
 def _coerce_bool(value: Any, default: bool) -> bool:
@@ -168,6 +164,22 @@ class SokobanSettings(BaseSokobanSettings):
     dashboard_delete_password: SecretStr = Field(
         default=SecretStr(""),
         validation_alias=AliasChoices("DASHBOARD_DELETE_PASSWORD", "dashboard_delete_password"),
+    )
+    dashboard_rate_limit_per_minute: float = Field(
+        default=5.0,
+        validation_alias=AliasChoices(
+            "DASHBOARD_RATE_LIMIT_PER_MINUTE", "dashboard_rate_limit_per_minute"
+        ),
+    )
+    dashboard_rate_limit_burst: int = Field(
+        default=5,
+        validation_alias=AliasChoices(
+            "DASHBOARD_RATE_LIMIT_BURST", "dashboard_rate_limit_burst"
+        ),
+    )
+    trusted_proxies: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=DEFAULT_TRUSTED_PROXIES,
+        validation_alias=AliasChoices("TRUSTED_PROXIES", "trusted_proxies"),
     )
     data_dir: Path = Field(
         default=DEFAULT_DATA_DIR,
@@ -305,9 +317,21 @@ class SokobanSettings(BaseSokobanSettings):
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def _clean_allowed_origins(cls, value: Any) -> tuple[str, ...]:
-        if value is None or (isinstance(value, str) and not value.strip()):
-            return DEFAULT_ALLOWED_ORIGINS
         return parse_allowed_origins(value)
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _clean_trusted_proxies(cls, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return DEFAULT_TRUSTED_PROXIES
+        if isinstance(value, (list, tuple)):
+            items = tuple(str(item).strip() for item in value if str(item).strip())
+            return items or DEFAULT_TRUSTED_PROXIES
+        text = str(value).strip()
+        if not text:
+            return DEFAULT_TRUSTED_PROXIES
+        items = tuple(item.strip() for item in text.split(",") if item.strip())
+        return items or DEFAULT_TRUSTED_PROXIES
 
     @property
     def dashboard_dist_dir(self) -> Path:
@@ -491,13 +515,21 @@ class SokobanSettings(BaseSokobanSettings):
             dashboard_delete_password=SecretStr(
                 str(source.get("DASHBOARD_DELETE_PASSWORD") or "").strip()
             ),
+            dashboard_rate_limit_per_minute=_coerce_float(
+                source.get("DASHBOARD_RATE_LIMIT_PER_MINUTE"), 5.0, minimum=0.1
+            ),
+            dashboard_rate_limit_burst=_coerce_int(
+                source.get("DASHBOARD_RATE_LIMIT_BURST"), 5, minimum=1
+            ),
+            trusted_proxies=(
+                source.get("TRUSTED_PROXIES")
+                if source.get("TRUSTED_PROXIES") is not None
+                and str(source.get("TRUSTED_PROXIES")).strip()
+                else DEFAULT_TRUSTED_PROXIES
+            ),
             data_dir=data_dir,
             db_path=db_path,
-            allowed_origins=(
-                parse_allowed_origins(raw_origins)
-                if raw_origins is not None and str(raw_origins).strip()
-                else DEFAULT_ALLOWED_ORIGINS
-            ),
+            allowed_origins=parse_allowed_origins(raw_origins),
             static_dir=Path(static_raw) if static_raw else DEFAULT_STATIC_DIR,
             webgl_build_dir=Path(webgl_raw) if webgl_raw else DEFAULT_WEBGL_DIR,
             public_base_url=str(
@@ -559,6 +591,7 @@ __all__ = [
     "DEFAULT_PUBLIC_BASE_URL",
     "DEFAULT_STATIC_DIR",
     "DEFAULT_TOKEN_SECRET",
+    "DEFAULT_TRUSTED_PROXIES",
     "DEFAULT_WEBGL_BASE_URL",
     "DEFAULT_WEBGL_DIR",
     "PLACEHOLDER_API_KEYS",

@@ -54,10 +54,12 @@ class RecoveryService:
         understanding_pipeline: UnderstandingPipeline | None = None,
         room_sync: RoomSyncWriter | None = None,
         clock: Clock = SYSTEM_CLOCK,
-        settings: CoCreationAppSettings | None = None,
+        settings: CoCreationAppSettings,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         extra_secrets: Sequence[str] = (),
     ) -> None:
+        if settings is None:
+            raise ValueError("settings is required")
         self._db = db
         self._sessions_repo = sessions_repo
         self._operational_repo = operational_repo
@@ -66,7 +68,7 @@ class RecoveryService:
         self._understanding_pipeline = understanding_pipeline
         self._room_sync = room_sync
         self._clock = clock
-        self._settings = settings or CoCreationAppSettings()
+        self._settings = settings
         self._lease_seconds = max(5, int(lease_seconds))
         self._extra_secrets = tuple(s for s in extra_secrets if isinstance(s, str) and s.strip())
 

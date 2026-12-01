@@ -141,6 +141,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "The upstream service rate limit was reached. Please retry shortly.",
         "zh-CN": "上游服务触发限流，请稍后重试。",
     },
+    "error.dashboard_rate_limit": {
+        "en": "Too many password attempts. Please retry shortly.",
+        "zh-CN": "密码验证或删除请求过于频繁，请稍后再试。",
+    },
     "error.legacy_chat_disabled": {
         "en": "The legacy chat endpoint is disabled.",
         "zh-CN": "旧版聊天接口已停用。",

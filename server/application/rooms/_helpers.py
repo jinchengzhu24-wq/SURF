@@ -89,7 +89,7 @@ def authenticate_room_record(
     record: OnlineRoomRecord,
     supplied_token: str | None,
 ) -> dict[str, Any]:
-    """Authenticate a player token against hashed (or legacy raw) room player credentials."""
+    """Authenticate a player token against hashed room player credentials."""
     token = str(supplied_token or "").strip()
     if not token:
         raise AuthError("INVALID_PLAYER_TOKEN", "error.room_invalid_token")
@@ -97,9 +97,6 @@ def authenticate_room_record(
     for player in record.players:
         stored_hash = str(player.get("tokenHash") or "").strip()
         if stored_hash and safe_compare_digest(stored_hash, token_hash):
-            return player
-        stored_raw = str(player.get("token") or "").strip()
-        if stored_raw and safe_compare_digest(stored_raw, token):
             return player
     raise AuthError("INVALID_PLAYER_TOKEN", "error.room_invalid_token")
 

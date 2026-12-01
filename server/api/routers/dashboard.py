@@ -5,17 +5,24 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
-from server.api.deps import ContainerDep, DeletePasswordHeader
+from server.api.deps import (
+    ContainerDep,
+    DeletePasswordHeader,
+    require_dashboard_password_rate_limit,
+)
 from server.api.schemas import DeleteOnlineMatchRequest
 from server.persistence.database import dump_json
 
 router = APIRouter()
 
 
-@router.post("/verify-dashboard-password")
+@router.post(
+    "/verify-dashboard-password",
+    dependencies=[Depends(require_dashboard_password_rate_limit)],
+)
 async def verify_dashboard_password(
     container: ContainerDep,
     x_delete_password: DeletePasswordHeader = None,
@@ -36,7 +43,10 @@ async def get_matchmaking_records(container: ContainerDep) -> PlainTextResponse:
     return PlainTextResponse(body, media_type="text/plain; charset=utf-8")
 
 
-@router.post("/delete-online-match")
+@router.post(
+    "/delete-online-match",
+    dependencies=[Depends(require_dashboard_password_rate_limit)],
+)
 async def delete_online_match(
     payload: DeleteOnlineMatchRequest,
     container: ContainerDep,
@@ -48,7 +58,10 @@ async def delete_online_match(
     )
 
 
-@router.post("/clear-matchmaking-records")
+@router.post(
+    "/clear-matchmaking-records",
+    dependencies=[Depends(require_dashboard_password_rate_limit)],
+)
 async def clear_matchmaking_records(
     container: ContainerDep,
     x_delete_password: DeletePasswordHeader = None,

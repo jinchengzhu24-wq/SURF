@@ -57,17 +57,15 @@ def redact_secrets(text: object, extra_secrets: Iterable[str] = ()) -> str:
 
 
 def parse_allowed_origins(raw: object) -> tuple[str, ...]:
-    """Parse comma-separated CORS origins, defaulting to wildcard when empty."""
+    """Parse comma-separated CORS origins, defaulting to empty tuple (same-origin only)."""
     if raw is None:
-        return ("*",)
+        return ()
     if isinstance(raw, (list, tuple)):
-        items = tuple(str(item).strip() for item in raw if str(item).strip())
-        return items or ("*",)
+        return tuple(str(item).strip() for item in raw if str(item).strip())
     text = str(raw).strip()
     if not text:
-        return ("*",)
-    items = tuple(item.strip() for item in text.split(",") if item.strip())
-    return items or ("*",)
+        return ()
+    return tuple(item.strip() for item in text.split(",") if item.strip())
 
 
 def safe_compare_digest(left: object, right: object) -> bool:
@@ -87,7 +85,7 @@ class BaseSokobanSettings(BaseSettings):
     )
 
     log_level: str = "INFO"
-    allowed_origins: Annotated[tuple[str, ...], NoDecode] = ("*",)
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
 
     @field_validator("log_level", mode="before")
     @classmethod

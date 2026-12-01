@@ -65,6 +65,15 @@ def get_llm_deadline(request: Request) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def require_dashboard_password_rate_limit(request: Request, container: ContainerDep) -> None:
+    """Enforce per-IP token-bucket rate limiting on dashboard password routes."""
+    peer_host = request.client.host if request.client is not None else None
+    container.dashboard_rate_limiter.check_request(
+        peer_host=peer_host,
+        x_forwarded_for=request.headers.get("X-Forwarded-For"),
+    )
+
+
 def validate_identifier(value: str | None, field_name: str) -> str:
     """Enforce safe bounded identifier characters on path/idempotency tokens."""
     clean = str(value or "")
@@ -341,6 +350,7 @@ __all__ = [
     "get_request_id",
     "get_session_access_token",
     "list_session_access_cookies",
+    "require_dashboard_password_rate_limit",
     "resolve_challenge_proposal_id",
     "rewrite_loopback_url",
     "session_cookie_name",

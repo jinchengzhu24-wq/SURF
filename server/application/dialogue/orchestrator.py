@@ -72,8 +72,10 @@ class MessageOrchestrator:
         understanding_pipeline: UnderstandingPipeline | None = None,
         room_sync: RoomSyncWriter | None = None,
         clock: Clock = SYSTEM_CLOCK,
-        settings: CoCreationAppSettings | None = None,
+        settings: CoCreationAppSettings,
     ) -> None:
+        if settings is None:
+            raise ValueError("settings is required")
         self._db = db
         self._sessions_repo = sessions_repo
         self._operational_repo = operational_repo
@@ -85,7 +87,7 @@ class MessageOrchestrator:
         self._understanding_pipeline = understanding_pipeline
         self._room_sync = room_sync
         self._clock = clock
-        self._settings = settings or CoCreationAppSettings()
+        self._settings = settings
 
     async def send_message(
         self,

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from server.api.rate_limit import TokenBucketRateLimiter
 from server.application.analytics import DashboardService
 from server.application.dialogue.handlers import (
     BinaryDiscoveryHandler,
@@ -72,6 +73,7 @@ class AppContainer:
     level_plan_service: LevelPlanService
     study_records_service: StudyRecordsService
     dashboard_service: DashboardService
+    dashboard_rate_limiter: TokenBucketRateLimiter
     session_read_model_service: SessionReadModelService
     session_lifecycle_service: SessionLifecycleService
     stage_service: StageService
@@ -246,6 +248,12 @@ def build_container(
         clock=resolved_clock,
         cocreation_deadline_seconds=resolved_settings.cocreation_deadline_seconds,
     )
+    dashboard_rate_limiter = TokenBucketRateLimiter(
+        rate_per_minute=resolved_settings.dashboard_rate_limit_per_minute,
+        burst=resolved_settings.dashboard_rate_limit_burst,
+        clock=resolved_clock,
+        trusted_proxies=resolved_settings.trusted_proxies,
+    )
 
     session_read_model_service = SessionReadModelService(
         sessions_repo,
@@ -381,6 +389,7 @@ def build_container(
         level_plan_service=level_plan_service,
         study_records_service=study_records_service,
         dashboard_service=dashboard_service,
+        dashboard_rate_limiter=dashboard_rate_limiter,
         session_read_model_service=session_read_model_service,
         session_lifecycle_service=session_lifecycle_service,
         stage_service=stage_service,

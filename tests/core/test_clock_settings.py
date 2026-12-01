@@ -88,8 +88,9 @@ def test_redact_secrets_hides_keys_tokens_and_passwords() -> None:
 
 
 def test_settings_helpers_and_base_class() -> None:
-    assert parse_allowed_origins(None) == ("*",)
-    assert parse_allowed_origins("") == ("*",)
+    assert parse_allowed_origins(None) == ()
+    assert parse_allowed_origins("") == ()
+    assert parse_allowed_origins(" , ") == ()
     assert parse_allowed_origins("https://a.test, http://localhost:8000 ") == (
         "https://a.test",
         "http://localhost:8000",

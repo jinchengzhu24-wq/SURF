@@ -233,6 +233,12 @@ def create_app(
     )
     application.state.container = resolved_container
 
+    if "*" in active_settings.allowed_origins:
+        raise ValueError(
+            "ALLOWED_ORIGINS cannot contain '*' when allow_credentials=True; "
+            "specify explicit origins or leave ALLOWED_ORIGINS empty for same-origin only."
+        )
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(active_settings.allowed_origins),
@@ -278,13 +284,21 @@ def create_app(
                 safe_details,
             )
         attempts_used = safe_details.get("attemptsUsed")
-        headers = (
-            {"X-LLM-Attempts-Used": str(attempts_used)}
-            if isinstance(attempts_used, int)
+        retry_after = safe_details.get("retryAfterSeconds")
+        headers: dict[str, str] = {}
+        if (
+            isinstance(attempts_used, int)
             and not isinstance(attempts_used, bool)
             and attempts_used > 0
-            else None
-        )
+        ):
+            headers["X-LLM-Attempts-Used"] = str(attempts_used)
+        if (
+            isinstance(exc, RateLimitError)
+            and isinstance(retry_after, int)
+            and not isinstance(retry_after, bool)
+            and retry_after > 0
+        ):
+            headers["Retry-After"] = str(retry_after)
         return _error_envelope(
             status_code=status_code,
             code=exc.code,
@@ -292,7 +306,7 @@ def create_app(
             details=safe_details,
             retryable=exc.retryable,
             request_id=req_id,
-            headers=headers,
+            headers=headers or None,
         )
 
     @application.exception_handler(CoreLLMError)
