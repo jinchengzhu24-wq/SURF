@@ -7,7 +7,7 @@ When the local, Git-ignored `AI_Exchange/tracker/` exists, it is the shared work
 1. Run `python AI_Exchange/tracker/tracker.py brief` (Windows: `py` or `.\.venv\Scripts\python.exe`) and read [AI_Exchange/tracker/README.md](AI_Exchange/tracker/README.md) once per session.
 2. Finish the items you own that are `in_progress`, or release them with `tracker.py release <id> --by <agent> --note "<why>"`. Never leave an abandoned claim. Ask the user before taking over a claim marked stale.
 3. Before starting new work, tell the user which items wait on their decision and which are claimable. The user's current request still decides priority; do not refuse or delay it because tracker items remain open.
-4. Change tracker state only through `tracker.py` (never hand-edit `issues.json`). Record evidence when moving an item to `in_review`.
+4. Change tracker state only through `tracker.py` (never hand-edit `issues.json`). Record evidence when moving an item to `in_review`. Do not start `needs_decision` or `blocked` items; when the user decides one in chat, record the decision at once with `tracker.py note <id>` (the user's words in brief) and move it to `open` with `tracker.py status <id> open`.
 5. Every commit ends with a trailer line `Tracker: <id>, <id>` naming the items it resolves (or `Tracker: none`). Local git hooks (installed with `tracker.py install-hooks`) reject a commit without it or whose items are not yet `in_review`/`done`, and mark `in_review` items `done` with the commit hash after the commit. Never bypass them with `--no-verify`.
 
 ## Project references
