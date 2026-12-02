@@ -1,7 +1,9 @@
 import { REQUEST_COPY, isLevelValidationError, t } from "../../i18n";
 import { localStore, storageKeys } from "../../storage/safeStorage";
 import {
+  type AssessmentFailure,
   assessingVersionIds,
+  assessmentFailures,
   assessmentRetryingVersionIds,
   clearReplyNotice,
   composerText,
@@ -47,6 +49,9 @@ import {
   workflowHooks,
 } from "./shared";
 import { ensureVisibleTranslations } from "./translationQueue";
+
+/** Background retries after the first retryable failure (about 1 minute in total). */
+export const MAX_ASSESSMENT_AUTO_RETRIES = 5;
 
 const assessmentIdempotencyKeys = new Map<string, string>();
 const assessmentRetryCounts = new Map<string, number>();
@@ -95,12 +100,24 @@ export function clearAssessmentTimers(): void {
     clearTimeout(timer);
   }
   assessmentRetryTimers.clear();
+  assessmentRetryCounts.clear();
   assessmentRetryingVersionIds.value = new Set();
+  assessmentFailures.value = new Map();
 }
 
-function scheduleAssessmentRetry(versionId: string): void {
-  if (isDeadlineExpired.value || assessmentRetryTimers.has(versionId)) return;
+function setAssessmentFailure(versionId: string, failure: AssessmentFailure | null): void {
+  const next = new Map(assessmentFailures.value);
+  if (failure) next.set(versionId, failure);
+  else next.delete(versionId);
+  assessmentFailures.value = next;
+}
+
+/** Returns false once the automatic retry budget for this Stage is used up. */
+function scheduleAssessmentRetry(versionId: string): boolean {
+  if (isDeadlineExpired.value) return false;
+  if (assessmentRetryTimers.has(versionId)) return true;
   const attempt = assessmentRetryCounts.get(versionId) ?? 0;
+  if (attempt >= MAX_ASSESSMENT_AUTO_RETRIES) return false;
   assessmentRetryCounts.set(versionId, attempt + 1);
 
   const timerId = globalThis.setTimeout(() => {
@@ -111,6 +128,21 @@ function scheduleAssessmentRetry(versionId: string): void {
 
   assessmentRetryTimers.set(versionId, timerId);
   updateSetSignal(assessmentRetryingVersionIds, (set) => set.add(versionId));
+  return true;
+}
+
+/** Player-triggered retry: cancels any scheduled retry and restores the full retry budget. */
+export async function retryAssessment(versionId: string): Promise<void> {
+  if (assessingVersionIds.value.has(versionId)) return;
+  const timer = assessmentRetryTimers.get(versionId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    assessmentRetryTimers.delete(versionId);
+    updateSetSignal(assessmentRetryingVersionIds, (set) => set.delete(versionId));
+  }
+  assessmentRetryCounts.delete(versionId);
+  setAssessmentFailure(versionId, null);
+  await ensureAssessment(versionId);
 }
 
 export async function ensureAssessment(versionId: string): Promise<void> {
@@ -159,6 +191,7 @@ export async function ensureAssessment(versionId: string): Promise<void> {
 
     assessmentRetryCounts.delete(versionId);
     assessmentIdempotencyKeys.delete(versionId);
+    setAssessmentFailure(versionId, null);
     hideGlobalNotice();
     clearReplyNotice();
     void ensureVisibleTranslations();
@@ -166,9 +199,12 @@ export async function ensureAssessment(versionId: string): Promise<void> {
     if (sessionId.value !== capturedSessionId) return;
     const err = asStructuredError(error);
     if (err.retryable && !isDeadlineExpired.value) {
-      scheduleAssessmentRetry(versionId);
+      // Keep retrying in the background, but tell the player at once and offer a manual retry.
+      const autoRetrying = scheduleAssessmentRetry(versionId);
+      setAssessmentFailure(versionId, { error: err, autoRetrying });
       return;
     }
+    setAssessmentFailure(versionId, null);
     if (!isDeadlineExpired.value) {
       showError(err, () => void ensureAssessment(versionId), { versionId });
     }

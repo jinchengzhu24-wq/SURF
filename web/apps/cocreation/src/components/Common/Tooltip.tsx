@@ -38,7 +38,8 @@ export type ActionHelpKey =
   | "ignoreQuestion"
   | "restoreQuestion"
   | "challengeChoice"
-  | "cancelProposal";
+  | "cancelProposal"
+  | "assessmentRetry";
 
 export type TooltipDescriptor =
   | {

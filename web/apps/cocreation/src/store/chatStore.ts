@@ -46,6 +46,15 @@ export const pendingBinary = signal<PendingBinaryAction | null>(null);
 
 export const assessingVersionIds = signal<ReadonlySet<string>>(new Set());
 export const assessmentRetryingVersionIds = signal<ReadonlySet<string>>(new Set());
+
+export interface AssessmentFailure {
+  error: StructuredErrorLike;
+  /** True while a background retry is still scheduled for this Stage. */
+  autoRetrying: boolean;
+}
+
+/** Retryable opening-review failures, keyed by versionId, kept apart from reply notices. */
+export const assessmentFailures = signal<ReadonlyMap<string, AssessmentFailure>>(new Map());
 export const questionFeedbackBusyKeys = signal<ReadonlySet<string>>(new Set());
 export const intentFeedbackBusyKeys = signal<ReadonlySet<string>>(new Set());
 

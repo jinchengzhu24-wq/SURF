@@ -44,6 +44,7 @@ export { retryDelay, showError } from "./shared";
 export { ensureVisibleTranslations } from "./translationQueue";
 export {
   ensureAssessment,
+  retryAssessment,
   playSelectedStage,
   restoreSelectedStage,
   saveManualStage,

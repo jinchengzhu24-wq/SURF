@@ -4,6 +4,7 @@ import { localizeError, t } from "../../i18n";
 import {
   MAX_MESSAGE_LENGTH,
   assessingVersionIds,
+  assessmentFailures,
   assessmentRetryingVersionIds,
   chatBusy,
   chatBusyVersionId,
@@ -42,6 +43,7 @@ import {
 } from "../../store/sessionStore";
 import {
   cancelBinaryProposal,
+  retryAssessment,
   retryBinaryProposal,
   retryPendingMessage,
   sendMessage,
@@ -56,6 +58,7 @@ interface EffectiveFailure {
   message: string;
   retryAction: (() => void | Promise<void>) | null;
   isBinaryRetry?: boolean;
+  isAssessmentRetry?: boolean;
 }
 
 export function Composer(): JSX.Element {
@@ -148,6 +151,17 @@ export function Composer(): JSX.Element {
         message: t(lang, hasChoices ? "binarySavedChoicesRetry" : "binarySavedRequestRetry"),
         retryAction: retryBinaryProposal,
         isBinaryRetry: true,
+      };
+    } else if (assessmentFailures.value.has(vid)) {
+      const assessmentFailure = assessmentFailures.value.get(vid)!;
+      failure = {
+        error: assessmentFailure.error,
+        message: t(
+          lang,
+          assessmentFailure.autoRetrying ? "assessmentRetrying" : "assessmentUnavailable",
+        ),
+        retryAction: () => retryAssessment(vid),
+        isAssessmentRetry: true,
       };
     } else if (
       chatStatus.value === "error" &&
@@ -250,8 +264,13 @@ export function Composer(): JSX.Element {
       isDirty.value &&
       (effectiveBinaryAction?.kind === "choice" || Boolean(effectiveBinaryAction?.choiceId)),
   );
+  const assessmentInFlight = Boolean(failure?.isAssessmentRetry && assessingVersionIds.value.has(vid));
   const retryDisabled =
-    busy.value || unityPlayActive.value || !failure?.retryAction || binaryChoiceDirtyBlocked;
+    busy.value ||
+    unityPlayActive.value ||
+    !failure?.retryAction ||
+    binaryChoiceDirtyBlocked ||
+    assessmentInFlight;
 
   return (
     <div class="composer-dock">
@@ -398,7 +417,7 @@ export function Composer(): JSX.Element {
               }}
               {...tooltipHandlers({
                 kind: "action",
-                helpKey: "chatRetry",
+                helpKey: failure?.isAssessmentRetry ? "assessmentRetry" : "chatRetry",
                 titleKey: "retry",
                 status: binaryChoiceDirtyBlocked ? t(lang, "hint.binaryDraftReset") : undefined,
               })}

@@ -15,8 +15,12 @@ import { TilePalette } from "../components/Workspace/TilePalette";
 import { REQUEST_COPY, en, formatTechnicalError, localizeError, t, zhCN } from "../i18n";
 import { createSafeStorage } from "../storage/safeStorage";
 import {
+  assessmentFailures,
+  chatError,
+  chatStatus,
   clearPendingMessage,
   composerText,
+  isGenerationPending,
   pendingBinary,
   persistPendingBinary,
   translationFailures,
@@ -37,6 +41,10 @@ import {
 import * as workflows from "../store/workflows";
 import { api } from "../store/workflows/shared";
 import { clearTranslationRetryTimer } from "../store/workflows/translationQueue";
+import {
+  MAX_ASSESSMENT_AUTO_RETRIES,
+  clearAssessmentTimers,
+} from "../store/workflows/versionActions";
 import type { Session, Turn } from "../types";
 
 const SAMPLE_ROWS = [
@@ -1119,5 +1127,95 @@ describe("Coordinate route BFS & Chat components", () => {
     getSessionSpy.mockClear();
     await workflows.sendMessage();
     expect(getSessionSpy).toHaveBeenCalledWith("sess_1");
+  });
+});
+
+describe("opening assessment failures", () => {
+  const unavailable = {
+    code: "LLM_PROVIDER_UNAVAILABLE",
+    message: "Provider unavailable",
+    retryable: true,
+  };
+
+  function startOnFreshStage(): void {
+    chatStatus.value = "idle";
+    chatError.value = null;
+    applySession(makeSession());
+    sessionId.value = "sess_1";
+    selectedVersionId.value = "v1";
+  }
+
+  afterEach(() => {
+    clearAssessmentTimers();
+    chatStatus.value = "idle";
+    chatError.value = null;
+    vi.useRealTimers();
+  });
+
+  it("shows a readable retry notice on the first retryable failure and stops after the retry budget", async () => {
+    vi.useFakeTimers();
+    startOnFreshStage();
+    // A stale chat error from an earlier Stage must not hide the new Stage's review failure.
+    chatStatus.value = "error";
+    chatError.value = { code: "CLARIFICATION_IN_PROGRESS", message: "Busy", retryable: false };
+    const assessSpy = vi.spyOn(api, "createAssessment").mockRejectedValue(unavailable);
+    render(<Composer />);
+
+    await workflows.ensureAssessment("v1");
+    expect(assessSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(t("en", "assessmentRetrying"))).toBeTruthy();
+    expect(screen.queryByText(t("en", "assessmentPending"))).toBeNull();
+    const retryButton = screen.getByRole("button", { name: t("en", "retry") }) as HTMLButtonElement;
+    expect(retryButton.disabled).toBe(false);
+    expect(isGenerationPending.value).toBe(true);
+
+    // Background retries back off 2 + 4 + 8 + 16 + 32 seconds, then stop.
+    await vi.advanceTimersByTimeAsync(62_000);
+    expect(assessSpy).toHaveBeenCalledTimes(1 + MAX_ASSESSMENT_AUTO_RETRIES);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(assessSpy).toHaveBeenCalledTimes(1 + MAX_ASSESSMENT_AUTO_RETRIES);
+    expect(screen.getByText(t("en", "assessmentUnavailable"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("en", "retry") })).toBeTruthy();
+    // Final submission is no longer blocked once background retries have stopped.
+    expect(isGenerationPending.value).toBe(false);
+  });
+
+  it("manual retry cancels the scheduled retry, keeps the idempotency key, and clears the notice on success", async () => {
+    vi.useFakeTimers();
+    startOnFreshStage();
+    const reviewed = makeSession({
+      assessments: [{ versionId: "v1", assistantTurnId: "t_open" }],
+      turns: [
+        {
+          turnId: "t_open",
+          versionId: "v1",
+          sequence: 1,
+          role: "assistant",
+          content: "Here is my take on the map.",
+          language: "en",
+        },
+      ],
+    });
+    const assessSpy = vi
+      .spyOn(api, "createAssessment")
+      .mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce(reviewed);
+    render(<Composer />);
+
+    await workflows.ensureAssessment("v1");
+    fireEvent.click(screen.getByRole("button", { name: t("en", "retry") }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(assessSpy).toHaveBeenCalledTimes(2);
+    expect(assessSpy.mock.calls[1][2]).toBe(assessSpy.mock.calls[0][2]);
+    expect(assessmentFailures.value.has("v1")).toBe(false);
+    expect(screen.queryByText(t("en", "assessmentRetrying"))).toBeNull();
+    expect(screen.queryByRole("button", { name: t("en", "retry") })).toBeNull();
+    expect(session.value?.assessments).toHaveLength(1);
+    expect(isGenerationPending.value).toBe(false);
+
+    // The cancelled background retry never fires.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(assessSpy).toHaveBeenCalledTimes(2);
   });
 });
