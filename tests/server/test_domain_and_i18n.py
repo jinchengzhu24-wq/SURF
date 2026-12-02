@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import string
+from types import SimpleNamespace
 
 import pytest
 from pydantic import TypeAdapter
@@ -52,6 +53,8 @@ from server.domain.proposals import (
     search_revision_plan,
     validate_requirement_record,
 )
+from server.domain.proposals.models import MetricGoal
+from server.domain.proposals.search import _metric_matches
 from server.domain.rooms import (
     CoCreationFlowEvent,
     PlayResultSummary,
@@ -762,3 +765,20 @@ def test_i18n_catalog_en_zh_parity_and_formatters() -> None:
         [{"kind": "entity", "entity": "B1", "expected": {"row": 3, "column": 7}}],
         "zh-CN",
     )
+
+
+def test_metric_matches_propagates_min_pushes_code_defects() -> None:
+    goals = [MetricGoal("minimumPushes", "increase")]
+    baseline = {"minimumPushes": 2}
+    validation = SimpleNamespace(
+        rows=("row",), solution_steps=10, solution_pushes=3, searched_states=5
+    )
+
+    assert _metric_matches(goals, baseline, validation, min_pushes_fn=lambda _rows: 4) == 1
+    assert _metric_matches(goals, baseline, validation, min_pushes_fn=lambda _rows: None) == 0
+
+    def broken(_rows: object) -> int:
+        raise RuntimeError("solver adapter bug")
+
+    with pytest.raises(RuntimeError, match="solver adapter bug"):
+        _metric_matches(goals, baseline, validation, min_pushes_fn=broken)

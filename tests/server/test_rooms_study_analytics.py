@@ -15,6 +15,7 @@ from server.application import (
     OnlineRoomService,
     StudyRecordsService,
 )
+from server.application.rooms._sync_tx import _resolve_missing_room_session_id
 from server.core.clock import FakeClock
 from server.core.llm_client import TransportResponse, UpstreamLLMError
 from server.domain.errors import (
@@ -1650,3 +1651,87 @@ async def test_missing_room_sync_emits_structured_warning_audit_and_reason(
         assert ev.payload["reason"] == "ROOM_NOT_FOUND"
         assert secret_intention not in json.dumps(ev.payload)
 
+
+
+def test_missing_room_session_lookup_surfaces_database_errors() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        assert (
+            _resolve_missing_room_session_id(
+                conn, match_id="m" * 32, player_slot=1, event_payload={"sessionId": "s-1"}
+            )
+            == "s-1"
+        )
+        # Infrastructure failures (here: the lookup table is unavailable) must propagate so the
+        # surrounding write transaction rolls back instead of skipping the audit row silently.
+        with pytest.raises(sqlite3.OperationalError):
+            _resolve_missing_room_session_id(conn, match_id="m" * 32, player_slot=1)
+        # coCreationSessionId is never written by any client; it is not a session source.
+        with pytest.raises(sqlite3.OperationalError):
+            _resolve_missing_room_session_id(
+                conn,
+                match_id="m" * 32,
+                player_slot=1,
+                event_payload={"coCreationSessionId": "legacy"},
+            )
+    finally:
+        conn.close()
+
+
+async def test_room_poll_uses_one_write_tx_and_preserves_expiry_semantics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock()
+    db = SQLiteDatabase(tmp_path / "poll.sqlite3")
+    repo = RoomsRepository(db)
+    svc = OnlineRoomService(repo, clock=clock, room_ttl_seconds=60.0)
+
+    r1 = await svc.create_room(study_session_id="s1", menu_started_flow=True)
+    await svc.join_room(room_code=r1["roomCode"], study_session_id="s2")
+    expiring = await svc.create_room(study_session_id="s3", menu_started_flow=True)
+    designing = await svc.create_room(study_session_id="s4", menu_started_flow=True)
+    with db.write_tx() as conn:
+        conn.execute(
+            "INSERT INTO design_sessions("
+            "session_id, mode, language, language_locked, status, access_token_hash, "
+            "integration_token_hash, bootstrap_token_hash, current_version_id, "
+            "match_id, player_slot, created_at, updated_at"
+            ") VALUES ('d1', 'unity', 'en', 1, 'active', 'a', 'i', 'b', 'v1', ?, 1, "
+            "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            (designing["matchId"],),
+        )
+
+    original_write_tx = db.write_tx
+    write_calls: list[int] = []
+
+    def counting_write_tx() -> Any:
+        write_calls.append(1)
+        return original_write_tx()
+
+    monkeypatch.setattr(db, "write_tx", counting_write_tx)
+
+    # A live room poll only refreshes the TTL: exactly one write transaction.
+    polled = await svc.get_room(r1["matchId"], r1["playerToken"])
+    assert polled["matchId"] == r1["matchId"]
+    assert len(write_calls) == 1
+
+    clock.advance(61.0)
+
+    # An expired room still answers ROOM_NOT_FOUND and is reaped with its room_expired event.
+    with pytest.raises(NotFoundError) as exc_info:
+        await svc.get_room(expiring["matchId"], expiring["playerToken"])
+    assert exc_info.value.code == "ROOM_NOT_FOUND"
+    assert repo.get_room(expiring["matchId"]) is None
+    assert any(
+        ev.event_type == "room_expired" for ev in repo.list_room_events(expiring["matchId"])
+    )
+
+    # An expired room with an active design session survives the reap and stays readable.
+    write_calls.clear()
+    kept = await svc.get_room(designing["matchId"], designing["playerToken"])
+    assert kept["matchId"] == designing["matchId"]
+    assert len(write_calls) == 2  # one reap (room was expired) plus the TTL touch
+    write_calls.clear()
+    await svc.get_room(designing["matchId"], designing["playerToken"])
+    assert len(write_calls) == 1  # TTL refreshed, back to touch-only polls

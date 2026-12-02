@@ -18,7 +18,13 @@ from server.core.grid import (
     parse_grid,
 )
 from server.core.llm_client import LLMError, LLMTransport, LLMValidationError, call_structured
-from server.core.solver import SolverError, SolveResult, solve_min_pushes, solve_min_steps
+from server.core.solver import (
+    SolverDeadlineExceededError,
+    SolverError,
+    SolveResult,
+    solve_min_pushes,
+    solve_min_steps,
+)
 from server.domain.proposals import (
     EDITABLE_OPERATORS,
     EFFECT_OPERATORS,
@@ -233,6 +239,24 @@ def _needs_joint_strategy(strategies: Sequence[Mapping[str, Any]]) -> bool:
         if all_ops.issubset(usable):
             return False
     return True
+
+
+def _minimum_pushes_or_none(rows: Sequence[str], *, deadline: float, clock: Clock) -> int | None:
+    """Return a candidate's minimum pushes, or None when the push solver cannot decide it.
+
+    Deadline exhaustion propagates so the caller's shared budget is honored; any
+    non-solver exception is a code defect and propagates as well.
+    """
+    try:
+        return solve_min_pushes(
+            rows,
+            deadline_seconds=step_budget(deadline, clock),
+            clock=clock,
+        ).minimum_pushes
+    except SolverDeadlineExceededError:
+        raise
+    except SolverError:
+        return None
 
 
 class ProposalPipeline:
@@ -612,14 +636,9 @@ class ProposalPipeline:
 
         search_cap = self.clock.monotonic() + 20.0
         search_deadline = min(deadline, search_cap) if deadline is not None else search_cap
+        clock = self.clock
         min_pushes_fn = (
-            (
-                lambda rows: solve_min_pushes(
-                    rows,
-                    deadline_seconds=step_budget(search_deadline, self.clock),
-                    clock=self.clock,
-                ).minimum_pushes
-            )
+            (lambda rows: _minimum_pushes_or_none(rows, deadline=search_deadline, clock=clock))
             if need_pushes
             else None
         )

@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
-from server.core.clock import SYSTEM_CLOCK, Clock, utc_now_iso
+from server.core.clock import SYSTEM_CLOCK, Clock, parse_iso, utc_now_iso
 from server.core.grid import GridValidationError
 from server.core.solver import (
     DEFAULT_MAX_STATES,
@@ -150,9 +150,14 @@ class OnlineRoomService:
         match_id: str,
         player_token: str | None,
     ) -> tuple[Any, dict[str, Any]]:
-        await self.reap_expired_rooms()
         clean_match_id = str(match_id or "").strip()
         record = await asyncio.to_thread(self._repo.get_room, clean_match_id)
+        if record is not None and parse_iso(record.expires_at) <= self._clock.utc_datetime():
+            # Rare path: only an already-expired room pays for a reap write transaction. The
+            # reaper keeps rooms with an active design session and records room_expired, so the
+            # re-read reproduces the reap-then-read result without reaping on every poll.
+            await self.reap_expired_rooms()
+            record = await asyncio.to_thread(self._repo.get_room, clean_match_id)
         if record is None:
             raise NotFoundError("ROOM_NOT_FOUND", "error.room_not_found")
         player = authenticate_room_record(record, player_token)

@@ -47,7 +47,7 @@ def _evaluate_state(
     verified: list[VerifiedCandidate],
     *,
     required_transitions: tuple[tuple[int, int, str, str], ...] = (),
-    min_pushes_fn: Callable[[Any], int] | None = None,
+    min_pushes_fn: Callable[[Any], int | None] | None = None,
 ) -> None:
     if required_transitions:
         observed = {
@@ -121,7 +121,7 @@ def _metric_matches(
     baseline: Mapping[str, Any],
     validation: Any,
     *,
-    min_pushes_fn: Callable[[Any], int] | None = None,
+    min_pushes_fn: Callable[[Any], int | None] | None = None,
 ) -> int:
     matches = 0
     values = {
@@ -133,12 +133,7 @@ def _metric_matches(
     for goal in goals:
         before = baseline.get(goal.metric)
         if goal.metric == "minimumPushes" and min_pushes_fn is not None:
-            try:
-                values["minimumPushes"] = min_pushes_fn(validation.rows)
-            except TimeoutError:
-                raise
-            except Exception:
-                values["minimumPushes"] = None
+            values["minimumPushes"] = min_pushes_fn(validation.rows)
         after = values.get(goal.metric)
         if before is None or after is None:
             continue
@@ -168,7 +163,7 @@ def search_revision_plan(
     excluded_map_fingerprints: Sequence[str] | set[str] | None = None,
     maximum_valid_candidates: int = MAX_VALID_CANDIDATES,
     monotonic_fn: Callable[[], float] | None = None,
-    min_pushes_fn: Callable[[Any], int] | None = None,
+    min_pushes_fn: Callable[[Any], int | None] | None = None,
 ) -> ProposalSearchResult:
     """Beam search over AI-editable wall/water operators with exact-transition short-circuiting."""
     now_fn = monotonic_fn or time.monotonic

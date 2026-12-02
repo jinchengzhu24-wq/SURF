@@ -13,8 +13,8 @@ import pytest
 from server.core.clock import FakeClock
 from server.core.grid import parse_grid
 from server.core.llm_client import LLMValidationError, TransportResponse, UpstreamLLMError
+from server.core.solver import SolverDeadlineExceededError, solve_min_steps
 from server.core.solver import solve_min_pushes as real_solve_min_pushes
-from server.core.solver import solve_min_steps
 from server.llm import (
     BinaryDiscoveryPipeline,
     ChatPipeline,
@@ -1597,3 +1597,36 @@ async def test_pipeline_max_tokens_budgets() -> None:
         designer_turns=[{"id": "t1", "content": "Reduce wall"}],
     )
     assert prop_t.calls[0]["max_tokens"] == 3600
+
+
+def test_minimum_pushes_helper_maps_only_solver_outcomes() -> None:
+    corner_box = (
+        "############",
+        "#s.........#",
+        "#..........#",
+        "#....p...t.#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "############",
+    )
+    clock = FakeClock(monotonic_time=10.0)
+    assert proposal_mod._minimum_pushes_or_none(corner_box, deadline=20.0, clock=clock) is None
+
+    solvable = (
+        "############",
+        "#..........#",
+        "#..........#",
+        "#..p.s..t..#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "############",
+    )
+    assert proposal_mod._minimum_pushes_or_none(solvable, deadline=20.0, clock=clock) == 3
+    with pytest.raises(SolverDeadlineExceededError):
+        proposal_mod._minimum_pushes_or_none(solvable, deadline=10.0, clock=clock)

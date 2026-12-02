@@ -33,22 +33,17 @@ def _resolve_missing_room_session_id(
     """Resolve co-creation session_id from explicit args, payload, or design_sessions."""
     candidates: list[Any] = [explicit_session_id]
     if isinstance(event_payload, Mapping):
-        candidates.extend(
-            (event_payload.get("sessionId"), event_payload.get("coCreationSessionId"))
-        )
+        candidates.append(event_payload.get("sessionId"))
     for cand in candidates:
         clean = str(cand or "").strip()
         if clean:
             return clean
-    try:
-        row = conn.execute(
-            "SELECT session_id FROM design_sessions "
-            "WHERE match_id = ? AND player_slot = ? AND is_demo = 0 "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            (match_id, player_slot),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return None
+    row = conn.execute(
+        "SELECT session_id FROM design_sessions "
+        "WHERE match_id = ? AND player_slot = ? AND is_demo = 0 "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (match_id, player_slot),
+    ).fetchone()
     if row is not None:
         resolved = str(row["session_id"] or "").strip()
         if resolved:
