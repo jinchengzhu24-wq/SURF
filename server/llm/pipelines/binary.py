@@ -12,8 +12,13 @@ from typing import Any
 
 from server.core.clock import SYSTEM_CLOCK, Clock, remaining_seconds
 from server.core.grid import Grid, parse_grid
-from server.core.llm_client import LLMTransport, LLMValidationError, call_structured
-from server.core.solver import SolveResult, solve_min_steps
+from server.core.llm_client import (
+    AttemptFailure,
+    LLMTransport,
+    LLMValidationError,
+    call_structured,
+)
+from server.core.solver import SolverError, SolveResult, solve_min_steps
 from server.domain.proposals import (
     BinaryError,
     BinaryPromise,
@@ -33,7 +38,13 @@ from server.domain.proposals import (
 )
 from server.domain.proposals.binary_discovery import _corridor_span, _focus_cells
 from server.i18n.messages import get_message, normalize_language
-from server.llm._schemas_proposals import select_binary_discovery_schema
+from server.llm._schemas_proposals import (
+    ReduceObstaclesPromisePayload,
+    ReshapeWaterPromisePayload,
+    ShorterSolutionPromisePayload,
+    WidenCorridorPromisePayload,
+    select_binary_discovery_schema,
+)
 from server.llm._schemas_tasks import StrictSchema
 from server.llm.grounding import (
     build_stage_facts,
@@ -47,8 +58,12 @@ from .proposal import format_preflight_issues, merge_revision_strategies
 
 logger = logging.getLogger(__name__)
 
-# Deterministic feasibility menu (L7): verified once per request, only after a branch fails.
+# Deterministic feasibility menu: verified once per request. Since L11 it is computed before
+# the first model call (when asking is allowed and time allows) and offered in the prompt;
+# it is reused for the repair hint (L7) and for salvage.
 _MENU_BUDGET_SECONDS = 6.0
+# Skip the up-front menu when less than this much request time is left.
+_MENU_UPFRONT_MIN_REMAINING_SECONDS = 45.0
 _MENU_TEMPLATE_SECONDS = 1.5
 _MENU_MAX_OPTIONS = 4
 
@@ -247,6 +262,36 @@ def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
     )
 
 
+_PROMISE_PAYLOAD_BY_KIND: dict[str, type[StrictSchema]] = {
+    "reduce_obstacles": ReduceObstaclesPromisePayload,
+    "widen_corridor": WidenCorridorPromisePayload,
+    "reshape_water": ReshapeWaterPromisePayload,
+    "shorter_solution": ShorterSolutionPromisePayload,
+}
+
+
+def _prompt_promise(promise: Mapping[str, Any]) -> dict[str, Any]:
+    """Promise in the exact shape the response schema accepts for its kind.
+
+    The domain `BinaryPromise` dump carries every optional key (e.g. corridor=None on
+    reduce_obstacles), which the strict per-kind payload rejects; a model copying a menu
+    entry verbatim must get a valid branch.
+    """
+    payload_cls = _PROMISE_PAYLOAD_BY_KIND[str(promise.get("kind"))]
+    shaped = {key: value for key, value in promise.items() if key in payload_cls.model_fields}
+    return payload_cls.model_validate(shaped).model_dump(by_alias=True)
+
+
+def _menu_options(menu: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "strategy": dict(item["branch"]["strategy"]),
+            "promise": _prompt_promise(item["branch"]["promise"]),
+        }
+        for item in menu
+    ]
+
+
 def _menu_hint(menu: Sequence[Mapping[str, Any]]) -> str:
     """Repair hint listing branches verified feasible on this Stage (L7)."""
     if not menu:
@@ -254,10 +299,7 @@ def _menu_hint(menu: Sequence[Mapping[str, Any]]) -> str:
             "No deterministic branch was verified feasible on this Stage; return "
             "action='blocked' if no safe editable change exists."
         )
-    options = [
-        {"strategy": item["branch"]["strategy"], "promise": item["branch"]["promise"]}
-        for item in menu
-    ]
+    options = _menu_options(menu)
     return (
         "verifiedFeasibleOptions (each realized by deterministic search on this Stage; build "
         "BOTH branches from two different entries, copying strategy and promise exactly, and "
@@ -329,6 +371,8 @@ class BinaryDiscoveryResult:
     usage: dict[str, int | None] = field(default_factory=dict)
     # 1-based branch indices filled from the verified deterministic menu (L7 salvage).
     deterministic_branch_indices: tuple[int, ...] = ()
+    # Failed model attempts of this step, including the last one when salvaged (L13).
+    attempt_failures: tuple[AttemptFailure, ...] = ()
     # The last attempt failed and no verified template could complete two branches: the
     # caller replies with the readable proposal_search_exhausted outcome (L9).
     directions_exhausted: bool = False
@@ -680,6 +724,12 @@ class BinaryDiscoveryPipeline:
                         "valid": tuple(candidates),
                     }
                     menu = await _feasible_menu(base_solve)
+                    # Server-generated reasons only (branch kind, component, search detail).
+                    logger.warning(
+                        "binary discovery branches rejected request_id=%s reasons=%s",
+                        request_id,
+                        " | ".join([*rejections, *failures])[:600],
+                    )
                     raise LLMValidationError(
                         "BINARY_BRANCH_INVALID" if rejections else "BINARY_PREFLIGHT_NOT_FOUND",
                         " ".join([*rejections, *failures]),
@@ -734,6 +784,7 @@ class BinaryDiscoveryPipeline:
                     attempts_used=exc.attempts_used,
                     request_id=exc.request_id,
                     directions_exhausted=True,
+                    attempt_failures=exc.attempt_failures,
                 )
             raw_step = {
                 "action": "ask",
@@ -769,7 +820,32 @@ class BinaryDiscoveryPipeline:
                 attempts_used=exc.attempts_used,
                 request_id=exc.request_id,
                 deterministic_branch_indices=filled,
+                attempt_failures=exc.attempt_failures,
             )
+
+        if question_count < 3 and (
+            deadline is None
+            or remaining_seconds(deadline, clock=self.clock) >= _MENU_UPFRONT_MIN_REMAINING_SECONDS
+        ):
+            # L11: offer verified branches on the FIRST attempt instead of only after a
+            # preflight failure. Any solver trouble just means no up-front menu.
+            try:
+                upfront_menu = await _feasible_menu(await _get_baseline())
+            except (SolverError, TimeoutError, ValueError):
+                upfront_menu = []
+                state_holder.pop("menu", None)
+            if upfront_menu:
+                messages = build_binary_discovery_messages(
+                    stage_snapshot=snapshot,
+                    initial_request=initial_request,
+                    initial_designer_turns=initial_designer_turns,
+                    question_count=question_count,
+                    selected_choices=selected_choices,
+                    verified_initial_requirements=verified_initial_requirements,
+                    design_context=design_context,
+                    language=locale,
+                    verified_feasible_options=_menu_options(upfront_menu),
+                )
 
         now_mono = self.clock.monotonic()
         if deadline is not None:
@@ -821,4 +897,5 @@ class BinaryDiscoveryPipeline:
             request_id=result.request_id,
             latency_ms=result.latency_ms,
             usage=result.usage,
+            attempt_failures=result.attempt_failures,
         )

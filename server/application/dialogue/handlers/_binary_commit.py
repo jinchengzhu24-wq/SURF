@@ -9,6 +9,7 @@ from typing import Any
 from server.application.sessions import RoomSyncWriter, append_audit_event_tx
 from server.core.clock import Clock
 from server.core.grid import GridValidationError, map_fingerprint, parse_grid
+from server.core.llm_client import attempt_failures_field
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
 from server.domain.errors import ConflictError, ValidationError
 from server.domain.proposals import (
@@ -672,6 +673,10 @@ async def commit_binary_step_impl(
         )
         is_deterministic = action == "protected_refusal" and total_attempts == 0
         salvaged = tuple(getattr(step_res, "deterministic_branch_indices", ()) or ())
+        attempt_failures = (
+            *(getattr(step_res, "attempt_failures", ()) or ()),
+            *((getattr(proposal_res, "attempt_failures", ()) or ()) if proposal_res else ()),
+        )
         append_audit_event_tx(
             conn,
             cur_session.session_id,
@@ -691,6 +696,7 @@ async def commit_binary_step_impl(
                 "proposalRequested": True,
                 "attemptsUsed": total_attempts,
                 "latencyMs": step_res.latency_ms,
+                **attempt_failures_field(attempt_failures),
                 **(
                     {"failureCode": "PROPOSAL_SEARCH_EXHAUSTED"}
                     if search_exhausted

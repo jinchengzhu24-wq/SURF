@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from server.application.sessions import (
@@ -13,6 +13,7 @@ from server.application.sessions import (
 )
 from server.core.clock import Clock
 from server.core.grid import GridValidationError, map_fingerprint
+from server.core.llm_client import attempt_failure_records
 from server.domain.errors import ConflictError, NotFoundError, ValidationError
 from server.domain.proposals import ProposalSearchExhausted
 from server.domain.sessions import describe_diff
@@ -149,6 +150,10 @@ def _collect_excluded_fingerprints(
     _add(map_fingerprint(current_ver.rows))
     return excluded
 
+
+
+def _attempt_failures_entry(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    return {"attemptFailures": [dict(r) for r in records]}
 
 class RevisionCardHandler:
     """Executes bound revision cards or generates alternatives OUTSIDE write_tx."""
@@ -352,6 +357,7 @@ class RevisionCardHandler:
                 idempotency_key=idempotency_key,
                 request_id=request_id,
                 attempts_used=exhausted_attempts,
+                attempt_records=list((exc.diagnostics or {}).get("attemptFailures") or []),
                 complete_idempotency_scope=complete_idempotency_scope,
             )
 
@@ -371,6 +377,7 @@ class RevisionCardHandler:
             source=res.source,
             model=self._proposal_pipeline.model,
             attempts_used=res.attempts_used,
+            attempt_records=attempt_failure_records(res.attempt_failures),
             latency_ms=res.latency_ms,
             revision_plan=res.revision_plan,
             requirement_record=res.requirement_record,
@@ -388,6 +395,7 @@ class RevisionCardHandler:
         idempotency_key: str,
         request_id: str,
         attempts_used: int = 0,
+        attempt_records: Sequence[Mapping[str, Any]] = (),
         complete_idempotency_scope: str | None = None,
     ) -> dict[str, Any]:
         now_iso = self._clock.utc_now()
@@ -443,6 +451,7 @@ class RevisionCardHandler:
                     "verifiedProposal": False,
                     "proposalRequested": True,
                     "attemptsUsed": attempts_used,
+                    **_attempt_failures_entry(attempt_records),
                     "failureCode": "PROPOSAL_SEARCH_EXHAUSTED",
                 },
                 now_iso,
@@ -478,6 +487,7 @@ class RevisionCardHandler:
         requirement_record: dict[str, Any] | None = None,
         tradeoff_notice: str,
         request_id: str = "",
+        attempt_records: Sequence[Mapping[str, Any]] = (),
         complete_idempotency_scope: str | None = None,
     ) -> dict[str, Any]:
         """Commit a Policy-2 purple offer turn without creating a change_proposals row."""
@@ -547,6 +557,7 @@ class RevisionCardHandler:
                     "requestId": request_id or idempotency_key,
                     "task": "alternative_revision",
                     "source": source,
+                    **_attempt_failures_entry(attempt_records),
                     "baseVersionId": cur_ver.version_id,
                     "modelGenerationSucceeded": True,
                     "deterministicReceipt": False,

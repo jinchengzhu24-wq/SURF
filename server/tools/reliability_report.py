@@ -240,6 +240,49 @@ def _latencies(samples: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _model_attempts(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """First-attempt success and per-attempt failure codes (L13).
+
+    Counts every recorded outcome (success or failure) of a model-generated reply. Only
+    records carrying `attemptFailures` (written since per-attempt tracking) enter the
+    first-attempt rate; older ones are reported as `untracked`.
+    """
+    model_records = [
+        item
+        for item in records
+        if not item.get("deterministicReceipt") and not item.get("snapshotFallback")
+    ]
+    histogram: Counter[str] = Counter()
+    codes: Counter[str] = Counter()
+    tracked = 0
+    first_pass = 0
+    for item in model_records:
+        attempts = _record_attempts_used(item)
+        if attempts is not None:
+            histogram[str(attempts)] += 1
+        failures = item.get("attemptFailures")
+        if failures is None:
+            failures = _safe_dict(item.get("details")).get("attemptFailures")
+        if not isinstance(failures, list):
+            continue
+        tracked += 1
+        for failure in failures:
+            failure_dict = _safe_dict(failure)
+            codes[f"{failure_dict.get('task') or '?'}:{failure_dict.get('code') or '?'}"] += 1
+        if item.get("_success") and not failures:
+            first_pass += 1
+    return {
+        "attemptsHistogram": dict(sorted(histogram.items())),
+        "firstAttemptSuccess": {
+            "passed": first_pass,
+            "tracked": tracked,
+            "untracked": len(model_records) - tracked,
+            "rate": first_pass / tracked if tracked else None,
+        },
+        "attemptFailureCodes": dict(codes.most_common()),
+    }
+
+
 def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str, Any]:
     requests: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
     skipped: Counter[str] = Counter()
@@ -280,6 +323,8 @@ def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str,
         sample = {
             **payload,
             "task": task,
+            # Un-normalized task, so per-attempt stats can tell binary from chat replies.
+            "_rawTask": str(payload.get("task") or task),
             "createdAt": event.get("createdAt"),
             "reliableBodyDelivered": delivered if success else False,
             "_success": success,
@@ -377,6 +422,7 @@ def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str,
     for group in ranked:
         group["codes"] = dict(sorted(group["codes"].items()))
     tasks = sorted({item["task"] for item in last})
+    all_records = [record for bucket in requests.values() for record in bucket["records"]]
     verified = sum(bool(item["last"].get("verifiedProposal")) for item in proposals)
     observed_attempts = [
         attempts
@@ -416,6 +462,13 @@ def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str,
         "failureGroups": ranked,
         "topIssues": ranked[:3],
         "latency": _latencies(last),
+        "modelAttempts": _model_attempts(all_records),
+        "modelAttemptsByTask": {
+            raw_task: _model_attempts(
+                [item for item in all_records if item["_rawTask"] == raw_task]
+            )
+            for raw_task in sorted({item["_rawTask"] for item in all_records})
+        },
         "byTask": {
             task: {
                 "logicalRequests": sum(item["task"] == task for item in last),
@@ -542,8 +595,22 @@ def render_text(report: dict[str, Any]) -> str:
             f"已记录生成耗时 P50/P95（毫秒）：{report['latency']['p50Ms']}/"
             f"{report['latency']['p95Ms']}；缺失 {report['latency']['missing']}"
         ),
-        "优先检查的三类问题（按最终未交付正文数排序）：",
     ]
+    lines.append("按任务的一次成功率（只含带逐次失败记录的结果）：")
+    for task, attempts in (report.get("modelAttemptsByTask") or {}).items():
+        first = attempts.get("firstAttemptSuccess") or {}
+        if not first.get("tracked") and not first.get("untracked"):
+            continue
+        rate = first.get("rate")
+        rate_text = f"{rate:.0%}" if isinstance(rate, (int, float)) else "无记录"
+        top_codes = list((attempts.get("attemptFailureCodes") or {}).items())[:3]
+        codes_text = "，".join(f"{code}×{count}" for code, count in top_codes) or "无"
+        lines.append(
+            f"- {task}：{first.get('passed', 0)}/{first.get('tracked', 0)}（{rate_text}）；"
+            f"未记录 {first.get('untracked', 0)}；尝试次数分布 "
+            f"{attempts.get('attemptsHistogram', {})}；常见失败 {codes_text}"
+        )
+    lines.append("优先检查的三类问题（按最终未交付正文数排序）：")
     for item in report["topIssues"]:
         lines.append(
             f"- {item['label']}：涉及 {item['affectedRequests']}；"

@@ -12,6 +12,7 @@ from server.application.sessions import (
     build_disagreement_audit_summary,
 )
 from server.core.clock import Clock
+from server.core.llm_client import attempt_failures_field
 from server.domain.errors import ConflictError
 from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.domain.proposals import render_protected_refusal
@@ -70,6 +71,8 @@ class OrdinaryChatHandler:
         if current_ver is None:
             raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
 
+        # Failed model attempts of this turn (routing plus reply), for the audit (L13).
+        attempt_failures = tuple(routing.attempt_failures) if routing is not None else ()
         if routing is not None and routing.protected_change_requested:
             reply_text = render_protected_refusal(
                 routing.protected_entities, user_text, session.language
@@ -114,6 +117,7 @@ class OrdinaryChatHandler:
             model = chat_res.model
             attempts_used = chat_res.attempts_used
             latency_ms = chat_res.latency_ms
+            attempt_failures = (*attempt_failures, *chat_res.attempt_failures)
 
         now_iso = self._clock.utc_now()
         user_turn_id = uuid.uuid4().hex
@@ -244,6 +248,7 @@ class OrdinaryChatHandler:
                     "fullQualityPassed": not human_edit_recovery_needed,
                     "attemptsUsed": attempts_used,
                     "latencyMs": latency_ms,
+                    **attempt_failures_field(attempt_failures),
                     **(
                         {"component": "human_edit_engagement"}
                         if human_edit_recovery_needed

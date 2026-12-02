@@ -14,7 +14,7 @@ from server.application.sessions import (
 )
 from server.core.clock import Clock
 from server.core.grid import map_fingerprint
-from server.core.llm_client import LLMError
+from server.core.llm_client import LLMError, attempt_failure_records
 from server.domain.errors import ConflictError, NotFoundError, ValidationError
 from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.domain.proposals import ProposalSearchExhausted
@@ -437,6 +437,7 @@ class ChallengeHandler:
         user_turn_id = uuid.uuid4().hex
         assistant_turn_id = uuid.uuid4().hex
         model, attempts_used, latency_ms = "", 0, 0
+        attempt_records: list[dict[str, Any]] = []
         search_exhausted = False
         reviews = list(challenge.reviews or ())
         proposal_summary = str(
@@ -592,6 +593,7 @@ class ChallengeHandler:
                     search_exhausted = True
                     model = active_prop_pipe.model
                     attempts_used = int((exc.diagnostics or {}).get("attemptsUsed") or 0)
+                    attempt_records = list((exc.diagnostics or {}).get("attemptFailures") or [])
                     assistant_text = await generate_safe_failure_analysis(
                         active_prop_pipe,
                         rows=current_ver.rows,
@@ -656,6 +658,7 @@ class ChallengeHandler:
                     model = active_prop_pipe.model
                     attempts_used = prop_res.attempts_used
                     latency_ms = prop_res.latency_ms
+                    attempt_records = attempt_failure_records(prop_res.attempt_failures)
                     guidance = {
                         "move": "offer_revision",
                         "proposalOffer": offer,
@@ -816,6 +819,7 @@ class ChallengeHandler:
             model = self._understanding_pipeline.model
             attempts_used = review.attempts_used
             latency_ms = review.latency_ms
+            attempt_records = attempt_failure_records(review.attempt_failures)
 
         with self._db.write_tx() as conn:
             cur_session, cur_ver = require_current_version_tx(
@@ -951,6 +955,7 @@ class ChallengeHandler:
                     "proposalRequested": proposal_requested,
                     "attemptsUsed": attempts_used,
                     "latencyMs": latency_ms,
+                    "attemptFailures": attempt_records,
                     **(
                         {"failureCode": "PROPOSAL_SEARCH_EXHAUSTED"}
                         if search_exhausted

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from server.core.clock import Clock
+from server.core.llm_client import AttemptFailure, attempt_failures_field
 from server.domain.errors import (
     ConflictError,
     IdempotencyConflictError,
@@ -111,6 +113,7 @@ def _record_reply_outcome_tx(
     latency_ms: int,
     request_id: str,
     now_iso: str,
+    attempt_failures: Iterable[AttemptFailure] = (),
 ) -> None:
     append_audit_event_tx(
         conn,
@@ -128,6 +131,7 @@ def _record_reply_outcome_tx(
             "attemptsUsed": attempts_used,
             "latencyMs": latency_ms,
             "requestId": request_id,
+            **attempt_failures_field(attempt_failures),
         },
         now_iso,
     )
@@ -157,6 +161,7 @@ def _record_reply_failure_safe(
                 "task": task,
                 "code": str(code),
                 "attemptsUsed": attempts_used,
+                **attempt_failures_field(getattr(exc, "attempt_failures", ()) or ()),
                 "reliableBodyDelivered": False,
                 "fullQualityPassed": False,
                 "requestId": request_id,
@@ -538,6 +543,7 @@ async def assess_version_impl(
                         latency_ms=review_res.latency_ms,
                         request_id=req_id,
                         now_iso=now_iso,
+                        attempt_failures=review_res.attempt_failures,
                     )
                     _emit_opening_sync_tx(
                         conn,
@@ -599,6 +605,7 @@ async def assess_version_impl(
                         latency_ms=opening_res.latency_ms,
                         request_id=req_id,
                         now_iso=now_iso,
+                        attempt_failures=opening_res.attempt_failures,
                     )
                     _emit_opening_sync_tx(
                         conn,

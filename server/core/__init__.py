@@ -58,6 +58,7 @@ from .grid import (
 )
 from .llm_client import (
     AsyncOpenAITransport,
+    AttemptFailure,
     DeadlineExceededError,
     LLMError,
     LLMTransport,
@@ -65,6 +66,8 @@ from .llm_client import (
     StructuredCallResult,
     TransportResponse,
     UpstreamLLMError,
+    attempt_failure_records,
+    attempt_failures_field,
     call_structured,
 )
 from .settings import (
@@ -93,6 +96,7 @@ __all__ = [
     "ALGORITHM_CANDIDATE_SAMPLE_COUNT",
     "ALLOWED_TILES",
     "AsyncOpenAITransport",
+    "AttemptFailure",
     "BOX_COUNT",
     "BaseSokobanSettings",
     "Clock",
@@ -142,6 +146,8 @@ __all__ = [
     "WALL_OBSTACLE_SHAPES",
     "WIDTH",
     "apply_operations",
+    "attempt_failure_records",
+    "attempt_failures_field",
     "boundary_walls",
     "call_structured",
     "compute_static_deadlocks",

@@ -1630,3 +1630,79 @@ def test_minimum_pushes_helper_maps_only_solver_outcomes() -> None:
     assert proposal_mod._minimum_pushes_or_none(solvable, deadline=20.0, clock=clock) == 3
     with pytest.raises(SolverDeadlineExceededError):
         proposal_mod._minimum_pushes_or_none(solvable, deadline=10.0, clock=clock)
+
+
+def _open_center_strategy_payload() -> dict[str, Any]:
+    return {
+        "strategies": [
+            {
+                "effect": "open_route",
+                "focus": None,
+                "operators": ["remove_wall"],
+                "preserve": [
+                    "outer_shell",
+                    "player",
+                    "boxes",
+                    "targets",
+                    "water",
+                    "unrelated_areas",
+                ],
+                "editBudget": 2,
+                "metricGoals": [],
+                "requiredTransitions": [],
+                "anchorEntities": [],
+                "playObjective": "Open center",
+                "displayReason": "Remove central wall",
+            }
+        ]
+    }
+
+
+async def test_proposal_pipeline_reports_every_failed_attempt_across_stages() -> None:
+    """L13: retried or abandoned stages stay visible in attempts and attempt_failures."""
+    clock = FakeClock()
+    grid = parse_grid(SAMPLE_ROWS)
+    ops_ok = {
+        "candidates": [
+            {
+                "strategyIndex": 1,
+                "rationale": "Remove wall at (4,6)",
+                "operations": [
+                    {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."}
+                ],
+            }
+        ]
+    }
+    # Plan succeeds after one schema-invalid reply; map operations succeed at once.
+    retried = ProposalPipeline(
+        FakeAsyncTransport(["{\"strategies\": \"nope\"}", _open_center_strategy_payload(), ops_ok]),
+        model="kimi-k2.6",
+        clock=clock,
+    )
+    res = await retried.generate_proposal(grid_or_rows=grid, authorized_brief="Clear the wall")
+    assert res.source == "llm_operations"
+    assert res.attempts_used == 3
+    assert [(f.task, f.attempt, f.code) for f in res.attempt_failures] == [
+        ("revision_plan", 1, "MODEL_SCHEMA_INVALID")
+    ]
+
+    # Map operations fail twice and the deterministic search takes over: the two spent
+    # attempts used to vanish from attemptsUsed.
+    abandoned = ProposalPipeline(
+        FakeAsyncTransport(
+            [
+                _open_center_strategy_payload(),
+                UpstreamLLMError("UPSTREAM_TIMEOUT", "ops timeout 1", retryable=True),
+                UpstreamLLMError("UPSTREAM_TIMEOUT", "ops timeout 2", retryable=True),
+            ]
+        ),
+        model="kimi-k2.6",
+        clock=clock,
+    )
+    res2 = await abandoned.generate_proposal(grid_or_rows=grid, authorized_brief="Clear the wall")
+    assert res2.source == "deterministic_beam_search"
+    assert res2.attempts_used == 3
+    assert [(f.task, f.attempt, f.code) for f in res2.attempt_failures] == [
+        ("map_operations", 1, "UPSTREAM_TIMEOUT"),
+        ("map_operations", 2, "UPSTREAM_TIMEOUT"),
+    ]

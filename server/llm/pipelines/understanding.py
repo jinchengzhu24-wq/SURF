@@ -10,7 +10,12 @@ from typing import Any
 
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.core.grid import HEIGHT, TILE_VOID, WIDTH, Grid, parse_structural_grid
-from server.core.llm_client import LLMTransport, LLMValidationError, call_structured
+from server.core.llm_client import (
+    AttemptFailure,
+    LLMTransport,
+    LLMValidationError,
+    call_structured,
+)
 from server.i18n.messages import normalize_language
 from server.llm.grounding import (
     build_stage_facts,
@@ -148,6 +153,7 @@ class TurnRoutingResult:
     request_id: str
     latency_ms: int
     usage: dict[str, int | None] = field(default_factory=dict)
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +168,7 @@ class ManualEditConflictResult:
     attempts_used: int = 0
     request_id: str = ""
     latency_ms: int = 0
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +183,7 @@ class ManualEditReviewResult:
     request_id: str
     latency_ms: int
     usage: dict[str, int | None] = field(default_factory=dict)
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +197,7 @@ class ChallengeReasonResult:
     attempts_used: int
     request_id: str
     latency_ms: int
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 class UnderstandingPipeline:
@@ -295,6 +304,7 @@ class UnderstandingPipeline:
             result.request_id,
             result.latency_ms,
             result.usage,
+            result.attempt_failures,
         )
 
     async def classify_manual_edit_conflict(
@@ -390,6 +400,7 @@ class UnderstandingPipeline:
             result.attempts_used,
             result.request_id,
             result.latency_ms,
+            result.attempt_failures,
         )
 
     async def generate_manual_edit_review(
@@ -573,6 +584,7 @@ class UnderstandingPipeline:
             result.request_id,
             result.latency_ms,
             result.usage,
+            result.attempt_failures,
         )
 
     async def review_challenge_reason(
@@ -650,4 +662,5 @@ class UnderstandingPipeline:
             result.attempts_used,
             result.request_id,
             result.latency_ms,
+            result.attempt_failures,
         )

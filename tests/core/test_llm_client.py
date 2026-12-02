@@ -18,6 +18,7 @@ from server.core.llm_client import (
     TransportResponse,
     UpstreamLLMError,
     _prepare_schema_for_mode,
+    attempt_failures_field,
     call_structured,
 )
 
@@ -654,3 +655,71 @@ async def test_repair_hint_reaches_retry_prompt_untruncated_and_stays_out_of_err
     assert hint not in str(excinfo.value)
     assert excinfo.value.repair_hint == hint
     assert seen == [-1, -2]
+
+
+async def test_call_structured_records_each_failed_attempt(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """L13: retried failures are returned, attached to the final error, and logged."""
+    req = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+    transport = FakeTransport(
+        [
+            TransportResponse(content="not json"),
+            TransportResponse(content=json.dumps({"move_hint": "ok", "score": 1})),
+        ]
+    )
+    with caplog.at_level("WARNING", logger="server.core.llm_client"):
+        result = await call_structured(
+            transport,
+            task="hint_gen",
+            model="m",
+            messages=[{"role": "user", "content": "hi"}],
+            response_model=SampleSchema,
+            max_attempts=2,
+            clock=FakeClock(),
+            request_id="req-1",
+        )
+    assert [f.as_record() for f in result.attempt_failures] == [
+        {"task": "hint_gen", "attempt": 1, "code": "MODEL_JSON_INVALID"}
+    ]
+    assert attempt_failures_field(result.attempt_failures) == {
+        "attemptFailures": [{"task": "hint_gen", "attempt": 1, "code": "MODEL_JSON_INVALID"}]
+    }
+    logged = [r.getMessage() for r in caplog.records]
+    assert any(
+        "attempt failed task=hint_gen request_id=req-1 attempt=1/2 code=MODEL_JSON_INVALID" in m
+        for m in logged
+    )
+    assert all("not json" not in m for m in logged)  # no model text in logs
+
+    first_try = await call_structured(
+        FakeTransport([TransportResponse(content=json.dumps({"move_hint": "a", "score": 2}))]),
+        task="hint_gen",
+        model="m",
+        messages=[{"role": "user", "content": "hi"}],
+        response_model=SampleSchema,
+        clock=FakeClock(),
+    )
+    assert first_try.attempt_failures == ()
+    assert attempt_failures_field(first_try.attempt_failures) == {"attemptFailures": []}
+
+    failing = FakeTransport(
+        [
+            APITimeoutError(request=req),
+            TransportResponse(content=json.dumps({"move_hint": "x"})),
+        ]
+    )
+    with pytest.raises(LLMValidationError) as excinfo:
+        await call_structured(
+            failing,
+            task="hint_gen",
+            model="m",
+            messages=[{"role": "user", "content": "hi"}],
+            response_model=SampleSchema,
+            max_attempts=2,
+            clock=FakeClock(),
+        )
+    assert [(f.attempt, f.code) for f in excinfo.value.attempt_failures] == [
+        (1, "UPSTREAM_TIMEOUT"),
+        (2, "MODEL_SCHEMA_INVALID"),
+    ]

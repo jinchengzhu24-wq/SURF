@@ -13,6 +13,7 @@ def _build_binary_discovery_system(
     *,
     needs_initial_requirements: bool,
     can_ask: bool,
+    has_verified_options: bool = False,
 ) -> str:
     lines = [
         "You are the Policy-2 Sokoban co-creation binary discovery planner. Return ONLY JSON "
@@ -69,6 +70,16 @@ def _build_binary_discovery_system(
             "branch strategy MUST satisfy ALL prior promises plus its new promise on the ORIGINAL "
             "Stage."
         )
+        if has_verified_options:
+            lines.append(
+                "verifiedFeasibleOptions lists strategy+promise pairs the platform has ALREADY "
+                "realized by deterministic search on this Stage. For action='ask', build each "
+                "branch from a DIFFERENT entry that fits the designer's request, copying its "
+                "strategy and promise exactly; write your own short natural labels and question "
+                "in responseLanguage, tied to the designer's words (do not echo the entry). Use a "
+                "branch outside the list ONLY when no listed entry fits the request; such a "
+                "branch must still satisfy every rule above and may be rejected."
+            )
     else:
         lines.append(
             "- Asking is disabled because questionCount >= 3 (question and branches are omitted "
@@ -116,12 +127,20 @@ def build_binary_discovery_messages(
     verified_initial_requirements: Mapping[str, Any] | None = None,
     design_context: Mapping[str, Any] | None = None,
     language: str = "en",
+    verified_feasible_options: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, str]]:
-    """Build Policy-2 binary discovery messages with all user/topic data in JSON."""
+    """Build Policy-2 binary discovery messages with all user/topic data in JSON.
+
+    `verified_feasible_options` (L11): branches already realized by deterministic search on
+    this Stage, offered on the first attempt so the model does not guess infeasible ones.
+    """
     locale = normalize_language(language)
+    can_ask = int(question_count) < 3
+    options = [dict(option) for option in verified_feasible_options] if can_ask else []
     system_prompt = _build_binary_discovery_system(
         needs_initial_requirements=verified_initial_requirements is None,
-        can_ask=int(question_count) < 3,
+        can_ask=can_ask,
+        has_verified_options=bool(options),
     )
     payload = {
         "responseLanguage": locale,
@@ -139,6 +158,8 @@ def build_binary_discovery_messages(
         "initialDesignerTurns": [dict(t) for t in list(initial_designer_turns)[:1]],
         "designContext": dict(design_context or {}),
     }
+    if options:
+        payload["verifiedFeasibleOptions"] = options
     return [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},

@@ -19,6 +19,7 @@ from server.core.grid import (
     map_fingerprint,
     parse_grid,
 )
+from server.core.llm_client import AttemptFailure
 from server.core.solver import SolveResult, solve_min_pushes, solve_min_steps
 from server.domain.proposals import (
     RevisionPlan,
@@ -46,6 +47,8 @@ class ProposalResult:
     request_id: str
     latency_ms: int
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    # Failed model attempts across all stages of this proposal (L13).
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 def select_best_llm_candidate(
@@ -60,6 +63,7 @@ def select_best_llm_candidate(
     request_id: str,
     latency_ms: int,
     need_pushes: bool,
+    attempt_failures: tuple[AttemptFailure, ...] = (),
 ) -> ProposalResult:
     """Pick the highest-ranked verified LLM candidate and build ProposalResult."""
     best_grid, best_solve, best_idx = min(
@@ -83,6 +87,7 @@ def select_best_llm_candidate(
         request_id=request_id,
         latency_ms=latency_ms,
         diagnostics={"selectedStrategyIndex": best_idx, "lazyMinPushes": need_pushes},
+        attempt_failures=attempt_failures,
     )
 
 

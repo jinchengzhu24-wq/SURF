@@ -881,3 +881,47 @@ def test_cli_json_and_text_formatting_and_validation(
     with pytest.raises(SystemExit) as exc_info:
         rr.main()
     assert exc_info.value.code == 2
+
+
+def test_model_attempts_reports_first_attempt_rate_and_failure_codes() -> None:
+    """L13: per-task first-attempt success, attempt histogram and failure codes."""
+
+    def outcome(mk: str, attempts: int, failures: list[dict[str, Any]] | None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "messageKey": mk,
+            "requestId": f"req-{mk}",
+            "task": "alternative_revision",
+            "modelGenerationSucceeded": True,
+            "reliableBodyDelivered": True,
+            "fullQualityPassed": True,
+            "attemptsUsed": attempts,
+        }
+        if failures is not None:
+            payload["attemptFailures"] = failures
+        return {
+            "sessionId": "s1",
+            "eventType": "reply_delivery_outcome",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "payload": payload,
+        }
+
+    plan_retry = {"task": "revision_plan", "attempt": 1, "code": "MODEL_SCHEMA_INVALID"}
+    events = [
+        outcome("a", 3, [plan_retry]),
+        outcome("b", 3, [plan_retry]),
+        outcome("c", 2, []),
+        outcome("legacy", 3, None),  # written before per-attempt tracking
+    ]
+    report = rr.summarize(events)
+    attempts = report["modelAttemptsByTask"]["alternative_revision"]
+    assert attempts["firstAttemptSuccess"] == {
+        "passed": 1,
+        "tracked": 3,
+        "untracked": 1,
+        "rate": 1 / 3,
+    }
+    assert attempts["attemptsHistogram"] == {"2": 1, "3": 3}
+    assert attempts["attemptFailureCodes"] == {"revision_plan:MODEL_SCHEMA_INVALID": 2}
+    text = rr.render_text(report)
+    assert "alternative_revision：1/3（33%）" in text
+    assert "revision_plan:MODEL_SCHEMA_INVALID×2" in text

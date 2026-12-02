@@ -18,7 +18,7 @@ from server.application.sessions import (
 from server.application.sessions.config import build_turn_cards as build_turn_cards
 from server.core.clock import SYSTEM_CLOCK, Clock, parse_iso, utc_now_iso
 from server.core.grid import map_fingerprint, parse_grid
-from server.core.llm_client import LLMError
+from server.core.llm_client import LLMError, attempt_failures_field
 from server.domain.errors import (
     AuthError,
     ConflictError,
@@ -74,6 +74,7 @@ def classify_failure(exc: Exception) -> tuple[str, bool, dict[str, Any]]:
         details: dict[str, Any] = {
             "attemptsUsed": exc.attempts_used,
             "requestId": exc.request_id,
+            **attempt_failures_field(exc.attempt_failures),
         }
         if exc.provider_status is not None:
             details["providerStatus"] = exc.provider_status

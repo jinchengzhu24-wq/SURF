@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -22,6 +23,34 @@ from pydantic import BaseModel, ValidationError
 
 from .clock import SYSTEM_CLOCK, Clock, remaining_seconds
 from .settings import redact_secrets
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptFailure:
+    """Error code of one failed structured-call attempt (no model text, safe to audit)."""
+
+    task: str
+    attempt: int
+    code: str
+
+    def as_record(self) -> dict[str, Any]:
+        return {"task": self.task, "attempt": self.attempt, "code": self.code}
+
+
+def attempt_failure_records(failures: Iterable[AttemptFailure]) -> list[dict[str, Any]]:
+    """JSON-ready list for audit payloads."""
+    return [failure.as_record() for failure in failures]
+
+
+def attempt_failures_field(failures: Iterable[AttemptFailure]) -> dict[str, Any]:
+    """`{"attemptFailures": [...]}` for audit payloads.
+
+    Always present (empty list on a first-attempt success) so reports can tell records
+    written with per-attempt tracking from older ones.
+    """
+    return {"attemptFailures": attempt_failure_records(failures)}
 
 
 class LLMError(Exception):
@@ -43,6 +72,9 @@ class LLMError(Exception):
         self.request_id = str(request_id)
         self.attempts_used = int(attempts_used)
         self.provider_status = provider_status
+        # Every failed attempt of the structured call, including the final one when raised
+        # by call_structured. Pipelines that make several calls concatenate these.
+        self.attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 class LLMValidationError(LLMError):
@@ -156,6 +188,8 @@ class StructuredCallResult[T: BaseModel]:
     request_id: str
     latency_ms: int
     usage: dict[str, int | None] = field(default_factory=dict)
+    # Attempts that failed before the successful one (empty on a first-attempt success).
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 def _reject_non_finite_json_constant(constant: str) -> Any:
@@ -622,23 +656,44 @@ async def call_structured[T: BaseModel](
     started_at = active_clock.perf_counter()
     current_messages = [dict(message) for message in base_messages]
     last_error: LLMError | None = None
+    failures: list[AttemptFailure] = []
+
+    def _record_failure(err: LLMError, attempt: int, *, will_retry: bool) -> LLMError:
+        failures.append(AttemptFailure(task=task, attempt=attempt, code=err.code))
+        err.attempt_failures = tuple(failures)
+        if will_retry:
+            # WARNING so it reaches server.log, like the final-failure line in main.py.
+            logger.warning(
+                "Structured LLM attempt failed task=%s request_id=%s attempt=%d/%d code=%s "
+                "will_retry=true",
+                task,
+                resolved_request_id,
+                attempt,
+                attempts_limit,
+                err.code,
+            )
+        return err
 
     for attempt in range(1, attempts_limit + 1):
         remaining = remaining_seconds(deadline, clock=active_clock)
         if deadline is not None and remaining <= 0.0:
-            raise DeadlineExceededError(
+            deadline_err = DeadlineExceededError(
                 f"LLM deadline exceeded before attempt {attempt}.",
                 request_id=resolved_request_id,
                 attempts_used=attempt - 1,
             )
+            deadline_err.attempt_failures = tuple(failures)
+            raise deadline_err
         if attempt > 1 and deadline is not None and remaining < min_retry_budget_seconds:
             if last_error is not None:
                 raise last_error
-            raise DeadlineExceededError(
+            budget_err = DeadlineExceededError(
                 "Insufficient remaining budget for retry.",
                 request_id=resolved_request_id,
                 attempts_used=attempt - 1,
             )
+            budget_err.attempt_failures = tuple(failures)
+            raise budget_err
 
         effective_timeout = attempt_timeout_seconds
         if deadline is not None:
@@ -674,7 +729,9 @@ async def call_structured[T: BaseModel](
                 secrets_to_redact=secret_tuple,
             )
             last_error = err
-            if not err.retryable or attempt >= attempts_limit:
+            will_retry = err.retryable and attempt < attempts_limit
+            _record_failure(err, attempt, will_retry=will_retry)
+            if not will_retry:
                 raise err from exc
             if retry_delay_seconds > 0:
                 await active_clock.async_sleep(retry_delay_seconds)
@@ -687,6 +744,7 @@ async def call_structured[T: BaseModel](
                 attempts_used=attempt,
             )
             last_error = err
+            _record_failure(err, attempt, will_retry=attempt < attempts_limit)
             if attempt >= attempts_limit:
                 raise err from exc
             current_messages = _build_repair_messages(
@@ -708,7 +766,9 @@ async def call_structured[T: BaseModel](
                 provider_status=exc.provider_status,
             )
             last_error = err
-            if not err.retryable or attempt >= attempts_limit:
+            will_retry = err.retryable and attempt < attempts_limit
+            _record_failure(err, attempt, will_retry=will_retry)
+            if not will_retry:
                 raise err from exc
             if retry_delay_seconds > 0:
                 await active_clock.async_sleep(retry_delay_seconds)
@@ -785,6 +845,7 @@ async def call_structured[T: BaseModel](
                     parsed_model = maybe_refined
         except LLMValidationError as err:
             last_error = err
+            _record_failure(err, attempt, will_retry=attempt < attempts_limit)
             if attempt >= attempts_limit:
                 raise
             current_messages = _build_repair_messages(
@@ -812,6 +873,7 @@ async def call_structured[T: BaseModel](
                 "completion_tokens": response.completion_tokens,
                 "total_tokens": response.total_tokens,
             },
+            attempt_failures=tuple(failures),
         )
 
     assert last_error is not None

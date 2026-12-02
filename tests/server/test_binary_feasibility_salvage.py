@@ -358,3 +358,96 @@ async def test_api_change_request_without_verified_directions_replies_readably(
     binary = [p for p in payloads if p.get("task") == "binary_discovery"]
     assert binary[-1]["failureCode"] == "PROPOSAL_SEARCH_EXHAUSTED"
     assert binary[-1]["fullQualityPassed"] is False
+    # L13: both rejected attempts are audited with their codes, not just attemptsUsed=2.
+    assert binary[-1]["attemptsUsed"] == 2
+    assert binary[-1]["attemptFailures"] == [
+        {"task": "binary_discovery", "attempt": 1, "code": "BINARY_BRANCH_INVALID"},
+        {"task": "binary_discovery", "attempt": 2, "code": "BINARY_BRANCH_INVALID"},
+    ]
+
+
+def _first_prompt_payload(transport: FakeAsyncTransport) -> tuple[str, dict[str, Any]]:
+    messages = transport.calls[0]["messages"]
+    return messages[0]["content"], json.loads(messages[-1]["content"])
+
+
+@pytest.mark.asyncio
+async def test_first_prompt_offers_verified_options_computed_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L11: the verified menu is offered on attempt 1 and reused for the repair hint."""
+    calls: list[int] = []
+    real_templates = binary_pipeline_mod.fallback_branch_templates
+
+    def _spy(rows: Any, lang: Any) -> list[dict[str, Any]]:
+        calls.append(1)
+        return real_templates(rows, lang)
+
+    monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", _spy)
+    transport = FakeAsyncTransport(
+        [_ask(_doomed_branch(), _water_branch()), _ask(_wall_branch(), _water_branch())]
+    )
+    result = await _run(transport)
+
+    system, payload = _first_prompt_payload(transport)
+    options = payload["verifiedFeasibleOptions"]
+    kinds = {(o["promise"]["kind"], o["promise"]["component"]) for o in options}
+    assert {("reduce_obstacles", "internal_walls"), ("reduce_obstacles", "water")} <= kinds
+    assert "verifiedFeasibleOptions lists strategy+promise pairs" in system
+    # Same menu in the repair hint, searched only once for the whole request.
+    assert _menu_from_repair(transport) == options
+    assert calls == [1]
+    assert result.attempts_used == 2
+
+
+@pytest.mark.asyncio
+async def test_branches_copied_from_first_prompt_options_pass_first_attempt() -> None:
+    probe = FakeAsyncTransport([_ask(_wall_branch(), _water_branch())])
+    await _run(probe)
+    options = _first_prompt_payload(probe)[1]["verifiedFeasibleOptions"]
+    copied = [
+        {"label": f"Option {i}", "strategy": o["strategy"], "promise": o["promise"]}
+        for i, o in enumerate(options[:2], start=1)
+    ]
+    transport = FakeAsyncTransport([_ask(*copied)])
+    result = await _run(transport)
+    assert result.attempts_used == 1
+    assert result.attempt_failures == ()
+    assert len(result.branch_candidates) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_upfront_menu_when_asking_disabled_short_on_time_or_solver_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_step = {
+        "action": "plan",
+        "question": "",
+        "note": "",
+        "branches": [],
+        "planStrategies": [_wall_branch()["strategy"]],
+        "protectedEntities": [],
+        "initialRequirements": _valid_initial_req(),
+    }
+    clock = FakeClock(monotonic_time=0.0)
+
+    async def _step(transport: FakeAsyncTransport, **kwargs: Any) -> None:
+        pipeline = BinaryDiscoveryPipeline(transport, model="kimi-k2.6", clock=clock)
+        await pipeline.run_step(
+            grid_or_rows=parse_grid(SAMPLE_ROWS),
+            initial_request="open up the center",
+            initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
+            **kwargs,
+        )
+
+    short = FakeAsyncTransport([_ask(_wall_branch(), _water_branch())])
+    await _step(short, deadline=30.0)  # under the 45 s up-front threshold
+    assert "verifiedFeasibleOptions" not in _first_prompt_payload(short)[1]
+
+    def _broken_solver(*args: Any, **kwargs: Any) -> Any:
+        raise binary_pipeline_mod.SolverError("SOLVER_UNAVAILABLE", "solver unavailable")
+
+    monkeypatch.setattr(binary_pipeline_mod, "solve_min_steps", _broken_solver)
+    broken = FakeAsyncTransport([plan_step])
+    await _step(broken)
+    assert "verifiedFeasibleOptions" not in _first_prompt_payload(broken)[1]

@@ -17,7 +17,14 @@ from server.core.grid import (
     map_fingerprint,
     parse_grid,
 )
-from server.core.llm_client import LLMError, LLMTransport, LLMValidationError, call_structured
+from server.core.llm_client import (
+    AttemptFailure,
+    LLMError,
+    LLMTransport,
+    LLMValidationError,
+    attempt_failure_records,
+    call_structured,
+)
 from server.core.solver import (
     SolverDeadlineExceededError,
     SolverError,
@@ -287,8 +294,12 @@ class ProposalPipeline:
         deadline: float | None = None,
         request_id: str = "",
         max_attempts: int = 2,
+        attempt_log: list[AttemptFailure] | None = None,
     ) -> dict[str, Any]:
-        """Compile and strictly validate an evidence-bound RequirementRecord."""
+        """Compile and strictly validate an evidence-bound RequirementRecord.
+
+        `attempt_log`, when given, receives the failed attempts of a successful call.
+        """
         grid = parse_grid(grid_or_rows)
         snapshot = build_stage_facts(grid, entity_bindings).to_prompt_dict()
         messages = build_requirements_messages(
@@ -318,7 +329,7 @@ class ProposalPipeline:
             holder["record"] = record
             return parsed
 
-        await call_structured(
+        req_res = await call_structured(
             self.transport,
             task="revision_requirements",
             model=self.model,
@@ -334,6 +345,8 @@ class ProposalPipeline:
             clock=self.clock,
             request_id=request_id,
         )
+        if attempt_log is not None:
+            attempt_log.extend(req_res.attempt_failures)
         return holder["record"]
 
     async def compile_revision_plan(
@@ -351,6 +364,7 @@ class ProposalPipeline:
         deadline: float | None = None,
         request_id: str = "",
         max_attempts: int = 2,
+        attempt_log: list[AttemptFailure] | None = None,
     ) -> tuple[RevisionPlan, int]:
         """Reuse validated precompiled strategies or compile a RevisionPlan via LLM."""
         grid = parse_grid(grid_or_rows)
@@ -431,6 +445,8 @@ class ProposalPipeline:
             clock=self.clock,
             request_id=request_id,
         )
+        if attempt_log is not None:
+            attempt_log.extend(result.attempt_failures)
         return holder["plan"], result.attempts_used
 
     async def generate_proposal(
@@ -455,6 +471,7 @@ class ProposalPipeline:
         locale = normalize_language(language)
         base_grid = parse_grid(grid_or_rows)
         attempts_total = 0
+        failures: list[AttemptFailure] = []
 
         resolved_record = dict(requirement_record) if requirement_record is not None else None
         if resolved_record is None and designer_turns:
@@ -466,21 +483,30 @@ class ProposalPipeline:
                 entity_bindings=entity_bindings,
                 deadline=deadline,
                 request_id=request_id,
+                attempt_log=failures,
             )
-            attempts_total += 1
+            # A successful call used one attempt more than it failed.
+            attempts_total += 1 + sum(
+                1 for failure in failures if failure.task == "revision_requirements"
+            )
 
-        plan, plan_attempts = await self.compile_revision_plan(
-            grid_or_rows=base_grid,
-            authorized_brief=authorized_brief,
-            requirements=resolved_record,
-            precompiled_strategies=precompiled_strategies,
-            language=locale,
-            design_context=design_context,
-            preserved_components=preserved_components,
-            entity_bindings=entity_bindings,
-            deadline=deadline,
-            request_id=request_id,
-        )
+        try:
+            plan, plan_attempts = await self.compile_revision_plan(
+                grid_or_rows=base_grid,
+                authorized_brief=authorized_brief,
+                requirements=resolved_record,
+                precompiled_strategies=precompiled_strategies,
+                language=locale,
+                design_context=design_context,
+                preserved_components=preserved_components,
+                entity_bindings=entity_bindings,
+                deadline=deadline,
+                request_id=request_id,
+                attempt_log=failures,
+            )
+        except LLMError as exc:
+            exc.attempt_failures = (*failures, *exc.attempt_failures)
+            raise
         attempts_total += plan_attempts
 
         need_pushes = requirements_mention_pushes(resolved_record, plan)
@@ -603,6 +629,7 @@ class ProposalPipeline:
                 request_id=request_id,
             )
             attempts_total += op_res.attempts_used
+            failures.extend(op_res.attempt_failures)
 
             def _verify_candidates() -> list[tuple[Grid, SolveResult, int]]:
                 accepted: list[tuple[Grid, SolveResult, int]] = []
@@ -617,8 +644,10 @@ class ProposalPipeline:
             # Candidates are validated sequentially in one worker thread, so the shared
             # `outcomes_by_fp` dict is never written concurrently.
             verified.extend(await asyncio.to_thread(_verify_candidates))
-        except LLMError:
-            pass
+        except LLMError as exc:
+            # Fall back to the deterministic search below, but keep the spent attempts visible.
+            attempts_total += exc.attempts_used
+            failures.extend(exc.attempt_failures)
 
         if verified:
             return select_best_llm_candidate(
@@ -632,6 +661,7 @@ class ProposalPipeline:
                 request_id=request_id,
                 latency_ms=round((self.clock.perf_counter() - started) * 1000),
                 need_pushes=need_pushes,
+                attempt_failures=tuple(failures),
             )
 
         search_cap = self.clock.monotonic() + 20.0
@@ -642,18 +672,24 @@ class ProposalPipeline:
             if need_pushes
             else None
         )
-        search_res = await asyncio.to_thread(
-            search_revision_plan,
-            base_grid.rows,
-            plan,
-            validate_candidate,
-            baseline_metrics=baseline_features,
-            deadline=search_deadline,
-            preserved_components=preserved_components,
-            excluded_map_fingerprints=excluded_set,
-            monotonic_fn=self.clock.monotonic,
-            min_pushes_fn=min_pushes_fn,
-        )
+        try:
+            search_res = await asyncio.to_thread(
+                search_revision_plan,
+                base_grid.rows,
+                plan,
+                validate_candidate,
+                baseline_metrics=baseline_features,
+                deadline=search_deadline,
+                preserved_components=preserved_components,
+                excluded_map_fingerprints=excluded_set,
+                monotonic_fn=self.clock.monotonic,
+                min_pushes_fn=min_pushes_fn,
+            )
+        except ProposalSearchExhausted as exc:
+            # Handlers audit these; the search itself makes no model calls.
+            exc.diagnostics.setdefault("attemptsUsed", attempts_total)
+            exc.diagnostics["attemptFailures"] = attempt_failure_records(failures)
+            raise
         cand_grid = parse_grid(search_res.rows)
         fp = map_fingerprint(cand_grid.rows)
         return ProposalResult(
@@ -670,6 +706,7 @@ class ProposalPipeline:
             request_id=request_id,
             latency_ms=round((self.clock.perf_counter() - started) * 1000),
             diagnostics={**search_res.diagnostics, "lazyMinPushes": need_pushes},
+            attempt_failures=tuple(failures),
         )
 
     async def generate_failure_analysis(

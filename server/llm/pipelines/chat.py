@@ -8,7 +8,13 @@ from typing import Any
 
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.core.grid import Grid, parse_structural_grid
-from server.core.llm_client import LLMError, LLMTransport, LLMValidationError, call_structured
+from server.core.llm_client import (
+    AttemptFailure,
+    LLMError,
+    LLMTransport,
+    LLMValidationError,
+    call_structured,
+)
 from server.i18n.messages import get_message, normalize_language
 from server.llm.grounding import (
     build_stage_facts,
@@ -48,6 +54,8 @@ class ChatPipelineResult:
     latency_ms: int = 0
     source: str = "llm"
     usage: dict[str, int | None] = field(default_factory=dict)
+    # Failed model attempts before this result (L13).
+    attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
 def _latest_user_message(conversation: Sequence[Mapping[str, Any]]) -> str:
@@ -300,6 +308,7 @@ class ChatPipeline:
             res.latency_ms,
             "llm",
             res.usage,
+            res.attempt_failures,
         )
 
     async def generate_stage_opening(
@@ -362,6 +371,7 @@ class ChatPipeline:
                 exc.request_id or request_id,
                 round((self.clock.perf_counter() - started) * 1000),
                 "snapshot_fallback",
+                attempt_failures=exc.attempt_failures,
             )
 
         body = sanitize_visible_text(result.parsed.assistant_message, locale)
@@ -450,4 +460,5 @@ class ChatPipeline:
             result.latency_ms,
             "llm",
             result.usage,
+            result.attempt_failures,
         )
