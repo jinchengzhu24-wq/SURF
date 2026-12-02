@@ -23,6 +23,7 @@ from server.domain.proposals import (
     connected_outer_shell,
     fallback_branch_templates,
     normalize_requirement_record,
+    parse_binary_branch,
     parse_binary_step,
     parse_revision_plan,
     preflight_requirements,
@@ -50,6 +51,65 @@ logger = logging.getLogger(__name__)
 _MENU_BUDGET_SECONDS = 6.0
 _MENU_TEMPLATE_SECONDS = 1.5
 _MENU_MAX_OPTIONS = 4
+
+# Failure codes after which the last attempt may be completed from the verified menu.
+_SALVAGEABLE_CODES = frozenset({"BINARY_PREFLIGHT_NOT_FOUND", "BINARY_BRANCH_INVALID"})
+
+
+def _screen_ask_branches(
+    parsed: StrictSchema,
+    branches: Sequence[Mapping[str, Any]],
+    prior_sigs: set[str],
+) -> tuple[list[str], list[tuple[int, dict[str, Any]]]]:
+    """Judge each `ask` branch on its own (L8/L9).
+
+    Returns every rejection as a repair-hint sentence plus the surviving branches with their
+    original 1-based positions. Schema rejections come from the payload's per-branch screening;
+    duplicates and already selected directions are rejected here, keeping the first branch.
+    """
+    rejected = tuple(getattr(parsed, "rejected_branches", ()))
+    positions = tuple(getattr(parsed, "branch_positions", ())) or tuple(
+        range(1, len(branches) + 1)
+    )
+    rejections = [
+        f"Branch {position} failed schema validation ({error}); fix this branch or rebuild it "
+        "from a verifiedFeasibleOptions entry."
+        for position, error in rejected
+    ]
+    total = len(rejected) + len(branches)
+    if total != 2:
+        rejections.append(f"action='ask' requires exactly 2 branches, got {total}.")
+    kept: list[tuple[int, dict[str, Any]]] = []
+    for position, raw_branch in zip(positions, branches, strict=True):
+        try:
+            branch = parse_binary_branch(raw_branch, position)
+        except BinaryError as exc:
+            rejections.append(f"Branch {position} is invalid: {exc.detail or exc.code}.")
+            continue
+        signature = binary_signature(branch["promise"])
+        if signature in prior_sigs:
+            rejections.append(
+                f"Branch {position} ({branch['label']!r}) repeats an already selected promise "
+                f"{branch['promise']}; propose a new materially distinct direction."
+            )
+            continue
+        duplicate_of = next(
+            (
+                kept_position
+                for kept_position, kept_branch in kept
+                if kept_branch["label"] == branch["label"]
+                or binary_signature(kept_branch["promise"]) == signature
+            ),
+            None,
+        )
+        if duplicate_of is not None:
+            rejections.append(
+                f"Branch {position} ({branch['label']!r}) duplicates branch {duplicate_of}; "
+                "the two branches need different labels AND materially different promises."
+            )
+            continue
+        kept.append((position, branch))
+    return rejections, kept
 
 
 def _check_branch_promise_precondition(
@@ -269,6 +329,9 @@ class BinaryDiscoveryResult:
     usage: dict[str, int | None] = field(default_factory=dict)
     # 1-based branch indices filled from the verified deterministic menu (L7 salvage).
     deterministic_branch_indices: tuple[int, ...] = ()
+    # The last attempt failed and no verified template could complete two branches: the
+    # caller replies with the readable proposal_search_exhausted outcome (L9).
+    directions_exhausted: bool = False
 
 
 class BinaryDiscoveryPipeline:
@@ -444,9 +507,11 @@ class BinaryDiscoveryPipeline:
 
         async def _validate(parsed: StrictSchema) -> StrictSchema:
             nonlocal preflight_remaining
+            state_holder.pop("partial", None)
             raw = _normalize_binary_payload_dict(parsed.model_dump(by_alias=True))
+            is_ask = raw.get("action") == "ask"
             try:
-                step = parse_binary_step(raw, question_count)
+                step = parse_binary_step(raw, question_count, screened_branches=is_ask)
             except BinaryError as exc:
                 raise LLMValidationError(
                     exc.code,
@@ -483,16 +548,12 @@ class BinaryDiscoveryPipeline:
                 state_holder["candidates"] = ()
                 return parsed
 
-            for idx, branch in enumerate(step["branches"], start=1):
-                if binary_signature(branch["promise"]) in prior_sigs:
-                    raise LLMValidationError(
-                        "BINARY_ALREADY_SELECTED_DIRECTION",
-                        (
-                            f"Branch {idx} ({branch['label']!r}) repeats an already selected "
-                            f"promise {branch['promise']}; propose a new materially distinct "
-                            "direction."
-                        ),
-                    )
+            rejections: list[str] = []
+            branch_positions: tuple[int, ...] = ()
+            if is_ask:
+                rejections, kept = _screen_ask_branches(parsed, step["branches"], prior_sigs)
+                step["branches"] = [branch for _, branch in kept]
+                branch_positions = tuple(position for position, _ in kept)
 
             if verified_initial_requirements is None:
                 if step["initialRequirements"] is None:
@@ -559,7 +620,7 @@ class BinaryDiscoveryPipeline:
             if step["action"] == "ask":
                 failures: list[str] = []
                 passing: list[tuple[int, Mapping[str, Any]]] = []
-                for idx, branch in enumerate(step["branches"], start=1):
+                for idx, branch in zip(branch_positions, step["branches"], strict=True):
                     try:
                         _check_branch_promise_precondition(
                             grid.rows,
@@ -604,7 +665,15 @@ class BinaryDiscoveryPipeline:
                             0.0,
                             preflight_remaining - max(0.0, self.clock.monotonic() - pf_start),
                         )
-                if failures:
+                # Candidates carry their original branch position for messages; re-index them
+                # to the surviving branches of `step`.
+                candidates = [
+                    dataclasses.replace(
+                        cand, branch_index=branch_positions.index(cand.branch_index) + 1
+                    )
+                    for cand in candidates
+                ]
+                if failures or rejections:
                     state_holder["partial"] = {
                         "step": step,
                         "initial_requirements": initial_req,
@@ -612,8 +681,8 @@ class BinaryDiscoveryPipeline:
                     }
                     menu = await _feasible_menu(base_solve)
                     raise LLMValidationError(
-                        "BINARY_PREFLIGHT_NOT_FOUND",
-                        " ".join(failures),
+                        "BINARY_BRANCH_INVALID" if rejections else "BINARY_PREFLIGHT_NOT_FOUND",
+                        " ".join([*rejections, *failures]),
                         repair_hint=_menu_hint(menu),
                     )
 
@@ -631,7 +700,7 @@ class BinaryDiscoveryPipeline:
             """Keep the model's verified branches and fill the rest from the verified menu."""
             partial = state_holder.get("partial")
             menu = state_holder.get("menu") or []
-            if exc.code != "BINARY_PREFLIGHT_NOT_FOUND" or not partial:
+            if exc.code not in _SALVAGEABLE_CODES or not partial:
                 return None
             model_step = partial["step"]
             chosen: list[tuple[dict[str, Any], BranchPreflightCandidate]] = [
@@ -649,7 +718,23 @@ class BinaryDiscoveryPipeline:
                     continue
                 chosen.append((dict(branch), option["candidate"]))
             if len(chosen) < 2:
-                return None
+                logger.warning(
+                    "binary discovery found no verified directions request_id=%s code=%s "
+                    "kept=%s menu=%s attempts=%s",
+                    exc.request_id,
+                    exc.code,
+                    kept,
+                    len(menu),
+                    exc.attempts_used,
+                )
+                return BinaryDiscoveryResult(
+                    step=model_step,
+                    initial_requirements=partial["initial_requirements"],
+                    branch_candidates=(),
+                    attempts_used=exc.attempts_used,
+                    request_id=exc.request_id,
+                    directions_exhausted=True,
+                )
             raw_step = {
                 "action": "ask",
                 "question": get_message("binary.fallback.question", locale),

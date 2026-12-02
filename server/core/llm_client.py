@@ -515,10 +515,31 @@ def _normalize_strict_json_schema(node: Any) -> Any:
     return out
 
 
+def _strip_discriminators(node: Any) -> Any:
+    """Show discriminated unions as plain anyOf in prompt-injected schemas.
+
+    Validation still uses the discriminator (precise per-variant errors); the model only needs
+    each variant's `kind` const, so the prompt stays free of mapping noise.
+    """
+    if isinstance(node, list):
+        return [_strip_discriminators(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "discriminator":
+            continue
+        if key in {"properties", "$defs", "definitions"} and isinstance(value, dict):
+            out[key] = {name: _strip_discriminators(child) for name, child in value.items()}
+        else:
+            out["anyOf" if key == "oneOf" else key] = _strip_discriminators(value)
+    return out
+
+
 def _prepare_schema_for_mode(schema: dict[str, Any], mode: str) -> dict[str, Any]:
     """Normalize a Pydantic JSON schema for the active response_format_mode."""
     if mode in {"json_object", "prompt_only"}:
-        return dict(_strip_schema_titles(schema))
+        return dict(_strip_discriminators(_strip_schema_titles(schema)))
     return dict(_normalize_strict_json_schema(schema))
 
 

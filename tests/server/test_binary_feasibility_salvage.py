@@ -3,7 +3,10 @@
 1. After a branch fails, the retry prompt lists branches verified feasible on this Stage.
 2. If the final attempt still fails, verified model branches are kept and the remaining
    slots are filled from the verified menu (labels from i18n templates).
-3. With no verified menu entry, the original retryable error is raised unchanged.
+3. With no verified menu entry, the step reports `directions_exhausted` so the caller replies
+   with the readable proposal_search_exhausted outcome instead of a retryable 422 (L9).
+4. Schema-invalid, duplicate, or already selected branches are rejected one by one and
+   recovered the same way instead of discarding the whole step (L8/L9).
 """
 
 from __future__ import annotations
@@ -14,7 +17,6 @@ from typing import Any
 import pytest
 from server.core.clock import FakeClock
 from server.core.grid import parse_grid
-from server.core.llm_client import LLMValidationError
 from server.domain.proposals import corridor_candidates, fallback_branch_templates
 from server.domain.proposals.binary_discovery import _corridor_span
 from server.i18n.messages import get_message
@@ -130,19 +132,76 @@ async def test_salvage_uses_two_menu_branches_when_no_model_branch_survives() ->
 
 
 @pytest.mark.asyncio
-async def test_no_salvage_without_verified_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_verified_menu_reports_directions_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
     transport = FakeAsyncTransport(
         [_ask(_doomed_branch(), _water_branch()), _ask(_doomed_branch(), _water_branch())]
     )
-    with pytest.raises(LLMValidationError) as excinfo:
-        await _run(transport)
-    assert excinfo.value.code == "BINARY_PREFLIGHT_NOT_FOUND"
-    # The hint goes to the model's retry prompt only, never into the user-facing message.
+    result = await _run(transport)
+
+    assert result.directions_exhausted is True
+    assert result.branch_candidates == ()
+    assert result.deterministic_branch_indices == ()
+    # Verified requirements survive so the retry_pending topic can be retried later.
+    assert result.initial_requirements is not None
+    # The hint goes to the model's retry prompt only.
     assert "No deterministic branch was verified feasible" in transport.calls[1]["messages"][-1][
         "content"
     ]
-    assert "verifiedFeasibleOptions" not in str(excinfo.value)
+
+
+def _shorter_branch_with_wrong_component() -> dict[str, Any]:
+    """The L8 live failure shape: a shorter_solution promise that breaks its own schema."""
+    return {
+        "label": "Make the route shorter",
+        "strategy": _wall_branch()["strategy"],
+        "promise": {"kind": "shorter_solution", "component": "internal_walls", "focus": None},
+    }
+
+
+@pytest.mark.asyncio
+async def test_schema_invalid_branch_is_reported_precisely_and_salvaged() -> None:
+    bad = _ask(_shorter_branch_with_wrong_component(), _water_branch())
+    transport = FakeAsyncTransport([bad, json.loads(json.dumps(bad))])
+    result = await _run(transport)
+
+    repair = transport.calls[1]["messages"][-1]["content"]
+    assert "Branch 1 failed schema validation (promise.shorter_solution.component" in repair
+    # The discriminated union reports only the shorter_solution variant's error.
+    assert "ReduceObstaclesPromisePayload" not in repair
+    assert "WidenCorridorPromisePayload" not in repair
+    labels = [b["label"] for b in result.step["branches"]]
+    assert labels[0] == _water_branch()["label"]
+    assert result.deterministic_branch_indices == (2,)
+    assert [c.branch_index for c in result.branch_candidates] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_branch_labels_are_salvaged_instead_of_failing() -> None:
+    twin = {**_wall_branch(), "label": _water_branch()["label"]}
+    duplicated = _ask(_water_branch(), twin)
+    transport = FakeAsyncTransport([duplicated, json.loads(json.dumps(duplicated))])
+    result = await _run(transport)
+
+    repair = transport.calls[1]["messages"][-1]["content"]
+    assert "Branch 2" in repair and "duplicates branch 1" in repair
+    labels = [b["label"] for b in result.step["branches"]]
+    assert labels[0] == _water_branch()["label"]
+    assert len(set(labels)) == 2
+    assert result.deterministic_branch_indices == (2,)
+
+
+@pytest.mark.asyncio
+async def test_repaired_branch_on_retry_needs_no_salvage() -> None:
+    bad = _ask(_shorter_branch_with_wrong_component(), _water_branch())
+    transport = FakeAsyncTransport([bad, _ask(_wall_branch(), _water_branch())])
+    result = await _run(transport)
+
+    assert result.attempts_used == 2
+    assert result.deterministic_branch_indices == ()
+    assert result.directions_exhausted is False
 
 
 def test_corridor_candidates_satisfy_widen_geometry() -> None:
@@ -230,4 +289,72 @@ async def test_api_change_request_salvages_and_audits_deterministic_branch(
         ]
     binary = [p for p in payloads if p.get("task") == "binary_discovery"]
     assert binary and binary[-1]["deterministicBranchIndices"] == [2]
+    assert binary[-1]["fullQualityPassed"] is False
+
+
+@pytest.mark.asyncio
+async def test_api_change_request_without_verified_directions_replies_readably(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L9 end to end: no verified A/B pair gives a 200 readable reply and a retryable topic."""
+    from types import SimpleNamespace
+
+    from tests.conftest import build_test_app_bundle, extract_hash_param
+
+    monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
+    twin = {**_wall_branch(), "label": _water_branch()["label"]}
+    duplicated = json.dumps(_ask(_water_branch(), twin))
+    bundle = build_test_app_bundle(
+        tmp_path,
+        cocreation_responses=[duplicated, duplicated],
+        demo_level_generator=lambda: SimpleNamespace(rows=SAMPLE_ROWS, seed=1),
+    )
+    async with bundle.client() as client:
+        created = (
+            await client.post(
+                "/api/demo-sessions", json={"language": "en", "idempotencyKey": "exhaust-1"}
+            )
+        ).json()
+        sid = created["sessionId"]
+        await client.post(
+            f"/api/sessions/{sid}/browser-access",
+            json={"bootstrapToken": extract_hash_param(created["launchUrl"], "bootstrap")},
+        )
+        v1 = (
+            await client.patch(f"/api/sessions/{sid}/language", json={"language": "en"})
+        ).json()["currentVersionId"]
+        response = await client.post(
+            f"/api/sessions/{sid}/messages",
+            json={
+                "content": "open up the center",
+                "baseVersionId": v1,
+                "idempotencyKey": "exhaust-msg",
+                "requestProposal": True,
+            },
+        )
+    assert response.status_code == 200, response.text
+    assistant = response.json()["turns"][-1]
+    assert assistant["role"] == "assistant"
+    assert assistant["content"] == get_message("binary.directions_exhausted", "en")
+    assert assistant["guidance"]["replyType"] == "proposal_search_exhausted"
+    assert response.json()["proposalFlowState"]["status"] == "retry_pending"
+
+    with bundle.container.db.read_conn() as conn:
+        topic_state = json.loads(
+            conn.execute(
+                "SELECT state_json FROM binary_discovery_topics WHERE session_id = ?", (sid,)
+            ).fetchone()["state_json"]
+        )
+        payloads = [
+            json.loads(row["payload_json"])
+            for row in conn.execute(
+                "SELECT payload_json FROM audit_events WHERE event_type = 'reply_delivery_outcome'"
+            ).fetchall()
+        ]
+    assert topic_state["status"] == "retry_pending"
+    assert topic_state["failureCode"] == "PROPOSAL_SEARCH_EXHAUSTED"
+    assert topic_state["retryAction"]["kind"] == "start"
+    assert topic_state["initialRequirements"] is not None
+    binary = [p for p in payloads if p.get("task") == "binary_discovery"]
+    assert binary[-1]["failureCode"] == "PROPOSAL_SEARCH_EXHAUSTED"
     assert binary[-1]["fullQualityPassed"] is False

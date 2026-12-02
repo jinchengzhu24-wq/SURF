@@ -18,7 +18,11 @@ from server.application.sessions import (
 )
 from server.core.clock import FakeClock
 from server.core.grid import parse_grid
-from server.core.llm_client import LLMValidationError, TransportResponse
+from server.core.llm_client import (
+    LLMValidationError,
+    TransportResponse,
+    _prepare_schema_for_mode,
+)
 from server.domain.proposals import (
     BinaryError,
     check_promises,
@@ -217,7 +221,9 @@ def test_binary_discovery_context_scoped_json_schemas() -> None:
     for schema in (initial_schema, followup_schema, initial_final_schema, followup_final_schema):
         assert schema["type"] == "object"
         assert schema.get("additionalProperties") is False
-        serialized = json.dumps(schema)
+        # The prompt-injected schema stays free of discriminator mapping noise; validation
+        # still discriminates promises by `kind`.
+        serialized = json.dumps(_prepare_schema_for_mode(schema, "json_object"))
         assert '"discriminator"' not in serialized
         assert '"oneOf"' not in serialized
         strategy_def = schema["$defs"]["BinaryStrategyPayload"]
@@ -230,11 +236,14 @@ def test_binary_discovery_context_scoped_json_schemas() -> None:
         assert "displayReason" not in strat_props
         assert strategy_def["properties"]["preserve"]["items"]["enum"] == ["water", "walls"]
 
-    # BinaryBranchPayload.promise uses OpenAI-strict-compatible anyOf (no discriminator/oneOf)
-    branch_promise_schema = initial_schema["$defs"]["BinaryBranchPayload"]["properties"]["promise"]
-    assert "anyOf" in branch_promise_schema
-    assert "oneOf" not in branch_promise_schema
-    assert "discriminator" not in branch_promise_schema
+    # The schema sent to the model shows BinaryBranchPayload.promise as OpenAI-strict-compatible
+    # anyOf (no discriminator/oneOf) in every response_format mode.
+    for mode in ("json_object", "prompt_only", "json_schema"):
+        prepared = _prepare_schema_for_mode(initial_schema, mode)
+        branch_promise_schema = prepared["$defs"]["BinaryBranchPayload"]["properties"]["promise"]
+        assert "anyOf" in branch_promise_schema
+        assert "oneOf" not in branch_promise_schema
+        assert "discriminator" not in branch_promise_schema
 
     # Initial vs Followup: initialRequirements omitted on followup
     assert "initialRequirements" in initial_schema["properties"]
@@ -268,16 +277,71 @@ def test_binary_discovery_model_validators() -> None:
             }
         )
 
-    # ask with duplicate normalized promises
+    # Duplicate promises are no longer a whole-step schema failure: the pipeline judges
+    # distinctness per branch so the duplicate can be replaced (L9).
     dup_branch_1 = _wall_branch("Remove wall A")
     dup_branch_2 = _wall_branch("Remove wall B")
-    with pytest.raises(ValidationError, match="distinct branch promises"):
+    dup_step = BinaryDiscoveryFollowupPayload.model_validate(
+        {
+            "action": "ask",
+            "question": "Which wall?",
+            "note": "",
+            "branches": [dup_branch_1, dup_branch_2],
+            "planStrategies": [],
+            "protectedEntities": [],
+        }
+    )
+    assert len(dup_step.branches) == 2
+    assert dup_step.rejected_branches == ()
+
+    # A schema-invalid branch is screened out on its own, with only its own kind's error (L8).
+    shorter_bad = {
+        "label": "Shorter route",
+        "strategy": _wall_branch()["strategy"],
+        "promise": {"kind": "shorter_solution", "component": "internal_walls"},
+    }
+    screened = BinaryDiscoveryFollowupPayload.model_validate(
+        {
+            "action": "ask",
+            "question": "Which way?",
+            "note": "",
+            "branches": [shorter_bad, _water_branch()],
+            "planStrategies": [],
+            "protectedEntities": [],
+        }
+    )
+    assert [b.label for b in screened.branches] == [_water_branch()["label"]]
+    assert screened.branch_positions == (2,)
+    ((position, error),) = screened.rejected_branches
+    assert position == 1
+    assert error.startswith("promise.shorter_solution.component")
+    assert "ReduceObstacles" not in error and "WidenCorridor" not in error
+
+    # shorter_solution tolerates the focus=null that other promise kinds allow (L8).
+    nullable = BinaryDiscoveryFollowupPayload.model_validate(
+        {
+            "action": "ask",
+            "question": "Which way?",
+            "note": "",
+            "branches": [
+                {
+                    **shorter_bad,
+                    "promise": {**shorter_bad["promise"], "component": "obstacles", "focus": None},
+                },
+                _water_branch(),
+            ],
+            "planStrategies": [],
+            "protectedEntities": [],
+        }
+    )
+    assert nullable.rejected_branches == ()
+    with pytest.raises(ValidationError):
         BinaryDiscoveryFollowupPayload.model_validate(
             {
-                "action": "ask",
-                "question": "Which wall?",
+                "action": "plan",
+                "question": "",
                 "note": "",
-                "branches": [dup_branch_1, dup_branch_2],
+                "branches": [shorter_bad],
                 "planStrategies": [],
                 "protectedEntities": [],
             }
@@ -1130,19 +1194,22 @@ async def test_binary_pipeline_already_selected_and_field_named_leak_messages() 
         ]
     )
     pipe = BinaryDiscoveryPipeline(t, model="kimi-k2.6", clock=clock)
-    with pytest.raises(LLMValidationError) as exc_dup:
-        await pipe.run_step(
-            grid_or_rows=grid,
-            initial_request="open up the center",
-            initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
-            question_count=1,
-            selected_choices=[prior_choice],
-            verified_initial_requirements=_valid_initial_req(),
-            language="en",
-            max_attempts=1,
-        )
-    assert exc_dup.value.code == "BINARY_ALREADY_SELECTED_DIRECTION"
-    assert "Branch 1" in str(exc_dup.value)
+    # The repeated direction is rejected on its own; the surviving branch is kept and the
+    # empty slot is filled from the verified template menu instead of failing the step.
+    salvaged = await pipe.run_step(
+        grid_or_rows=grid,
+        initial_request="open up the center",
+        initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
+        question_count=1,
+        selected_choices=[prior_choice],
+        verified_initial_requirements=_valid_initial_req(),
+        language="en",
+        max_attempts=1,
+    )
+    labels = [b["label"] for b in salvaged.step["branches"]]
+    assert labels[0] == _water_branch()["label"]
+    assert "Remove center wall again" not in labels
+    assert salvaged.deterministic_branch_indices == (2,)
 
     # Field-named token leak on branches[0].label
     t_leak = FakeAsyncTransport(
@@ -2472,13 +2539,15 @@ async def test_binary_pipeline_intersection_preflight_and_non_circular_retry_hin
     monkeypatch.setattr(binary_pipeline_mod, "search_revision_plan", _fail_promise)
     t_retry = FakeAsyncTransport([valid_attempt_2, valid_attempt_2])
     pipe_retry = BinaryDiscoveryPipeline(t_retry, model="kimi-k2.6", clock=clock)
-    with pytest.raises(LLMValidationError):
-        await pipe_retry.run_step(
-            grid_or_rows=grid,
-            initial_request="open up the center",
-            initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
-            language="en",
-        )
+    exhausted = await pipe_retry.run_step(
+        grid_or_rows=grid,
+        initial_request="open up the center",
+        initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
+        language="en",
+    )
+    # Every search fails, so no verified template exists either: readable exhaustion (L9).
+    assert exhausted.directions_exhausted is True
+    assert exhausted.branch_candidates == ()
     retry_msg = t_retry.calls[1]["messages"][-1]["content"]
     assert "switching to 'reduce_obstacles'" not in retry_msg
     assert "switching to 'shorter_solution' or 'reshape_water'" in retry_msg

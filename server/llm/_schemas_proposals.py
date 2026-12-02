@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
 from server.domain.proposals.models import (
     EFFECT_OPERATORS,
@@ -551,21 +557,20 @@ class ReshapeWaterPromisePayload(StrictSchema):
 class ShorterSolutionPromisePayload(StrictSchema):
     kind: Literal["shorter_solution"]
     component: Literal["obstacles"]
+    # Only null is accepted: the other promise kinds carry an optional focus and models tend to
+    # emit focus=null uniformly; downstream normalization fills focus=None for every kind anyway.
+    focus: None = None
 
 
-BinaryPromisePayload = (
+# Discriminated by `kind` so a malformed promise reports only the errors of its own kind
+# instead of one error per union member (L8).
+BinaryPromisePayload = Annotated[
     ReduceObstaclesPromisePayload
     | WidenCorridorPromisePayload
     | ReshapeWaterPromisePayload
-    | ShorterSolutionPromisePayload
-)
-
-
-def _normalize_promise_dict(promise: BinaryPromisePayload) -> dict[str, Any]:
-    data = promise.model_dump(by_alias=True)
-    data.setdefault("focus", None)
-    data.setdefault("corridor", None)
-    return data
+    | ShorterSolutionPromisePayload,
+    Field(discriminator="kind"),
+]
 
 
 class BinaryBranchPayload(StrictSchema):
@@ -614,6 +619,68 @@ class BinaryBranchPayload(StrictSchema):
         return self
 
 
+def _validation_error_summary(exc: ValidationError) -> str:
+    """Field paths and messages only (never input values), for repair hints and logs."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in err['loc']) or 'branch'}: {err['msg']}"
+        for err in exc.errors(include_url=False, include_input=False)
+    )
+
+
+def _screen_ask_branches(
+    data: Any,
+) -> tuple[Any, tuple[tuple[int, str], ...], tuple[int, ...]]:
+    """Split schema-invalid branches out of an `ask` step.
+
+    Returns the data with only schema-valid branches, the rejected branches as
+    ``(1-based position, error summary)``, and the original positions of the kept branches.
+    The pipeline reports every rejection back to the model and can fill the slot from the
+    verified template menu; nothing is dropped silently.
+    """
+    if (
+        not isinstance(data, Mapping)
+        or data.get("action") != "ask"
+        or not isinstance(data.get("branches"), list)
+    ):
+        return data, (), ()
+    kept: list[Any] = []
+    positions: list[int] = []
+    rejected: list[tuple[int, str]] = []
+    for position, item in enumerate(data["branches"], start=1):
+        try:
+            BinaryBranchPayload.model_validate(item)
+        except ValidationError as exc:
+            rejected.append((position, _validation_error_summary(exc)))
+            continue
+        kept.append(item)
+        positions.append(position)
+    return {**data, "branches": kept}, tuple(rejected), tuple(positions)
+
+
+class _AskBranchScreening(StrictSchema):
+    """Mixin for binary discovery steps that may ask: per-branch schema screening."""
+
+    _rejected_branches: tuple[tuple[int, str], ...] = PrivateAttr(default=())
+    _branch_positions: tuple[int, ...] = PrivateAttr(default=())
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _screen_branches(cls, data: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        screened, rejected, positions = _screen_ask_branches(data)
+        model = handler(screened)
+        model._rejected_branches = rejected
+        model._branch_positions = positions or tuple(range(1, len(model.branches) + 1))
+        return model
+
+    @property
+    def rejected_branches(self) -> tuple[tuple[int, str], ...]:
+        return self._rejected_branches
+
+    @property
+    def branch_positions(self) -> tuple[int, ...]:
+        return self._branch_positions
+
+
 def _validate_binary_discovery_step(
     model: Any,
     *,
@@ -640,23 +707,9 @@ def _validate_binary_discovery_step(
             raise ValueError(f"action='ask' forbids non-empty {', '.join(unused)}.")
         if not question.strip():
             raise ValueError("action='ask' requires a non-blank 'question'.")
-        if len(branches) != 2:
-            raise ValueError(f"action='ask' requires exactly 2 branches, got {len(branches)}.")
-        label_0 = " ".join(branches[0].label.split())
-        label_1 = " ".join(branches[1].label.split())
-        if not label_0 or not label_1:
-            raise ValueError("action='ask' requires non-blank branch labels.")
-        if label_0 == label_1:
-            raise ValueError(
-                "action='ask' requires 2 distinct branch labels, "
-                f"but both branches have {label_0!r}."
-            )
-        prom_0 = _normalize_promise_dict(branches[0].promise)
-        prom_1 = _normalize_promise_dict(branches[1].promise)
-        if json.dumps(prom_0, sort_keys=True) == json.dumps(prom_1, sort_keys=True):
-            raise ValueError(
-                f"action='ask' requires 2 distinct branch promises, but both share {prom_0}."
-            )
+        # Branch count and distinctness are judged per branch by the binary discovery pipeline
+        # after initialRequirements are verified, so one bad branch can be repaired or replaced
+        # by a verified template instead of discarding the whole step (L9).
         if is_initial and initial_requirements is None:
             raise ValueError(
                 "action='ask' on the initial turn requires non-null 'initialRequirements'."
@@ -725,7 +778,7 @@ def _validate_binary_discovery_step(
         )
 
 
-class BinaryDiscoveryInitialPayload(StrictSchema):
+class BinaryDiscoveryInitialPayload(_AskBranchScreening):
     """Policy-2 binary discovery output on initial turn when asking is still allowed."""
 
     action: Literal["ask", "plan", "protected_refusal", "blocked"]
@@ -753,7 +806,7 @@ class BinaryDiscoveryInitialPayload(StrictSchema):
         return self
 
 
-class BinaryDiscoveryFollowupPayload(StrictSchema):
+class BinaryDiscoveryFollowupPayload(_AskBranchScreening):
     """Policy-2 binary discovery output on follow-up turns (initialRequirements omitted)."""
 
     action: Literal["ask", "plan", "protected_refusal", "blocked"]

@@ -332,7 +332,60 @@ async def commit_binary_step_impl(
     initial_turn_id = str(initial_turns[0]["id"]) if initial_turns else ""
     search_exhausted = False
 
-    if action == "protected_refusal":
+    def _retry_pending_outcome() -> tuple[dict[str, Any], dict[str, Any]]:
+        """Readable proposal_search_exhausted reply that keeps the topic retryable."""
+        if clean_choices:
+            last_choice = clean_choices[-1]
+            retry_action: dict[str, Any] = {
+                "kind": "choice",
+                "baseVersionId": current_ver.version_id,
+                "topicId": topic_id,
+                "questionId": str(last_choice.get("questionId") or ""),
+                "choiceId": str(last_choice.get("choiceId") or ""),
+                "displayLanguage": display_language or session.language,
+                "idempotencyKey": idempotency_key,
+            }
+        else:
+            retry_action = {
+                "kind": "start",
+                "baseVersionId": current_ver.version_id,
+                "topicId": topic_id,
+                "content": initial_request,
+                "requestProposal": True,
+                "idempotencyKey": idempotency_key,
+            }
+        guidance: dict[str, Any] = {
+            "replyType": "proposal_search_exhausted",
+            "proposalDiscovery": {"topicId": topic_id, "status": "retry_pending"},
+        }
+        state: dict[str, Any] = {
+            "topicId": topic_id,
+            "sessionId": session.session_id,
+            "versionId": current_ver.version_id,
+            "binding": topic_binding,
+            "language": session.language,
+            "status": "retry_pending",
+            "questionCount": len(clean_choices),
+            "initialRequest": initial_request,
+            "initialTurnId": initial_turn_id,
+            "initialTurns": initial_turns,
+            "userTurns": initial_turns,
+            "initialRequirements": verified_initial_req,
+            "choices": clean_choices,
+            "pendingQuestion": None,
+            "retryAction": retry_action,
+            "failureCode": "PROPOSAL_SEARCH_EXHAUSTED",
+            "initialMessageKey": idempotency_key,
+            "updatedAt": now_iso,
+        }
+        return guidance, state
+
+    if getattr(step_res, "directions_exhausted", False):
+        # L9: no verified A/B pair exists on this Stage; reply readably and keep it retryable.
+        search_exhausted = True
+        assistant_text = get_message("binary.directions_exhausted", session.language)
+        guidance, topic_state = _retry_pending_outcome()
+    elif action == "protected_refusal":
         assistant_text = step_res.refusal_message or get_message(
             "error.protected_edit", session.language
         )
@@ -487,50 +540,7 @@ async def commit_binary_step_impl(
                 deadline=deadline,
                 request_id=request_id or idempotency_key,
             )
-            if clean_choices:
-                last_choice = clean_choices[-1]
-                retry_action: dict[str, Any] = {
-                    "kind": "choice",
-                    "baseVersionId": current_ver.version_id,
-                    "topicId": topic_id,
-                    "questionId": str(last_choice.get("questionId") or ""),
-                    "choiceId": str(last_choice.get("choiceId") or ""),
-                    "displayLanguage": display_language or session.language,
-                    "idempotencyKey": idempotency_key,
-                }
-            else:
-                retry_action = {
-                    "kind": "start",
-                    "baseVersionId": current_ver.version_id,
-                    "topicId": topic_id,
-                    "content": initial_request,
-                    "requestProposal": True,
-                    "idempotencyKey": idempotency_key,
-                }
-            guidance = {
-                "replyType": "proposal_search_exhausted",
-                "proposalDiscovery": {"topicId": topic_id, "status": "retry_pending"},
-            }
-            topic_state = {
-                "topicId": topic_id,
-                "sessionId": session.session_id,
-                "versionId": current_ver.version_id,
-                "binding": topic_binding,
-                "language": session.language,
-                "status": "retry_pending",
-                "questionCount": len(clean_choices),
-                "initialRequest": initial_request,
-                "initialTurnId": initial_turn_id,
-                "initialTurns": initial_turns,
-                "userTurns": initial_turns,
-                "initialRequirements": verified_initial_req,
-                "choices": clean_choices,
-                "pendingQuestion": None,
-                "retryAction": retry_action,
-                "failureCode": "PROPOSAL_SEARCH_EXHAUSTED",
-                "initialMessageKey": idempotency_key,
-                "updatedAt": now_iso,
-            }
+            guidance, topic_state = _retry_pending_outcome()
         else:
             diff = describe_diff(current_ver.rows, proposal_res.candidate_grid.rows)
             notice = proposal_res.tradeoff_notice or format_solver_delta_notice(
@@ -676,7 +686,7 @@ async def commit_binary_step_impl(
                 "deterministicReceipt": is_deterministic,
                 "reliableBodyDelivered": True,
                 "fullQualityPassed": proposal_res is not None
-                or (action == "ask" and not salvaged),
+                or (action == "ask" and not salvaged and not search_exhausted),
                 "verifiedProposal": proposal_res is not None,
                 "proposalRequested": True,
                 "attemptsUsed": total_attempts,

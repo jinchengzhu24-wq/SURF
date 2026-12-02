@@ -187,6 +187,16 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Widen the passage near row {row}, column {column}",
         "zh-CN": "拓宽第{row}行第{column}列附近的通道",
     },
+    "binary.directions_exhausted": {
+        "en": (
+            "I couldn't find two verified directions for this change on the current map. "
+            "You can retry, rephrase the request, or edit the map yourself."
+        ),
+        "zh-CN": (
+            "在当前地图上，我没能为这个修改找到两个都能验证通过的方向。"
+            "你可以重试、换个说法，或者自己动手改图。"
+        ),
+    },
     "binary.entity.targets": {"en": "targets", "zh-CN": "目标点"},
     "binary.entity.boxes": {"en": "boxes", "zh-CN": "箱子"},
     "binary.entity.player": {"en": "player start", "zh-CN": "玩家起点"},

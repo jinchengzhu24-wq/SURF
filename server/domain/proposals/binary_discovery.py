@@ -278,7 +278,58 @@ def _validate_binary_strategy_dict(
         )
 
 
-def parse_binary_step(value: Any, question_count: int) -> dict[str, Any]:
+def parse_binary_branch(branch: Any, position: int) -> dict[str, Any]:
+    """Validate and normalize one A/B branch (1-based `position` is used in error fields)."""
+    branch_field = f"branch-{position}"
+    if not isinstance(branch, dict) or set(branch) != {"label", "strategy", "promise"}:
+        got_keys = sorted(branch.keys()) if isinstance(branch, Mapping) else type(branch).__name__
+        raise BinaryError(
+            "BINARY_BRANCH_INVALID",
+            branch_field,
+            detail=(
+                f"{branch_field} must be an object with exact keys "
+                "['label', 'promise', 'strategy']; "
+                f"got {got_keys}."
+            ),
+        )
+    if (
+        not isinstance(branch["label"], str)
+        or not branch["label"].strip()
+        or len(branch["label"]) > 240
+    ):
+        raise BinaryError(
+            "BINARY_LABEL_INVALID",
+            f"{branch_field}.label",
+            detail=f"{branch_field}.label must be a non-blank string of at most 240 characters.",
+        )
+    parsed = copy.deepcopy(branch)
+    parsed["label"] = " ".join(parsed["label"].split())
+    _validate_binary_strategy_dict(
+        parsed["strategy"],
+        field_prefix=f"{branch_field}.strategy",
+        fallback_code="BINARY_STRATEGY_INVALID",
+    )
+    try:
+        parsed["promise"] = BinaryPromise.model_validate(parsed["promise"]).model_dump()
+    except (ValueError, TypeError, KeyError) as error:
+        code, detail = _unwrap_binary_error(error, "BINARY_STRATEGY_INVALID")
+        raise BinaryError(
+            code,
+            f"{branch_field}.promise",
+            detail=f"{branch_field}.promise: {detail}",
+        ) from error
+    return parsed
+
+
+def parse_binary_step(
+    value: Any, question_count: int, *, screened_branches: bool = False
+) -> dict[str, Any]:
+    """Validate a binary discovery step.
+
+    With ``screened_branches=True`` an ``ask`` step's branches are left as given: the caller
+    validates each one with `parse_binary_branch` and judges count and distinctness itself, so
+    a single bad branch can be reported and replaced instead of failing the whole step.
+    """
     core_keys = {"action", "question", "note", "branches", "initialRequirements"}
     allowed_keys = core_keys | {"planStrategies", "protectedEntities"}
     if not isinstance(value, Mapping):
@@ -435,56 +486,17 @@ def parse_binary_step(value: Any, question_count: int) -> dict[str, Any]:
             "question",
             detail="action='ask' requires a non-blank 'question' string.",
         )
+    if screened_branches:
+        return data
     if len(data["branches"]) != 2:
         raise BinaryError(
             "BINARY_TWO_BRANCHES_REQUIRED",
             "branches",
             detail=f"action='ask' requires exactly 2 branches, got {len(data['branches'])}.",
         )
-
-    for index, branch in enumerate(data["branches"]):
-        branch_field = f"branch-{index + 1}"
-        if not isinstance(branch, dict) or set(branch) != {"label", "strategy", "promise"}:
-            got_keys = (
-                sorted(branch.keys()) if isinstance(branch, Mapping) else type(branch).__name__
-            )
-            raise BinaryError(
-                "BINARY_BRANCH_INVALID",
-                branch_field,
-                detail=(
-                    f"{branch_field} must be an object with exact keys "
-                    "['label', 'promise', 'strategy']; "
-                    f"got {got_keys}."
-                ),
-            )
-        if (
-            not isinstance(branch["label"], str)
-            or not branch["label"].strip()
-            or len(branch["label"]) > 240
-        ):
-            raise BinaryError(
-                "BINARY_LABEL_INVALID",
-                f"{branch_field}.label",
-                detail=(
-                    f"{branch_field}.label must be a non-blank string of at most 240 characters."
-                ),
-            )
-        branch["label"] = " ".join(branch["label"].split())
-        _validate_binary_strategy_dict(
-            branch["strategy"],
-            field_prefix=f"{branch_field}.strategy",
-            fallback_code="BINARY_STRATEGY_INVALID",
-        )
-        try:
-            branch["promise"] = BinaryPromise.model_validate(branch["promise"]).model_dump()
-        except (ValueError, TypeError, KeyError) as error:
-            code, detail = _unwrap_binary_error(error, "BINARY_STRATEGY_INVALID")
-            raise BinaryError(
-                code,
-                f"{branch_field}.promise",
-                detail=f"{branch_field}.promise: {detail}",
-            ) from error
-
+    data["branches"] = [
+        parse_binary_branch(branch, index + 1) for index, branch in enumerate(data["branches"])
+    ]
     if data["branches"][0]["label"] == data["branches"][1]["label"]:
         raise BinaryError(
             "BINARY_DUPLICATE_BRANCHES",

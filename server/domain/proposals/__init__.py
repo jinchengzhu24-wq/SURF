@@ -19,6 +19,7 @@ from .binary_discovery import (
     compile_choice_requirements_deterministic,
     corridor_candidates,
     fallback_branch_templates,
+    parse_binary_branch,
     parse_binary_step,
     render_protected_refusal,
 )
@@ -137,6 +138,7 @@ __all__ = [
     "evaluate_requirements",
     "goal_rank",
     "normalize_requirement_record",
+    "parse_binary_branch",
     "parse_binary_step",
     "parse_revision_plan",
     "preflight_requirements",
