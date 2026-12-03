@@ -512,3 +512,165 @@ async def test_matchmaking_research_export_associates_surveys_excludes_standalon
     lines = [json.loads(line) async for line in dash_no_study.export_matchmaking_research_jsonl()]
     assert len(lines) == 1
     assert lines[0]["surveys"] == []
+
+
+@pytest.mark.asyncio
+async def test_survey_submission_status_checks_real_non_standalone_records(
+    app_bundle_factory,
+) -> None:
+    """X1: read-only boolean check requires non-standalone record and matchId for post-survey."""
+    bundle = app_bundle_factory()
+    async with bundle.client() as client:
+        # 1. Standalone submission must NOT verify as formal pre-survey.
+        await client.post(
+            "/record-survey-response",
+            json=_make_survey_payload(
+                survey_id="online_pre_match_survey",
+                entry_source="Standalone ",
+                response_id="resp-standalone-check",
+                study_session_id="study-only-standalone",
+                participant_id="P-STANDALONE",
+            ),
+        )
+        r_sa = await client.get(
+            "/survey-submission-status",
+            params={
+                "surveyId": "online_pre_match_survey",
+                "studySessionId": "study-only-standalone",
+            },
+        )
+        assert r_sa.status_code == 200
+        assert r_sa.headers["cache-control"] == "no-store"
+        assert r_sa.json() == {
+            "submitted": False,
+            "surveyId": "online_pre_match_survey",
+            "checkedBy": "studySessionId",
+        }
+        r_sa_code = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_pre_match_survey", "participantCode": "P-STANDALONE"},
+        )
+        assert r_sa_code.status_code == 200
+        assert r_sa_code.json()["submitted"] is False
+
+        # 2. Real unity_matchmaking pre-survey verifies by studySessionId AND participantCode.
+        await client.post(
+            "/record-survey-response",
+            json=_make_survey_payload(
+                survey_id="online_pre_match_survey",
+                entry_source="unity_matchmaking",
+                response_id="resp-formal-pre-1",
+                study_session_id="study-formal-1",
+                participant_id="G01-A",
+            ),
+        )
+        r_pre_sid = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_pre_match_survey", "studySessionId": "study-formal-1"},
+        )
+        assert r_pre_sid.status_code == 200
+        assert r_pre_sid.json() == {
+            "submitted": True,
+            "surveyId": "online_pre_match_survey",
+            "checkedBy": "studySessionId",
+        }
+        # Code fallback is round-2 only: a pre-survey alone (round 1 in progress, or a
+        # partner's code) must not unlock it.
+        r_pre_code = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_pre_match_survey", "participantCode": " g01-a "},
+        )
+        assert r_pre_code.status_code == 200
+        assert r_pre_code.json() == {
+            "submitted": False,
+            "surveyId": "online_pre_match_survey",
+            "checkedBy": "participantCode",
+        }
+
+        # 3. Post-survey requires matchId, rejects participantCode lookup, and isolates matches.
+        r_post_missing_match = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_post_match_survey", "studySessionId": "study-formal-1"},
+        )
+        assert r_post_missing_match.status_code == 400
+
+        r_post_code = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_post_match_survey", "participantCode": "G01-A"},
+        )
+        assert r_post_code.status_code == 400
+
+        await client.post(
+            "/record-survey-response",
+            json=_make_survey_payload(
+                survey_id="online_post_match_survey",
+                entry_source="unity_matchmaking",
+                response_id="resp-formal-post-m1",
+                study_session_id="study-formal-1",
+                participant_id="G01-A",
+                match_id="match-001",
+                player_number=1,
+            ),
+        )
+        r_post_m1 = await client.get(
+            "/survey-submission-status",
+            params={
+                "surveyId": "online_post_match_survey",
+                "studySessionId": "study-formal-1",
+                "matchId": "match-001",
+            },
+        )
+        assert r_post_m1.status_code == 200
+        assert r_post_m1.json() == {
+            "submitted": True,
+            "surveyId": "online_post_match_survey",
+            "checkedBy": "studySessionId",
+        }
+        r_post_m2 = await client.get(
+            "/survey-submission-status",
+            params={
+                "surveyId": "online_post_match_survey",
+                "studySessionId": "study-formal-1",
+                "matchId": "match-002",
+            },
+        )
+        assert r_post_m2.status_code == 200
+        assert r_post_m2.json()["submitted"] is False
+
+        # 4. Pre + formal post (finished round 1) unlocks the code fallback, case-insensitive.
+        r_round1_done = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_pre_match_survey", "participantCode": " g01-a "},
+        )
+        assert r_round1_done.json() == {
+            "submitted": True,
+            "surveyId": "online_pre_match_survey",
+            "checkedBy": "participantCode",
+        }
+
+        # 5. A standalone post-survey does not count as a finished round.
+        await client.post(
+            "/record-survey-response",
+            json=_make_survey_payload(
+                survey_id="online_pre_match_survey",
+                entry_source="unity_matchmaking",
+                response_id="resp-formal-pre-g02",
+                study_session_id="study-formal-g02",
+                participant_id="G02-B",
+            ),
+        )
+        await client.post(
+            "/record-survey-response",
+            json=_make_survey_payload(
+                survey_id="online_post_match_survey",
+                entry_source="standalone",
+                response_id="resp-standalone-post-g02",
+                study_session_id="study-formal-g02",
+                participant_id="G02-B",
+            ),
+        )
+        r_standalone_post = await client.get(
+            "/survey-submission-status",
+            params={"surveyId": "online_pre_match_survey", "participantCode": "G02-B"},
+        )
+        assert r_standalone_post.json()["submitted"] is False

@@ -136,9 +136,9 @@ async def test_no_verified_menu_reports_directions_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
-    transport = FakeAsyncTransport(
-        [_ask(_doomed_branch(), _water_branch()), _ask(_doomed_branch(), _water_branch())]
-    )
+    doomed_pair = _ask(_doomed_branch("Widen A"), _doomed_branch("Widen B"))
+    doomed_pair["branches"][1]["promise"]["corridor"]["axis"] = "vertical"
+    transport = FakeAsyncTransport([doomed_pair, json.loads(json.dumps(doomed_pair))])
     result = await _run(transport)
 
     assert result.directions_exhausted is True
@@ -302,11 +302,12 @@ async def test_api_change_request_without_verified_directions_replies_readably(
     from tests.conftest import build_test_app_bundle, extract_hash_param
 
     monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
-    twin = {**_wall_branch(), "label": _water_branch()["label"]}
-    duplicated = json.dumps(_ask(_water_branch(), twin))
+    doomed_pair = _ask(_doomed_branch("Widen A"), _doomed_branch("Widen B"))
+    doomed_pair["branches"][1]["promise"]["corridor"]["axis"] = "vertical"
+    doomed = json.dumps(doomed_pair)
     bundle = build_test_app_bundle(
         tmp_path,
-        cocreation_responses=[duplicated, duplicated],
+        cocreation_responses=[doomed, doomed],
         demo_level_generator=lambda: SimpleNamespace(rows=SAMPLE_ROWS, seed=1),
     )
     async with bundle.client() as client:
@@ -361,8 +362,8 @@ async def test_api_change_request_without_verified_directions_replies_readably(
     # L13: both rejected attempts are audited with their codes, not just attemptsUsed=2.
     assert binary[-1]["attemptsUsed"] == 2
     assert binary[-1]["attemptFailures"] == [
-        {"task": "binary_discovery", "attempt": 1, "code": "BINARY_BRANCH_INVALID"},
-        {"task": "binary_discovery", "attempt": 2, "code": "BINARY_BRANCH_INVALID"},
+        {"task": "binary_discovery", "attempt": 1, "code": "BINARY_PREFLIGHT_NOT_FOUND"},
+        {"task": "binary_discovery", "attempt": 2, "code": "BINARY_PREFLIGHT_NOT_FOUND"},
     ]
 
 
@@ -451,3 +452,398 @@ async def test_no_upfront_menu_when_asking_disabled_short_on_time_or_solver_fail
     broken = FakeAsyncTransport([plan_step])
     await _step(broken)
     assert "verifiedFeasibleOptions" not in _first_prompt_payload(broken)[1]
+
+
+@pytest.mark.asyncio
+async def test_shorter_goal_rejects_branches_that_do_not_shorten_the_solution() -> None:
+    """An 'easier/shorter' goal never yields an A/B choice whose candidate keeps the same
+    solution length: on this open Stage no single obstacle sits on the route, so the
+    step reports directions_exhausted instead of offering no-op cards."""
+    shorter = _ask(_wall_branch(), _water_branch())
+    shorter["initialRequirements"] = _valid_initial_req(
+        prop="solutionSteps", relation="decrease"
+    )
+    transport = FakeAsyncTransport([shorter, json.loads(json.dumps(shorter))])
+    result = await _run(transport)
+
+    assert result.directions_exhausted
+    assert result.branch_candidates == ()
+    repair = transport.calls[1]["messages"][-1]["content"]
+    assert "does not shorten the solution" in repair
+
+
+def test_shortens_solution_compares_requested_metric() -> None:
+    from server.core.solver import SolveResult
+
+    def _solve(steps: int, pushes: int) -> SolveResult:
+        return SolveResult(True, (), 0, steps, pushes, "")
+
+    shortens = binary_pipeline_mod._shortens_solution
+    steps_goal = frozenset({"solutionSteps"})
+    pushes_goal = frozenset({"minimumPushes"})
+    assert shortens(_solve(26, 10), _solve(26, 10), frozenset())
+    assert not shortens(_solve(26, 10), _solve(26, 10), steps_goal)
+    assert shortens(_solve(22, 10), _solve(26, 10), steps_goal)
+    assert not shortens(_solve(22, 10), _solve(26, 10), pushes_goal)
+    assert shortens(_solve(26, 9), _solve(26, 10), pushes_goal)
+    record = {"requirements": [_valid_initial_req(prop="solutionSteps", relation="decrease")[
+        "requirements"
+    ][0]]}
+    assert binary_pipeline_mod._shortening_goal_properties(record) == steps_goal
+    assert binary_pipeline_mod._shortening_goal_properties(_valid_initial_req()) == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_internal_wording_in_question_or_note_is_replaced_not_retried() -> None:
+    step = _ask(_wall_branch(), _water_branch())
+    step["question"] = "Does the designer want walls or water removed?"
+    step["note"] = "The designer wants the puzzle easier."
+    transport = FakeAsyncTransport([step])
+    result = await _run(transport)
+
+    assert result.attempts_used == 1
+    assert result.step["question"] == get_message("binary.fallback.question", "en")
+    assert result.step["note"] == ""
+
+
+def test_player_text_guard_covers_designer_and_platform_wording() -> None:
+    from server.llm.grounding import find_internal_player_terms
+
+    assert find_internal_player_terms("设计师希望关卡更有趣")
+    assert find_internal_player_terms("平台发现两种额外可行方向")
+    assert find_internal_player_terms("The platform found two options")
+    assert not find_internal_player_terms("你想先试哪个方向？")
+
+
+@pytest.mark.asyncio
+async def test_blocked_note_with_analysis_wording_becomes_readable_message() -> None:
+    """Live run: the blocked note leaked '经过确定性搜索验证…设计师…二元分支' verbatim."""
+    blocked = {
+        "action": "blocked",
+        "question": "",
+        "note": "唯一经过确定性搜索验证的策略已被平台确认，无法构建满足设计师目标的二元分支。",
+        "branches": [],
+        "planStrategies": [],
+        "protectedEntities": [],
+        "initialRequirements": None,
+    }
+    transport = FakeAsyncTransport([blocked])
+    result = await _run(transport, language="zh-CN")
+
+    assert result.step["action"] == "blocked"
+    assert result.step["note"] == get_message("binary.directions_exhausted", "zh-CN")
+
+
+# generate_demo_level(seed=1): exactly one verified menu direction shortens the solution.
+SINGLE_SHORTENING_SEED = 1
+
+
+@pytest.mark.asyncio
+async def test_single_verified_direction_becomes_a_plan_instead_of_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With only one verified direction there is nothing to choose between: plan with it
+    rather than replying that no two directions exist (200 generated maps: 84 of the 121
+    'no two shortening directions' cases had exactly one)."""
+    monkeypatch.setattr(binary_pipeline_mod, "fallback_branch_templates", lambda rows, lang: [])
+    transport = FakeAsyncTransport(
+        [_ask(_doomed_branch(), _water_branch()), _ask(_doomed_branch(), _water_branch())]
+    )
+    result = await _run(transport)
+
+    assert result.single_direction_plan is True
+    assert result.directions_exhausted is False
+    assert result.step["action"] == "plan"
+    (planned,) = result.step["planStrategies"]
+    assert {k: v for k, v in planned.items() if k != "metricGoals"} == _water_branch()["strategy"]
+    assert result.step["branches"] == []
+    # The surviving branch came from the model, not the deterministic menu.
+    assert result.deterministic_branch_indices == ()
+    assert result.initial_requirements is not None
+
+
+@pytest.mark.asyncio
+async def test_single_menu_direction_for_shorter_goal_is_planned() -> None:
+    """A real generated map where exactly one verified direction shortens the solution."""
+    from server.core.generator import generate_demo_level
+
+    rows = list(generate_demo_level(seed=SINGLE_SHORTENING_SEED).rows)
+    doomed_pair = _ask(_doomed_branch("Widen A"), _doomed_branch("Widen B"))
+    doomed_pair["branches"][1]["promise"]["corridor"]["row"] = 1
+    doomed_pair["branches"][0]["promise"]["corridor"]["row"] = 1
+    doomed_pair["branches"][1]["promise"]["corridor"]["axis"] = "vertical"
+    doomed_pair["initialRequirements"] = _valid_initial_req(
+        evidence_span="make it easier", prop="solutionSteps", relation="decrease"
+    )
+    transport = FakeAsyncTransport([doomed_pair, json.loads(json.dumps(doomed_pair))])
+    pipeline = BinaryDiscoveryPipeline(transport, model="kimi-k2.6", clock=FakeClock())
+    result = await pipeline.run_step(
+        grid_or_rows=parse_grid(rows),
+        initial_request="make it easier",
+        initial_designer_turns=[{"id": "t1", "content": "make it easier"}],
+        language="zh-CN",
+    )
+
+    assert result.single_direction_plan is True
+    assert result.step["action"] == "plan"
+    assert result.deterministic_branch_indices == (1,)
+    # The planned strategy must be reusable by the proposal search without a model call.
+    from server.domain.proposals import parse_revision_plan
+    from server.llm.pipelines.proposal import validate_revision_plan_against_map
+
+    plan = parse_revision_plan({"strategies": result.step["planStrategies"]})
+    validate_revision_plan_against_map(tuple(rows), plan)
+
+
+def test_requirement_metric_goals_are_carried_into_precompiled_strategies() -> None:
+    from server.llm.pipelines.proposal import _with_requirement_metric_goals
+
+    record = _valid_initial_req(prop="solutionSteps", relation="decrease")
+    strategies = [{**_water_branch()["strategy"], "metricGoals": []}]
+    merged = _with_requirement_metric_goals(strategies, record)
+    assert merged is not None
+    assert merged[0]["metricGoals"] == [{"metric": "solutionSteps", "direction": "decrease"}]
+    assert strategies[0]["metricGoals"] == []  # input untouched
+    # Qualitative goals add nothing; no strategies stays None/empty.
+    assert _with_requirement_metric_goals(strategies, _valid_initial_req())[0]["metricGoals"] == []
+    assert _with_requirement_metric_goals(None, record) is None
+
+
+@pytest.mark.asyncio
+async def test_planned_shorter_goal_yields_a_shorter_candidate_without_model_help() -> None:
+    """Final proposal search (model map edits failing -> beam search) must honour the
+    'fewer steps' goal; before, 83/84 single-direction plans kept the same length."""
+    from server.core.generator import generate_demo_level
+    from server.core.llm_client import UpstreamLLMError
+    from server.core.solver import solve_min_steps
+    from server.domain.proposals import validate_requirement_record
+    from server.llm.grounding import build_stage_facts
+    from server.llm.pipelines.proposal import ProposalPipeline
+
+    rows = list(generate_demo_level(seed=SINGLE_SHORTENING_SEED).rows)
+    grid = parse_grid(rows)
+    turns = [{"id": "t1", "content": "make it easier"}]
+    record = validate_requirement_record(
+        _valid_initial_req(
+            evidence_span="make it easier", prop="solutionSteps", relation="decrease"
+        ),
+        turns,
+        build_stage_facts(grid, None).to_prompt_dict(),
+    )
+    strategy = {
+        "effect": "open_route",
+        "focus": None,
+        "operators": ["remove_wall", "remove_water"],
+        "preserve": [],
+        "editBudget": 3,
+        "metricGoals": [],
+    }
+    failing = FakeAsyncTransport(
+        [UpstreamLLMError("UPSTREAM_ERROR", "down", retryable=True)] * 8
+    )
+    pipeline = ProposalPipeline(failing, model="kimi-k2.6", clock=FakeClock())
+    result = await pipeline.generate_proposal(
+        grid_or_rows=rows,
+        authorized_brief="make it easier",
+        designer_turns=turns,
+        requirement_record=record,
+        precompiled_strategies=[strategy],
+        language="zh-CN",
+    )
+    assert result.solve_result.solution_steps < solve_min_steps(grid).solution_steps
+    assert "最少步数" in result.tradeoff_notice
+
+
+@pytest.mark.asyncio
+async def test_model_candidate_that_keeps_length_is_not_delivered_for_shorter_goal() -> None:
+    """Live run: the model's own map edit passed validation with the steps goal only
+    'deferred' (18 -> 18) and was delivered. It must be skipped for the beam search."""
+    from server.core.generator import generate_demo_level
+    from server.core.grid import outer_shell
+    from server.core.solver import solve_min_steps
+    from server.domain.proposals import validate_requirement_record
+    from server.llm.grounding import build_stage_facts
+    from server.llm.pipelines.proposal import ProposalPipeline
+
+    rows = list(generate_demo_level(seed=SINGLE_SHORTENING_SEED).rows)
+    grid = parse_grid(rows)
+    base_steps = solve_min_steps(grid).solution_steps
+    shell = outer_shell(grid.rows)
+    same_length_op = None
+    for r, line in enumerate(rows):
+        for c, ch in enumerate(line):
+            if ch not in "#@" or (r, c) in shell:
+                continue
+            edited = list(rows)
+            edited[r] = line[:c] + "." + line[c + 1 :]
+            try:
+                if solve_min_steps(parse_grid(edited)).solution_steps == base_steps:
+                    same_length_op = {
+                        "row": r + 1,
+                        "column": c + 1,
+                        "op": "remove_wall" if ch == "#" else "remove_water",
+                        "from": ch,
+                        "to": ".",
+                    }
+                    break
+            except Exception:  # noqa: BLE001 - unsolvable edits are skipped
+                continue
+        if same_length_op:
+            break
+    assert same_length_op is not None
+    map_ops = {
+        "candidates": [
+            {"strategyIndex": 1, "rationale": "Open a cell", "operations": [same_length_op]}
+        ]
+    }
+    turns = [{"id": "t1", "content": "make it easier"}]
+    record = validate_requirement_record(
+        _valid_initial_req(
+            evidence_span="make it easier", prop="solutionSteps", relation="decrease"
+        ),
+        turns,
+        build_stage_facts(grid, None).to_prompt_dict(),
+    )
+    strategy = {
+        "effect": "open_route",
+        "focus": None,
+        "operators": ["remove_wall", "remove_water"],
+        "preserve": [],
+        "editBudget": 3,
+        "metricGoals": [],
+    }
+    pipeline = ProposalPipeline(
+        FakeAsyncTransport([map_ops]), model="kimi-k2.6", clock=FakeClock()
+    )
+    result = await pipeline.generate_proposal(
+        grid_or_rows=rows,
+        authorized_brief="make it easier",
+        designer_turns=turns,
+        requirement_record=record,
+        precompiled_strategies=[strategy],
+        language="en",
+    )
+    assert result.solve_result.solution_steps < base_steps
+    assert result.source == "deterministic_beam_search"
+
+
+def _prior_wall_choice() -> dict[str, Any]:
+    return {
+        "questionId": "q1",
+        "choiceId": "c1",
+        "label": "Clear center wall",
+        "promise": {
+            "kind": "reduce_obstacles",
+            "component": "internal_walls",
+            "focus": {"row": 4, "column": 6, "radius": 1},
+            "corridor": None,
+        },
+        "strategy": {**_wall_branch()["strategy"], "metricGoals": []},
+    }
+
+
+async def _followup(transport: FakeAsyncTransport, requirements: dict[str, Any]) -> Any:
+    pipeline = BinaryDiscoveryPipeline(transport, model="kimi-k2.6", clock=FakeClock())
+    return await pipeline.run_step(
+        grid_or_rows=parse_grid(SAMPLE_ROWS),
+        initial_request="open up the center",
+        initial_designer_turns=[{"id": "t1", "content": "open up the center"}],
+        question_count=1,
+        selected_choices=[_prior_wall_choice()],
+        verified_initial_requirements=requirements,
+        language="en",
+        max_attempts=1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_easier_goal_plans_after_one_answer_instead_of_asking_again() -> None:
+    """Live run: an 'easier' topic went through three A/B rounds (~60 s). Once the player
+    picked a verified shortening direction, the next step must plan (user decision 2A)."""
+    plan = {"action": "plan", "note": "", "planStrategies": [], "protectedEntities": []}
+    transport = FakeAsyncTransport([plan])
+    result = await _followup(
+        transport, _valid_initial_req(prop="solutionSteps", relation="decrease")
+    )
+
+    assert result.step["action"] == "plan"
+    system, payload = _first_prompt_payload(transport)
+    assert "Asking is disabled: the player wants an easier/shorter level" in system
+    assert "- 'ask':" not in system
+    assert "verifiedFeasibleOptions" not in payload
+
+    # Other goals keep the three-question cap: asking is still offered after one answer.
+    followup_ask = _ask(_water_branch(), _wall_branch("Clear left wall"))
+    followup_ask.pop("initialRequirements")
+    other = FakeAsyncTransport([followup_ask])
+    await _followup(other, _valid_initial_req())
+    assert "- 'ask':" in _first_prompt_payload(other)[0]
+
+
+def test_question_limit_is_enforced_by_the_step_parser() -> None:
+    from server.domain.proposals import BinaryError, parse_binary_step
+
+    ask = _ask(_wall_branch(), _water_branch())
+    assert parse_binary_step(ask, 1)["action"] == "ask"
+    with pytest.raises(BinaryError) as exc:
+        parse_binary_step(ask, 1, question_limit=1)
+    assert exc.value.code == "BINARY_QUESTION_LIMIT"
+    easier = _valid_initial_req(prop="solutionSteps", relation="decrease")
+    assert binary_pipeline_mod._question_limit(easier) == 1
+    assert binary_pipeline_mod._question_limit(_valid_initial_req()) == 3
+    assert binary_pipeline_mod._question_limit(None) == 3
+
+
+@pytest.mark.asyncio
+async def test_question_claiming_an_applied_edit_is_replaced() -> None:
+    """Live run: an A/B question said '已经移除了部分墙壁和水域' before anything was applied."""
+    step = _ask(_wall_branch(), _water_branch())
+    step["question"] = "I've removed some walls already. Which should go next?"
+    step["note"] = "Some water has been cleared."
+    transport = FakeAsyncTransport([step])
+    result = await _run(transport)
+
+    assert result.attempts_used == 1
+    assert result.step["question"] == get_message("binary.fallback.question", "en")
+    assert result.step["note"] == ""
+    system = transport.calls[0]["messages"][0]["content"]
+    assert "nothing has been applied to the map yet" in system
+
+
+def test_applied_edit_claim_detector() -> None:
+    from server.llm.grounding import find_applied_edit_claims
+
+    assert find_applied_edit_claims("我已经移除了部分墙壁和水域，你还想怎么改？")
+    assert find_applied_edit_claims("已经把左边的水去掉了")
+    assert find_applied_edit_claims("I have widened the corridor.")
+    assert not find_applied_edit_claims("你希望移除左边的水，还是打通中间？")
+    assert not find_applied_edit_claims("你想保留已经存在的水吗？")
+    assert not find_applied_edit_claims("Should we remove the water or widen the corridor?")
+
+
+@pytest.mark.asyncio
+async def test_first_prompt_options_carry_measured_route_effect() -> None:
+    """First-attempt branches were often non-shortening (+8-10 s retry): each verified
+    option now states its measured minimum moves before -> after."""
+    from server.core.solver import solve_min_steps
+
+    transport = FakeAsyncTransport([_ask(_wall_branch(), _water_branch())])
+    await _run(transport)
+    system, payload = _first_prompt_payload(transport)
+    base = solve_min_steps(parse_grid(SAMPLE_ROWS))
+    options = payload["verifiedFeasibleOptions"]
+    assert options
+    for option in options:
+        effect = option["measuredEffect"]
+        assert effect["solutionSteps"]["before"] == base.solution_steps
+        assert effect["solutionPushes"]["before"] == base.solution_pushes
+        assert effect["shortensSolution"] == (
+            effect["solutionSteps"]["after"] < effect["solutionSteps"]["before"]
+        )
+    assert "measuredEffect.shortensSolution=true" in system
+    # The same annotated menu backs the repair hint.
+    retry = FakeAsyncTransport(
+        [_ask(_doomed_branch(), _water_branch()), _ask(_wall_branch(), _water_branch())]
+    )
+    await _run(retry)
+    assert all("measuredEffect" in option for option in _menu_from_repair(retry))

@@ -62,5 +62,24 @@ mergeInto(LibraryManager.library, {
         if (window.SokobanSetLobbyJoinInteractable) {
             window.SokobanSetLobbyJoinInteractable(interactable !== 0);
         }
+    },
+    SokobanSaveOnlineMatchRecovery: function (snapshotJsonPointer) {
+        if (window.SokobanSaveOnlineMatchRecovery) {
+            window.SokobanSaveOnlineMatchRecovery(UTF8ToString(snapshotJsonPointer));
+        }
+    },
+    SokobanLoadOnlineMatchRecovery: function () {
+        var value = window.SokobanLoadOnlineMatchRecovery
+            ? String(window.SokobanLoadOnlineMatchRecovery() || '')
+            : '';
+        var bufferSize = lengthBytesUTF8(value) + 1;
+        var buffer = _malloc(bufferSize);
+        stringToUTF8(value, buffer, bufferSize);
+        return buffer;
+    },
+    SokobanClearOnlineMatchRecovery: function () {
+        if (window.SokobanClearOnlineMatchRecovery) {
+            window.SokobanClearOnlineMatchRecovery();
+        }
     }
 });

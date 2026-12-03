@@ -7,6 +7,10 @@ import {
 import { createDashboardGate } from "../dashboard-gate";
 import { createLobbyOverlay } from "../lobby-overlay";
 import { bootstrapWebGLBridge } from "../main";
+import {
+  ONLINE_MATCH_RECOVERY_KEY,
+  createOnlineMatchRecovery,
+} from "../recovery";
 import { buildAllowedCoCreationOrigins, isAllowedCoCreationOrigin } from "../router";
 import { createInitialBridgeState } from "../state";
 import { createUnityShell } from "../unity-shell";
@@ -94,6 +98,7 @@ let teardown: (() => void) | null = null;
 afterEach(() => {
   teardown?.();
   teardown = null;
+  window.sessionStorage.clear();
   document.body.replaceChildren();
   (window as unknown as { happyDOM?: { setURL: (u: string) => void } }).happyDOM?.setURL(
     "http://localhost:3000/",
@@ -675,5 +680,67 @@ describe("webgl-bridge", () => {
     expect(warningEl.style.display).toBe("none");
 
     shell.destroy();
+  });
+
+  it("persists online match recovery in sessionStorage, arms beforeunload on save/reload, and clears on leave or invalid input", () => {
+    renderTemplateDom();
+    const snapshot = JSON.stringify({
+      version: 1,
+      phase: "cocreation",
+      matchId: "match-1",
+      roomCode: "AB12CD",
+      playerToken: "tok-1",
+      playerNumber: 1,
+      sessionId: "sess-1",
+      integrationToken: "itok-1",
+    });
+
+    teardown = bootstrapWebGLBridge(window, document);
+
+    expect(typeof window.SokobanSaveOnlineMatchRecovery).toBe("function");
+    expect(typeof window.SokobanLoadOnlineMatchRecovery).toBe("function");
+    expect(typeof window.SokobanClearOnlineMatchRecovery).toBe("function");
+
+    // Inactive initially -> beforeunload not prevented
+    const initialUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(initialUnload);
+    expect(initialUnload.defaultPrevented).toBe(false);
+    expect(window.SokobanLoadOnlineMatchRecovery?.()).toBe("");
+
+    // Save valid snapshot -> stored in sessionStorage and beforeunload armed
+    window.SokobanSaveOnlineMatchRecovery?.(snapshot);
+    expect(window.sessionStorage.getItem(ONLINE_MATCH_RECOVERY_KEY)).toBe(snapshot);
+    expect(window.SokobanLoadOnlineMatchRecovery?.()).toBe(snapshot);
+
+    const armedUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(armedUnload);
+    expect(armedUnload.defaultPrevented).toBe(true);
+
+    // Simulated reload with existing sessionStorage re-arms beforeunload immediately
+    teardown();
+    teardown = null;
+    const reloaded = createOnlineMatchRecovery({ win: window });
+    expect(reloaded.isActive()).toBe(true);
+    expect(reloaded.load()).toBe(snapshot);
+    const reloadedUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(reloadedUnload);
+    expect(reloadedUnload.defaultPrevented).toBe(true);
+
+    // Clearing removes snapshot and disarms beforeunload
+    reloaded.clear();
+    expect(window.sessionStorage.getItem(ONLINE_MATCH_RECOVERY_KEY)).toBeNull();
+    expect(reloaded.isActive()).toBe(false);
+    const clearedUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(clearedUnload);
+    expect(clearedUnload.defaultPrevented).toBe(false);
+
+    // Invalid JSON clears storage and stays inactive
+    window.sessionStorage.setItem(ONLINE_MATCH_RECOVERY_KEY, "{bad-json");
+    expect(reloaded.load()).toBe("");
+    expect(window.sessionStorage.getItem(ONLINE_MATCH_RECOVERY_KEY)).toBeNull();
+    reloaded.save(JSON.stringify({ matchId: "m1" }));
+    expect(reloaded.isActive()).toBe(false);
+
+    reloaded.destroy();
   });
 });

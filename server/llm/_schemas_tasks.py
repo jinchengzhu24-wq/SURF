@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
 from server.domain.blueprints import (
     BLUEPRINT_LIMITS,
@@ -232,6 +232,22 @@ class LevelPlanPayload(StrictSchema):
     corridor_orientation: CorridorOrientation = Field(alias="corridorOrientation")
     corridor_role: CorridorRole = Field(alias="corridorRole")
     corridor_priority: CorridorPriority = Field(alias="corridorPriority")
+
+    @field_validator("style", "design_note", mode="before")
+    @classmethod
+    def _trim_free_text(cls, value: Any, info: Any) -> Any:
+        """Free-text notes are internal (logged, never shown); an over-long note must not
+        discard an otherwise valid blueprint, so cut it at the limit instead of failing."""
+        if not isinstance(value, str):
+            return value
+        limit = 80 if info.field_name == "style" else 160
+        text = " ".join(value.split())
+        if len(text) <= limit:
+            return text
+        cut = text[: limit - 1]
+        if " " in cut[limit // 2 :]:
+            cut = cut[: cut.rfind(" ")]
+        return cut.rstrip(" ,;:.") + "…"
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> LevelPlanPayload:

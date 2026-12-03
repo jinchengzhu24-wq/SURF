@@ -71,6 +71,24 @@ async def dg_guide_summary(
     return result.value
 
 
+@router.get("/survey-submission-status")
+async def survey_submission_status(
+    response: Response,
+    container: ContainerDep,
+    surveyId: str,
+    studySessionId: str | None = None,
+    matchId: str | None = None,
+    participantCode: str | None = None,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    return await container.study_records_service.check_survey_submission_status(
+        survey_id=surveyId,
+        study_session_id=studySessionId,
+        match_id=matchId,
+        participant_code=participantCode,
+    )
+
+
 @router.post("/record-survey-response")
 async def record_survey_response(
     request: Request, container: ContainerDep

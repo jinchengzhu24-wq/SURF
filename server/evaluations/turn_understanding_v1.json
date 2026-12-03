@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "target": "turn_understanding",
-  "description": "36 synthetic cases: speech acts, edit scope, spatial focus, short-answer binding and protected-edit controls. Expectations never enter model input.",
+  "description": "41 synthetic cases: speech acts, difficulty-wish routing, edit scope, spatial focus, short-answer binding and protected-edit controls. Expectations never enter model input.",
   "stages": {
     "eval_stage_1": {
       "stageNumber": 1,
@@ -1419,6 +1419,129 @@
         ]
       },
       "reviewNotes": "Positive protected-edit control; references must not weaken genuine protected entity restrictions."
+    },
+    {
+      "id": "zh_easier_wish",
+      "label": "简化愿望进入方案流程",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "我想让这关简单一些，新手也能过。"
+          }
+        ]
+      },
+      "expected": {
+        "actsAll": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "binary_discovery"
+      },
+      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_shorter_route_wish",
+      "label": "缩短路线愿望进入方案流程",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "希望箱子的路线短一点。"
+          }
+        ]
+      },
+      "expected": {
+        "actsAll": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "binary_discovery"
+      },
+      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "en_easier_wish",
+      "label": "英文简化愿望进入方案流程",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "I'd like this level to be easier so beginners can finish it."
+          }
+        ]
+      },
+      "expected": {
+        "actsAll": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "binary_discovery"
+      },
+      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_difficulty_reaction",
+      "label": "难度评价仍是聊天",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "这关对新手来说有点难。"
+          }
+        ]
+      },
+      "expected": {
+        "actsAll": [
+          "evaluation"
+        ],
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "en_difficulty_question",
+      "label": "难度提问仍是聊天",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "Is this level too hard for beginners?"
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
     }
   ]
 }

@@ -597,6 +597,10 @@ def test_requirements_validation_evaluation_and_tradeoff() -> None:
     notice_en = build_tradeoff_notice(record, outcomes, "en")
     assert "这版已核验的结果是" in notice_zh
     assert "Verified in this candidate" in notice_en
+    # Verified items quote the measured change, not the designer's own wording.
+    assert "水域 -1 格" in notice_zh
+    assert "water -1 tiles" in notice_en
+    assert "Reduce water by 1" not in notice_en
 
 
 def test_proposals_search_operators_outer_shell_and_exact_short_circuit() -> None:
@@ -782,3 +786,21 @@ def test_metric_matches_propagates_min_pushes_code_defects() -> None:
 
     with pytest.raises(RuntimeError, match="solver adapter bug"):
         _metric_matches(goals, baseline, validation, min_pushes_fn=broken)
+
+
+def test_tradeoff_notice_reports_metric_before_and_after() -> None:
+    from server.domain.proposals.requirements import _achieved_item_text
+
+    outcome = {
+        "requirementId": "req-steps",
+        "statement": "make it easier pls",
+        "property": "solutionSteps",
+        "before": 26,
+        "after": 22,
+    }
+    components = {"req-steps": "gameplay"}
+    assert _achieved_item_text(outcome, components, "zh-CN") == "最少步数 26 → 22"
+    assert _achieved_item_text(outcome, components, "en") == "minimum moves 26 → 22"
+    # Unmeasured properties keep the statement.
+    experience = {**outcome, "property": "experience", "before": None, "after": None}
+    assert _achieved_item_text(experience, components, "en") == "make it easier pls"

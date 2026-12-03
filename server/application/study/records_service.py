@@ -15,6 +15,10 @@ from server.persistence.repositories.study_repo import StudyRepository
 
 StudyRecordKind = Literal["survey", "level_start", "level_end", "journey"]
 
+ALLOWED_SURVEY_VERIFICATION_IDS: frozenset[str] = frozenset(
+    {"online_pre_match_survey", "online_post_match_survey"}
+)
+
 DEFAULT_MAX_PAYLOAD_BYTES = 65_536
 
 _DEFAULT_EVENT_TYPES: dict[str, str] = {
@@ -203,6 +207,78 @@ class StudyRecordsService:
     async def record_journey(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Record a study journey event into study_records."""
         return await self.record_event("journey", payload)
+
+    async def check_survey_submission_status(
+        self,
+        *,
+        survey_id: str,
+        study_session_id: str | None = None,
+        match_id: str | None = None,
+        participant_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Verify whether a non-standalone survey submission exists without returning answers."""
+        clean_survey_id = str(survey_id or "").strip()
+        if clean_survey_id not in ALLOWED_SURVEY_VERIFICATION_IDS:
+            raise ValidationError(
+                "INVALID_SURVEY_ID",
+                "error.validation_failed",
+                message="surveyId must be online_pre_match_survey or online_post_match_survey",
+            )
+
+        clean_session = str(study_session_id or "").strip() or None
+        clean_match = str(match_id or "").strip() or None
+        clean_code = str(participant_code or "").strip() or None
+
+        if clean_session is not None:
+            if clean_survey_id == "online_post_match_survey" and clean_match is None:
+                raise ValidationError(
+                    "MATCH_ID_REQUIRED",
+                    "error.validation_failed",
+                    message="matchId is required when checking online_post_match_survey",
+                )
+            submitted = await asyncio.to_thread(
+                self._repo.has_submitted_survey,
+                survey_id=clean_survey_id,
+                study_session_id=clean_session,
+                match_id=clean_match if clean_survey_id == "online_post_match_survey" else None,
+            )
+            return {
+                "submitted": submitted,
+                "surveyId": clean_survey_id,
+                "checkedBy": "studySessionId",
+            }
+
+        if clean_code is not None:
+            if clean_survey_id != "online_pre_match_survey":
+                raise ValidationError(
+                    "PARTICIPANT_CODE_NOT_ALLOWED",
+                    "error.validation_failed",
+                    message="participantCode lookup is only supported for online_pre_match_survey",
+                )
+            # Code fallback is for round 2 only (user decision 2026-12-03): the code must
+            # already have a finished round 1, i.e. both a pre- and a post-match survey
+            # from the formal flow. A partner's code therefore cannot unlock round 1.
+            has_pre = await asyncio.to_thread(
+                self._repo.has_submitted_survey,
+                survey_id="online_pre_match_survey",
+                participant_code=clean_code,
+            )
+            has_post = has_pre and await asyncio.to_thread(
+                self._repo.has_submitted_survey,
+                survey_id="online_post_match_survey",
+                participant_code=clean_code,
+            )
+            return {
+                "submitted": bool(has_pre and has_post),
+                "surveyId": clean_survey_id,
+                "checkedBy": "participantCode",
+            }
+
+        raise ValidationError(
+            "SURVEY_LOOKUP_KEY_REQUIRED",
+            "error.validation_failed",
+            message="Either studySessionId or participantCode is required",
+        )
 
     async def export_jsonl(
         self,

@@ -234,7 +234,27 @@ TILE_CLAIM_MAP: dict[str, str] = {
 # manual-edit reviews, offer reasons). Matching text is rejected so the model retries.
 PLAYER_TEXT_BANNED_RE = re.compile(
     r"\b(?:hypothes[ie]s|the user|the designer|designer's|lineage|verified diff|diffs?"
-    r"|confirmed directions?|solver|searched states|evidence ids?)\b"
-    r"|假设|用户|设计者|谱系|方向指引|已确认(?:的)?方向|求解器|解算器|差异记录|证据\s*ID",
+    r"|confirmed directions?|solver|searched states|evidence ids?|the platform"
+    r"|deterministic(?:ally)? (?:search|verified)|materially distinct)\b"
+    r"|假设|用户|设计者|设计师|谱系|方向指引|已确认(?:的)?方向|求解器|解算器|差异记录|证据\s*ID"
+    r"|平台(?:发现|已|核验|验证|确认)|确定性搜索|二元分支",
+    re.IGNORECASE,
+)
+
+
+# Claims that a map edit already happened ("已经移除了…", "I've removed…"). Binary discovery
+# questions and notes are asked before anything is applied, so such wording is replaced.
+_EDIT_VERBS_ZH = (
+    r"(?:移除|删除|删掉|去掉|去除|拆除|拆掉|清除|清理|打通|拓宽|加宽|添加|加上|增加|放置|填上|填平"
+    r"|修改|改动|调整|减少)"
+)
+_EDIT_VERBS_EN = (
+    r"(?:removed|deleted|cleared|opened|widened|added|placed|changed|adjusted|reduced|edited)"
+)
+APPLIED_EDIT_CLAIM_RE = re.compile(
+    r"已(?:经)?(?:帮你|为你|给你)?(?:把[^，。,.？?]{0,12})?" + _EDIT_VERBS_ZH
+    + r"|\b(?:i(?:'ve| have)|we(?:'ve| have)|(?:has|have) been|(?:was|were))\s+(?:already\s+)?"
+    + _EDIT_VERBS_EN + r"\b"
+    + r"|\balready\s+" + _EDIT_VERBS_EN + r"\b",
     re.IGNORECASE,
 )

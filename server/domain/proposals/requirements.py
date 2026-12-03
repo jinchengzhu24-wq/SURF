@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from server.i18n.messages import format_tradeoff_notice
+from server.i18n.messages import format_tradeoff_notice, get_message
 
 from .models import (
     _CHINESE_DIGITS,
@@ -108,6 +108,21 @@ def _collect_design_context_texts(design_context: Mapping[str, Any] | None) -> l
     return collected
 
 
+def _numeric_value_stated(value: int, span: str) -> bool:
+    """True when `value` appears literally in `span` (digits or a Chinese numeral).
+
+    Entity labels such as B1/T2/P are ignored so "B1" never counts as stating 1.
+    """
+    without_labels = re.sub(
+        r"(?<![A-Za-z0-9])(?:B\d+|T\d+|P)(?![A-Za-z0-9])", "", span, flags=re.I
+    )
+    return bool(
+        re.search(rf"(?<!\d){value}(?!\d)", without_labels)
+        or _CHINESE_DIGITS.get(value, "\0") in without_labels
+        or (value == 2 and "二" in without_labels)
+    )
+
+
 def normalize_requirement_record(
     payload: Any,
     user_turns: Sequence[Mapping[str, Any]],
@@ -135,6 +150,17 @@ def normalize_requirement_record(
             continue
         item = dict(raw)
         item.pop("requirementId", None)
+        raw_value = item.get("value")
+        if (
+            isinstance(raw_value, int)
+            and not isinstance(raw_value, bool)
+            and not _numeric_value_stated(raw_value, str(item.get("evidenceSpan") or ""))
+        ):
+            # A number the designer never said (e.g. "一半" turned into 7) is not evidence;
+            # keep the wish as a qualitative requirement instead of failing the whole turn.
+            item["value"] = None
+            item["unit"] = "none"
+            audit_notes.append("downgraded_unstated_numeric_value")
         if (
             item.get("property") == "change_scope"
             and item.get("value") is None
@@ -415,14 +441,7 @@ def validate_requirement_record(
                 f"{prefix}: delta {item['relation']!r} requirement must have value >= 1, got 0."
             )
         if value is not None:
-            without_labels = re.sub(
-                r"(?<![A-Za-z0-9])(?:B\d+|T\d+|P)(?![A-Za-z0-9])", "", span, flags=re.I
-            )
-            if (
-                not re.search(rf"(?<!\d){value}(?!\d)", without_labels)
-                and _CHINESE_DIGITS.get(value, "\0") not in without_labels
-                and not (value == 2 and "二" in without_labels)
-            ):
+            if not _numeric_value_stated(value, span):
                 raise ValueError(
                     f"{prefix}: numeric value={value} is not explicitly stated in "
                     f"evidenceSpan={span!r}; set value=null and unit='none' for qualitative wishes."
@@ -709,6 +728,47 @@ def goal_rank(results: Sequence[Mapping[str, Any]]) -> tuple[int, ...]:
     )
 
 
+_MEASURED_LABEL_KEYS: dict[tuple[str, str], str] = {
+    ("water", "count"): "requirements.metric.water_count",
+    ("wall", "count"): "requirements.metric.wall_count",
+    ("gameplay", "solutionSteps"): "requirements.metric.solution_steps",
+    ("gameplay", "solutionPushes"): "requirements.metric.pushes",
+    ("gameplay", "minimumPushes"): "requirements.metric.pushes",
+}
+
+
+def _achieved_item_text(
+    outcome: Mapping[str, Any], components: Mapping[str, str], language: str
+) -> str:
+    """Describe a fulfilled/partial goal by its verified numbers, never by the designer's
+    own wording: echoing "remove half of the water" next to "verified" overstates a
+    2-tile change."""
+    before, after = outcome.get("before"), outcome.get("after")
+    key = _MEASURED_LABEL_KEYS.get(
+        (
+            components.get(str(outcome.get("requirementId") or ""), ""),
+            str(outcome.get("property") or ""),
+        )
+    )
+    if (
+        key
+        and isinstance(before, int)
+        and isinstance(after, int)
+        and not isinstance(before, bool)
+        and not isinstance(after, bool)
+    ):
+        label = get_message(key, language)
+        if outcome.get("property") == "count":
+            # Wall counts include the outer shell, so report the change, not the total.
+            return get_message(
+                "requirements.measured_count", language, label=label, delta=after - before
+            )
+        return get_message(
+            "requirements.measured", language, label=label, before=before, after=after
+        )
+    return str(outcome["statement"])
+
+
 def build_tradeoff_notice(
     record: Mapping[str, Any] | RequirementRecord | None,
     outcomes: Sequence[Mapping[str, Any]],
@@ -726,13 +786,18 @@ def build_tradeoff_notice(
         and not rec.get("exactTransitions")
     ):
         return ""
+    components = {
+        str(item.get("requirementId")): str(item.get("component") or "")
+        for item in rec.get("requirements") or ()
+        if isinstance(item, Mapping)
+    }
     fulfilled = [
-        str(x["statement"])
+        _achieved_item_text(x, components, language)
         for x in outcomes
         if x["strength"] != "invariant" and x["status"] == "fulfilled"
     ]
     partial = [
-        str(x["statement"])
+        _achieved_item_text(x, components, language)
         for x in outcomes
         if x["strength"] != "invariant" and x["status"] == "partial"
     ]

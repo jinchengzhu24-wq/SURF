@@ -19,6 +19,7 @@ from server.i18n.messages import get_message, normalize_language
 from server.llm.grounding import (
     build_stage_facts,
     extract_coordinate_links,
+    find_internal_player_terms,
     sanitize_visible_text,
     validate_visible_language,
     verify_grounding,
@@ -177,6 +178,7 @@ def _sanitize_and_project_guidance(
             and valid_claims
             and card
             and _is_grounded(card, grid, entity_bindings)
+            and not find_internal_player_terms(card)
         ):
             intent_hypothesis = card
             intent_decision_dict = {

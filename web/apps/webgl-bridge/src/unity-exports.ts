@@ -6,6 +6,7 @@ import {
 import type { CoCreationHostController } from "./cocreation-host";
 import type { DashboardGateController } from "./dashboard-gate";
 import type { LobbyOverlayController } from "./lobby-overlay";
+import type { OnlineMatchRecoveryController } from "./recovery";
 import type { BridgeState } from "./state";
 
 export type UnitySendTarget =
@@ -57,12 +58,13 @@ export interface UnityExportsDeps {
   host: CoCreationHostController;
   lobbyOverlay: LobbyOverlayController;
   dashboardGate: DashboardGateController;
+  recovery: OnlineMatchRecoveryController;
   isAllowedOrigin: (origin: string) => boolean;
   showErrorBanner: (message: string) => void;
 }
 
 /**
- * Registers all 9 active `window.Sokoban*` shims invoked by `BrowserNavigation.jslib`
+ * Registers all active `window.Sokoban*` shims invoked by `BrowserNavigation.jslib`
  * plus `window.SokobanOpenDashboardGate`.
  */
 export function registerUnityExports({
@@ -71,6 +73,7 @@ export function registerUnityExports({
   host,
   lobbyOverlay,
   dashboardGate,
+  recovery,
   isAllowedOrigin,
   showErrorBanner,
 }: UnityExportsDeps): () => void {
@@ -201,6 +204,18 @@ export function registerUnityExports({
     dashboardGate.open(url);
   };
 
+  const saveOnlineMatchRecovery = (snapshotJson: string) => {
+    recovery.save(snapshotJson);
+  };
+
+  const loadOnlineMatchRecovery = (): string => {
+    return recovery.load();
+  };
+
+  const clearOnlineMatchRecovery = () => {
+    recovery.clear();
+  };
+
   win.SokobanSetCoCreationPlayBridgeReady = sendCoCreationPlayBridgeReady;
   win.SokobanReturnToCoCreationLab = returnToCoCreationLab;
   win.SokobanShowCoCreationLab = showCoCreationLab;
@@ -212,6 +227,9 @@ export function registerUnityExports({
   win.SokobanSetLobbyJoinCode = setLobbyJoinCode;
   win.SokobanSetLobbyJoinInteractable = setLobbyJoinInteractable;
   win.SokobanOpenDashboardGate = openDashboardGate;
+  win.SokobanSaveOnlineMatchRecovery = saveOnlineMatchRecovery;
+  win.SokobanLoadOnlineMatchRecovery = loadOnlineMatchRecovery;
+  win.SokobanClearOnlineMatchRecovery = clearOnlineMatchRecovery;
 
   return () => {
     delete win.SokobanSetCoCreationPlayBridgeReady;
@@ -224,5 +242,8 @@ export function registerUnityExports({
     delete win.SokobanSetLobbyJoinCode;
     delete win.SokobanSetLobbyJoinInteractable;
     delete win.SokobanOpenDashboardGate;
+    delete win.SokobanSaveOnlineMatchRecovery;
+    delete win.SokobanLoadOnlineMatchRecovery;
+    delete win.SokobanClearOnlineMatchRecovery;
   };
 }

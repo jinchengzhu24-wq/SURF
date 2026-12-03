@@ -36,7 +36,11 @@ from server.domain.proposals import (
     search_revision_plan,
     validate_requirement_record,
 )
-from server.domain.proposals.binary_discovery import _corridor_span, _focus_cells
+from server.domain.proposals.binary_discovery import (
+    DEFAULT_BINARY_QUESTION_LIMIT,
+    _corridor_span,
+    _focus_cells,
+)
 from server.i18n.messages import get_message, normalize_language
 from server.llm._schemas_proposals import (
     ReduceObstaclesPromisePayload,
@@ -48,6 +52,8 @@ from server.llm._schemas_proposals import (
 from server.llm._schemas_tasks import StrictSchema
 from server.llm.grounding import (
     build_stage_facts,
+    find_applied_edit_claims,
+    find_internal_player_terms,
     sanitize_visible_text,
     validate_visible_language,
     verify_grounding,
@@ -282,24 +288,98 @@ def _prompt_promise(promise: Mapping[str, Any]) -> dict[str, Any]:
     return payload_cls.model_validate(shaped).model_dump(by_alias=True)
 
 
-def _menu_options(menu: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
+def _measured_effect(candidate_solve: SolveResult, base: SolveResult) -> dict[str, Any]:
+    """Verified route change of one menu option (before -> after on this Stage)."""
+    return {
+        "solutionSteps": {
+            "before": base.solution_steps,
+            "after": candidate_solve.solution_steps,
+        },
+        "solutionPushes": {
+            "before": base.solution_pushes,
+            "after": candidate_solve.solution_pushes,
+        },
+        "shortensSolution": candidate_solve.solution_steps < base.solution_steps,
+    }
+
+
+def _menu_options(
+    menu: Sequence[Mapping[str, Any]], base: SolveResult | None = None
+) -> list[dict[str, Any]]:
+    """Prompt entries for verified options; with `base`, each carries its measured effect."""
+    options: list[dict[str, Any]] = []
+    for item in menu:
+        option: dict[str, Any] = {
             "strategy": dict(item["branch"]["strategy"]),
             "promise": _prompt_promise(item["branch"]["promise"]),
         }
-        for item in menu
+        if base is not None:
+            option["measuredEffect"] = _measured_effect(item["candidate"].solve_result, base)
+        options.append(option)
+    return options
+
+
+_SHORTENING_PROPERTIES = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
+EASIER_GOAL_QUESTION_LIMIT = 1
+
+
+def _shortening_goal_properties(record: Mapping[str, Any] | None) -> frozenset[str]:
+    """Metric properties the verified initial requirements ask to decrease (easier/shorter)."""
+    if not isinstance(record, Mapping):
+        return frozenset()
+    return frozenset(
+        str(item["property"])
+        for item in record.get("requirements") or ()
+        if isinstance(item, Mapping)
+        and item.get("property") in _SHORTENING_PROPERTIES
+        and item.get("relation") == "decrease"
+        and item.get("strength") != "invariant"
+    )
+
+
+def _question_limit(verified_initial_requirements: Mapping[str, Any] | None) -> int:
+    """Topic question cap: one answer suffices once the verified goal is easier/shorter.
+
+    The first ask of such a topic only offers branches verified to shorten the solution, so
+    after one answer a verified shortening direction exists and the next step plans it.
+    """
+    if _shortening_goal_properties(verified_initial_requirements):
+        return EASIER_GOAL_QUESTION_LIMIT
+    return DEFAULT_BINARY_QUESTION_LIMIT
+
+
+def _shortens_solution(
+    candidate: SolveResult, base: SolveResult, properties: frozenset[str]
+) -> bool:
+    """True when no shortening goal exists or the candidate measurably lowers that metric."""
+    if not properties:
+        return True
+    if "solutionSteps" in properties and candidate.solution_steps < base.solution_steps:
+        return True
+    return bool(
+        properties & {"solutionPushes", "minimumPushes"}
+        and candidate.solution_pushes < base.solution_pushes
+    )
+
+
+def _goal_menu(
+    menu: Sequence[Mapping[str, Any]], base: SolveResult, properties: frozenset[str]
+) -> list[Mapping[str, Any]]:
+    return [
+        option
+        for option in menu
+        if _shortens_solution(option["candidate"].solve_result, base, properties)
     ]
 
 
-def _menu_hint(menu: Sequence[Mapping[str, Any]]) -> str:
+def _menu_hint(menu: Sequence[Mapping[str, Any]], base: SolveResult | None = None) -> str:
     """Repair hint listing branches verified feasible on this Stage (L7)."""
     if not menu:
         return (
             "No deterministic branch was verified feasible on this Stage; return "
             "action='blocked' if no safe editable change exists."
         )
-    options = _menu_options(menu)
+    options = _menu_options(menu, base)
     return (
         "verifiedFeasibleOptions (each realized by deterministic search on this Stage; build "
         "BOTH branches from two different entries, copying strategy and promise exactly, and "
@@ -376,6 +456,9 @@ class BinaryDiscoveryResult:
     # The last attempt failed and no verified template could complete two branches: the
     # caller replies with the readable proposal_search_exhausted outcome (L9).
     directions_exhausted: bool = False
+    # Only one verified direction survived: the step was turned into a plan with it instead
+    # of replying that no two directions exist.
+    single_direction_plan: bool = False
 
 
 class BinaryDiscoveryPipeline:
@@ -416,6 +499,8 @@ class BinaryDiscoveryPipeline:
         grid = parse_grid(grid_or_rows)
         outer_shell = connected_outer_shell(grid.rows)
         snapshot = build_stage_facts(grid, entity_bindings).to_prompt_dict()
+        question_limit = _question_limit(verified_initial_requirements)
+        can_ask = question_count < question_limit
         messages = build_binary_discovery_messages(
             stage_snapshot=snapshot,
             initial_request=initial_request,
@@ -425,6 +510,7 @@ class BinaryDiscoveryPipeline:
             verified_initial_requirements=verified_initial_requirements,
             design_context=design_context,
             language=locale,
+            question_limit=question_limit,
         )
         prior_promises = [choice["promise"] for choice in selected_choices if "promise" in choice]
         prior_sigs = {binary_signature(p) for p in prior_promises}
@@ -452,7 +538,7 @@ class BinaryDiscoveryPipeline:
 
         response_model = select_binary_discovery_schema(
             needs_initial_requirements=verified_initial_requirements is None,
-            can_ask=question_count < 3,
+            can_ask=can_ask,
         )
 
         def _effective_strategy(strategy: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -555,7 +641,12 @@ class BinaryDiscoveryPipeline:
             raw = _normalize_binary_payload_dict(parsed.model_dump(by_alias=True))
             is_ask = raw.get("action") == "ask"
             try:
-                step = parse_binary_step(raw, question_count, screened_branches=is_ask)
+                step = parse_binary_step(
+                    raw,
+                    question_count,
+                    screened_branches=is_ask,
+                    question_limit=question_limit,
+                )
             except BinaryError as exc:
                 raise LLMValidationError(
                     exc.code,
@@ -583,6 +674,11 @@ class BinaryDiscoveryPipeline:
                         f"note leaked internal token: {lang_issues[0]}",
                     )
                 step["note"] = sanitize_visible_text(note_text, locale)
+                if find_internal_player_terms(step["note"]):
+                    # The blocked note is shown verbatim as the reply; analysis wording
+                    # ("verified by deterministic search", "the designer") becomes the
+                    # readable no-direction message instead.
+                    step["note"] = get_message("binary.directions_exhausted", locale)
                 state_holder["step"] = step
                 state_holder["initial_requirements"] = (
                     dict(verified_initial_requirements)
@@ -636,6 +732,16 @@ class BinaryDiscoveryPipeline:
                     )
                 initial_req = dict(verified_initial_requirements)
 
+            # Player-facing wording only: never fail the step over it. The optional note is
+            # dropped; a question that talks about "the designer/platform", or claims an edit
+            # was already made ("已经移除了…") before anything is applied, becomes the neutral
+            # fallback question.
+            if find_internal_player_terms(step["note"]) or find_applied_edit_claims(step["note"]):
+                step["note"] = ""
+            if find_internal_player_terms(step["question"]) or find_applied_edit_claims(
+                step["question"]
+            ):
+                step["question"] = get_message("binary.fallback.question", locale)
             labeled_texts: list[tuple[str, str]] = [
                 ("question", step["question"]),
                 ("note", step["note"]),
@@ -661,6 +767,7 @@ class BinaryDiscoveryPipeline:
                     )
 
             candidates: list[BranchPreflightCandidate] = []
+            shortening = _shortening_goal_properties(initial_req)
             if step["action"] == "ask":
                 failures: list[str] = []
                 passing: list[tuple[int, Mapping[str, Any]]] = []
@@ -703,6 +810,20 @@ class BinaryDiscoveryPipeline:
                             except LLMValidationError as exc:
                                 failures.append(str(exc))
                                 continue
+                            if not _shortens_solution(
+                                candidate.solve_result, base_solve, shortening
+                            ):
+                                failures.append(
+                                    f"Branch {idx} (promise={branch['promise']['kind']}/"
+                                    f"{branch['promise']['component']}) does not shorten the "
+                                    f"solution (steps {base_solve.solution_steps}->"
+                                    f"{candidate.solve_result.solution_steps}, pushes "
+                                    f"{base_solve.solution_pushes}->"
+                                    f"{candidate.solve_result.solution_pushes}); the designer "
+                                    "asked for an easier/shorter level, so offer directions "
+                                    "that open the solution route."
+                                )
+                                continue
                             candidates.append(candidate)
                     finally:
                         preflight_remaining = max(
@@ -723,7 +844,8 @@ class BinaryDiscoveryPipeline:
                         "initial_requirements": initial_req,
                         "valid": tuple(candidates),
                     }
-                    menu = await _feasible_menu(base_solve)
+                    menu = _goal_menu(await _feasible_menu(base_solve), base_solve, shortening)
+                    state_holder["goal_menu"] = menu
                     # Server-generated reasons only (branch kind, component, search detail).
                     logger.warning(
                         "binary discovery branches rejected request_id=%s reasons=%s",
@@ -733,7 +855,7 @@ class BinaryDiscoveryPipeline:
                     raise LLMValidationError(
                         "BINARY_BRANCH_INVALID" if rejections else "BINARY_PREFLIGHT_NOT_FOUND",
                         " ".join([*rejections, *failures]),
-                        repair_hint=_menu_hint(menu),
+                        repair_hint=_menu_hint(menu, base_solve),
                     )
 
             step["question"] = sanitize_visible_text(step["question"], locale)
@@ -749,7 +871,7 @@ class BinaryDiscoveryPipeline:
         def _salvage(exc: LLMValidationError) -> BinaryDiscoveryResult | None:
             """Keep the model's verified branches and fill the rest from the verified menu."""
             partial = state_holder.get("partial")
-            menu = state_holder.get("menu") or []
+            menu = state_holder.get("goal_menu", state_holder.get("menu") or [])
             if exc.code not in _SALVAGEABLE_CODES or not partial:
                 return None
             model_step = partial["step"]
@@ -767,6 +889,48 @@ class BinaryDiscoveryPipeline:
                 if binary_signature(branch["promise"]) in sigs or branch["label"] in labels:
                     continue
                 chosen.append((dict(branch), option["candidate"]))
+            if len(chosen) == 1:
+                branch, _ = chosen[0]
+                # Same strategy the branch was verified with (earlier choices merged in);
+                # binary strategies omit metricGoals, which the revision-plan parser needs.
+                planned = dict(_effective_strategy(branch["strategy"]))
+                planned.setdefault("metricGoals", [])
+                plan_step = {
+                    "action": "plan",
+                    "question": "",
+                    "note": "",
+                    "branches": [],
+                    "planStrategies": [planned],
+                    "protectedEntities": [],
+                    "initialRequirements": model_step["initialRequirements"],
+                }
+                try:
+                    step = parse_binary_step(
+                        plan_step, question_count, question_limit=question_limit
+                    )
+                except BinaryError:
+                    step = None
+                if step is not None:
+                    logger.warning(
+                        "binary discovery planned the only verified direction request_id=%s "
+                        "code=%s kept=%s promise=%s/%s attempts=%s",
+                        exc.request_id,
+                        exc.code,
+                        kept,
+                        branch["promise"]["kind"],
+                        branch["promise"]["component"],
+                        exc.attempts_used,
+                    )
+                    return BinaryDiscoveryResult(
+                        step=step,
+                        initial_requirements=partial["initial_requirements"],
+                        branch_candidates=(),
+                        attempts_used=exc.attempts_used,
+                        request_id=exc.request_id,
+                        deterministic_branch_indices=() if kept else (1,),
+                        attempt_failures=exc.attempt_failures,
+                        single_direction_plan=True,
+                    )
             if len(chosen) < 2:
                 logger.warning(
                     "binary discovery found no verified directions request_id=%s code=%s "
@@ -799,7 +963,9 @@ class BinaryDiscoveryPipeline:
                 "initialRequirements": model_step["initialRequirements"],
             }
             try:
-                step = parse_binary_step(raw_step, question_count)
+                step = parse_binary_step(
+                    raw_step, question_count, question_limit=question_limit
+                )
             except BinaryError:
                 return None
             filled = tuple(range(kept + 1, len(chosen) + 1))
@@ -823,14 +989,19 @@ class BinaryDiscoveryPipeline:
                 attempt_failures=exc.attempt_failures,
             )
 
-        if question_count < 3 and (
+        if can_ask and (
             deadline is None
             or remaining_seconds(deadline, clock=self.clock) >= _MENU_UPFRONT_MIN_REMAINING_SECONDS
         ):
             # L11: offer verified branches on the FIRST attempt instead of only after a
             # preflight failure. Any solver trouble just means no up-front menu.
             try:
-                upfront_menu = await _feasible_menu(await _get_baseline())
+                upfront_base = await _get_baseline()
+                upfront_menu = _goal_menu(
+                    await _feasible_menu(upfront_base),
+                    upfront_base,
+                    _shortening_goal_properties(verified_initial_requirements),
+                )
             except (SolverError, TimeoutError, ValueError):
                 upfront_menu = []
                 state_holder.pop("menu", None)
@@ -844,7 +1015,8 @@ class BinaryDiscoveryPipeline:
                     verified_initial_requirements=verified_initial_requirements,
                     design_context=design_context,
                     language=locale,
-                    verified_feasible_options=_menu_options(upfront_menu),
+                    verified_feasible_options=_menu_options(upfront_menu, upfront_base),
+                    question_limit=question_limit,
                 )
 
         now_mono = self.clock.monotonic()

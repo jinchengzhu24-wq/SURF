@@ -5,6 +5,7 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 [DefaultExecutionOrder(-400)]
 public sealed class CoCreationStagePlayController : MonoBehaviour
@@ -18,10 +19,16 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
     [SerializeField] private string backendBaseUrl = DefaultBackendBaseUrl;
     [SerializeField] private int requestTimeoutSeconds = 10;
 
+    [Header("Playtest HUD")]
+    [SerializeField] private GameObject playtestHudRoot;
+    [SerializeField] private Button returnToLabButton;
+    [SerializeField] private Text controlsHintText;
+
     private LevelData levelData;
     private LevelLoader levelLoader;
     private LevelManager levelManager;
     private LevelSolver levelSolver;
+    private bool isPlaytestActive;
     private bool levelReady;
     private bool completed;
     private bool returning;
@@ -44,6 +51,22 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
 
     private void Awake()
     {
+        if (!CoCreationPlayContext.IsActive)
+        {
+            if (playtestHudRoot != null)
+            {
+                playtestHudRoot.SetActive(false);
+            }
+            enabled = false;
+            return;
+        }
+
+        isPlaytestActive = true;
+        if (playtestHudRoot != null)
+        {
+            playtestHudRoot.SetActive(false);
+        }
+
         backendBaseUrl = PublicEndpointResolver.ResolveCoCreationBaseUrl(
             backendBaseUrl
         );
@@ -76,6 +99,14 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
         {
             HandleLoadFailure("No valid co-creation Play context was found.");
             yield break;
+        }
+
+        OnlineSceneUi.EnsureEventSystem();
+        if (returnToLabButton != null)
+        {
+            returnToLabButton.onClick.RemoveListener(BeginAbandonAndReturn);
+            returnToLabButton.onClick.AddListener(BeginAbandonAndReturn);
+            returnToLabButton.interactable = false;
         }
 
         ResolveReferences();
@@ -125,6 +156,23 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
         levelReady = true;
         levelManager.SetExternalRestartAllowed(true);
         levelManager.SetExternalPlayerInputEnabled(true);
+        if (levelManager.blackPanel != null)
+        {
+            levelManager.blackPanel.raycastTarget = false;
+        }
+        OnlineSceneUi.ConfigureRaycastTargets();
+        if (controlsHintText != null)
+        {
+            controlsHintText.text = "WASD / ARROWS MOVE  |  R RESTART  |  ESC EXIT";
+        }
+        if (returnToLabButton != null)
+        {
+            returnToLabButton.interactable = true;
+        }
+        if (playtestHudRoot != null)
+        {
+            playtestHudRoot.SetActive(true);
+        }
         StartCoroutine(SendMetrics("start"));
     }
 
@@ -155,6 +203,10 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
         }
 
         returning = true;
+        if (returnToLabButton != null)
+        {
+            returnToLabButton.interactable = false;
+        }
         if (levelManager != null)
         {
             levelManager.SetExternalPlayerInputEnabled(false);
@@ -178,6 +230,16 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (returnToLabButton != null)
+        {
+            returnToLabButton.onClick.RemoveListener(BeginAbandonAndReturn);
+        }
+
+        if (!isPlaytestActive)
+        {
+            return;
+        }
+
         if (levelManager != null)
         {
             levelManager.LevelSolved -= HandleLevelSolved;
@@ -250,6 +312,10 @@ public sealed class CoCreationStagePlayController : MonoBehaviour
         }
 
         returning = true;
+        if (returnToLabButton != null)
+        {
+            returnToLabButton.interactable = false;
+        }
         manager.SetExternalRestartAllowed(false);
         manager.SetExternalPlayerInputEnabled(false);
         StartCoroutine(CompleteAndReturnRoutine());

@@ -1417,6 +1417,59 @@ def test_requirement_record_normalize_and_validate_idempotent() -> None:
     assert val3 == val1
 
 
+
+def test_requirement_record_downgrades_unstated_numeric_value() -> None:
+    """A model-invented number ("一半" -> 7) becomes a qualitative goal, not a hard failure."""
+    grid = parse_grid(SAMPLE_ROWS)
+    snapshot = build_stage_facts(grid, None).to_prompt_dict()
+    turns = [{"id": "t1", "content": "中间那片水太大了，去掉一半吧，让箱子路线短一点"}]
+
+    def _item(value: int, span: str) -> dict[str, Any]:
+        return {
+            "component": "water",
+            "property": "count",
+            "relation": "decrease",
+            "strength": "goal",
+            "entities": [],
+            "value": value,
+            "unit": "delta",
+            "priorityEvidenceSpan": "",
+            "focused": True,
+            "sourceTurnId": "t1",
+            "evidenceSpan": span,
+            "statement": "Remove about half of the water",
+            "scope": "all",
+        }
+
+    raw_payload: dict[str, Any] = {
+        "requirements": [_item(7, "去掉一半吧")],
+        "automaticBindings": [],
+        "exactTransitions": [],
+    }
+    with pytest.raises(ValueError, match="not explicitly stated"):
+        validate_requirement_record(raw_payload, turns, snapshot)
+
+    normalized, notes = normalize_requirement_record(raw_payload, turns, snapshot)
+    assert "downgraded_unstated_numeric_value" in notes
+    record = validate_requirement_record(normalized, turns, snapshot)
+    requirement = record["requirements"][0]
+    assert requirement["value"] is None
+    assert requirement["unit"] == "none"
+    assert requirement["relation"] == "decrease"
+
+    stated_turns = [{"id": "t1", "content": "去掉3格水"}]
+    stated = {
+        "requirements": [_item(3, "去掉3格水")],
+        "automaticBindings": [],
+        "exactTransitions": [],
+    }
+    kept, kept_notes = normalize_requirement_record(stated, stated_turns, snapshot)
+    assert "downgraded_unstated_numeric_value" not in kept_notes
+    assert validate_requirement_record(kept, stated_turns, snapshot)["requirements"][0][
+        "value"
+    ] == 3
+
+
 async def test_commit_binary_step_plan_with_automatic_bindings_succeeds(tmp_path: Path) -> None:
     clock = FakeClock()
     db = SQLiteDatabase(tmp_path / "sokoban.sqlite3")
@@ -2243,8 +2296,8 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
     with pytest.raises(ValueError, match="not an exact verbatim substring"):
         validate_requirement_record(norm_forged, turns, snapshot)
 
-    # 3. Real evidenceSpan IS in user_turns with fabricated number -> NOT dropped,
-    #    rejected strictly!
+    # 3. Real evidenceSpan IS in user_turns with fabricated number -> the number is never
+    #    accepted as a constraint; the wish is kept as a qualitative goal.
     forged_num_record = {
         "requirements": [
             {
@@ -2270,8 +2323,10 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
         forged_num_record, turns, snapshot, design_context=design_context
     )
     assert "dropped_design_context_echo" not in num_notes
-    with pytest.raises(ValueError, match="numeric value=3"):
-        validate_requirement_record(norm_num, turns, snapshot)
+    assert "downgraded_unstated_numeric_value" in num_notes
+    num_requirement = validate_requirement_record(norm_num, turns, snapshot)["requirements"][0]
+    assert num_requirement["value"] is None
+    assert num_requirement["unit"] == "none"
 
 
 def test_binary_branch_payload_strategy_promise_alignment() -> None:

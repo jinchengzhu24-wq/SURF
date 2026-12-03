@@ -22,7 +22,12 @@ from ..config import (
 
 
 def extract_confirmed_directions(version: LevelVersionRecord) -> list[dict[str, Any]]:
-    """Collect active explicit/confirmed goals, constraints, and decisions from DesignContext."""
+    """Collect active explicit/confirmed goals, constraints, and decisions from DesignContext.
+
+    Decisions recorded by accepting an AI proposal (`proposal_id` set) are skipped: their
+    text is the already-applied AI cell diff, not a direction the designer stated, so a later
+    manual edit that touches other cells must not be reviewed as "conflicting" with it.
+    """
     state = ensure_design_context(version.design_context)
     directions: list[dict[str, Any]] = []
     for goal in state.user_goals:
@@ -46,7 +51,7 @@ def extract_confirmed_directions(version: LevelVersionRecord) -> list[dict[str, 
                 }
             )
     for decision in state.confirmed_decisions:
-        if decision.status == "active":
+        if decision.status == "active" and not decision.proposal_id:
             directions.append(
                 {
                     "id": decision.id,

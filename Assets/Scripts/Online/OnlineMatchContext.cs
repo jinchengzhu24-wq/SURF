@@ -50,6 +50,36 @@ public static class OnlineMatchContext
         OpponentChallengeRows = CloneRows(state.opponentChallengeRows);
     }
 
+    public static void Restore(
+        string matchId,
+        string roomCode,
+        string playerToken,
+        int playerNumber,
+        OnlineRoomState verifiedState = null)
+    {
+        if (string.IsNullOrWhiteSpace(matchId)
+            || string.IsNullOrWhiteSpace(playerToken)
+            || (playerNumber != 1 && playerNumber != 2))
+        {
+            throw new ArgumentException("Online match recovery is missing player identity.");
+        }
+
+        MatchId = matchId;
+        RoomCode = roomCode ?? "";
+        PlayerToken = playerToken;
+        PlayerNumber = playerNumber;
+        ClearPendingPostMatchSurvey();
+        RoomState = null;
+        PendingChallengeRows = null;
+        PendingAiAssistantMode = "";
+        OpponentChallengeRows = null;
+
+        if (verifiedState != null)
+        {
+            ApplyState(verifiedState);
+        }
+    }
+
     public static void ApplyState(OnlineRoomState state)
     {
         if (state == null || !HasMatch || state.matchId != MatchId)
@@ -119,6 +149,7 @@ public static class OnlineMatchContext
         PendingChallengeRows = null;
         PendingAiAssistantMode = "";
         OpponentChallengeRows = null;
+        OnlineMatchRecovery.Clear();
     }
 
     private static string[] CloneRows(string[] rows)

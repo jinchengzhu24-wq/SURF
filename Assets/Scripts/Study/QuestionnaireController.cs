@@ -11,9 +11,13 @@ public class QuestionnaireController : MonoBehaviour
 {
     private const string DefaultBackendBaseUrl = PublicEndpointResolver.ProductionOrigin;
     private const string SurveyResponsePath = "/record-survey-response";
+    private const string SurveySubmissionStatusPath = "/survey-submission-status";
     private const string PlayerNamePrefsKey = "SokobanSurveyPlayerName";
+    private const string PreSurveyVerifiedSessionPrefsKey = "SokobanPreSurveyVerifiedSessionId";
     private const int RequiredAnswerCount = 3;
+    private const string OnlinePreMatchSurveyId = "online_pre_match_survey";
     private const string OnlinePostMatchSurveyId = "online_post_match_survey";
+    private const float ExternalPollIntervalSeconds = 3f;
 
     [Header("Survey")]
     public string surveyId = "post_play_survey";
@@ -28,8 +32,19 @@ public class QuestionnaireController : MonoBehaviour
     [Tooltip("When set, this scene opens the survey in the browser and uses Submit as Leave.")]
     public string externalSurveyUrl = "";
     public Button externalSurveyLinkButton;
-    [Tooltip("Optional first-survey-only Continue button that remains available without opening the external questionnaire.")]
+    public Button checkSubmissionButton;
+    public Text externalStatusText;
+    [Tooltip("Optional first-survey-only Skip button shown once prior submission is verified.")]
     public Button alwaysAvailableContinueButton;
+    public GameObject skipSectionRoot;
+
+    [Header("Pre-Survey Code Fallback")]
+    public Button verifyByCodeToggleButton;
+    public GameObject verifyByCodePanel;
+    public InputField participantCodeInput;
+    public Button verifyByCodeSubmitButton;
+    public Button verifyByCodeCloseButton;
+    public Text verifyByCodeStatusText;
 
     [Header("Player Name Input")]
     public bool requirePlayerName = true;
@@ -51,6 +66,12 @@ public class QuestionnaireController : MonoBehaviour
     private float startedAt;
     private bool isSubmitting;
     private bool externalSurveyOpened;
+    private bool externalSurveyVerified;
+    private bool isCheckingExternalStatus;
+    private bool isCheckingSkipStatus;
+    private bool isVerifyingByCode;
+    private bool shouldCheckCurrentOnFocus;
+    private Coroutine externalPollCoroutine;
 
     private void Awake()
     {
@@ -66,8 +87,22 @@ public class QuestionnaireController : MonoBehaviour
     {
         ResolveSceneReferences();
         ConfigurePlayerNameInput();
+        ConfigureParticipantCodeInput();
+        InitializeExternalSurveyState();
         WireButtons();
         UpdateSubmitState();
+        TriggerInitialVerificationChecks();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus
+            && UsesExternalSurvey
+            && !externalSurveyVerified
+            && shouldCheckCurrentOnFocus)
+        {
+            CheckExternalSurveySubmissionNow();
+        }
     }
 
     private void OnDestroy()
@@ -76,6 +111,8 @@ public class QuestionnaireController : MonoBehaviour
         {
             playerNameInput.onValueChanged.RemoveListener(OnPlayerNameChanged);
         }
+
+        StopExternalPolling();
     }
 
     private void ResolveSceneReferences()
@@ -138,7 +175,13 @@ public class QuestionnaireController : MonoBehaviour
         {
             externalSurveyLinkButton.onClick.RemoveAllListeners();
             externalSurveyLinkButton.onClick.AddListener(OpenExternalSurvey);
-            externalSurveyLinkButton.interactable = !externalSurveyOpened;
+            externalSurveyLinkButton.interactable = !isSubmitting;
+        }
+
+        if (checkSubmissionButton != null)
+        {
+            checkSubmissionButton.onClick.RemoveAllListeners();
+            checkSubmissionButton.onClick.AddListener(CheckExternalSurveySubmissionNow);
         }
 
         if (alwaysAvailableContinueButton != null)
@@ -148,10 +191,135 @@ public class QuestionnaireController : MonoBehaviour
             alwaysAvailableContinueButton.interactable = true;
         }
 
+        if (verifyByCodeToggleButton != null)
+        {
+            verifyByCodeToggleButton.onClick.RemoveAllListeners();
+            verifyByCodeToggleButton.onClick.AddListener(ToggleVerifyByCodePanel);
+        }
+
+        if (verifyByCodeSubmitButton != null)
+        {
+            verifyByCodeSubmitButton.onClick.RemoveAllListeners();
+            verifyByCodeSubmitButton.onClick.AddListener(VerifyByCode);
+        }
+
+        if (verifyByCodeCloseButton != null)
+        {
+            verifyByCodeCloseButton.onClick.RemoveAllListeners();
+            verifyByCodeCloseButton.onClick.AddListener(ToggleVerifyByCodePanel);
+        }
+
         if (playerNameInput != null)
         {
             playerNameInput.onValueChanged.RemoveListener(OnPlayerNameChanged);
             playerNameInput.onValueChanged.AddListener(OnPlayerNameChanged);
+        }
+    }
+
+    private void ConfigureParticipantCodeInput()
+    {
+        if (participantCodeInput == null)
+        {
+            return;
+        }
+
+        participantCodeInput.contentType = InputField.ContentType.Standard;
+        participantCodeInput.lineType = InputField.LineType.SingleLine;
+        participantCodeInput.characterLimit = 24;
+        participantCodeInput.caretWidth = 2;
+        participantCodeInput.customCaretColor = true;
+        participantCodeInput.caretColor = new Color(0.08f, 0.12f, 0.18f, 1f);
+        participantCodeInput.selectionColor = new Color(0.24f, 0.48f, 0.9f, 0.35f);
+
+        if (participantCodeInput.textComponent != null)
+        {
+            ApplyInputTextStyle(
+                participantCodeInput.textComponent,
+                Color.black,
+                FontStyle.Normal
+            );
+        }
+
+        Text placeholderText = participantCodeInput.placeholder as Text;
+
+        if (placeholderText != null)
+        {
+            if (IsBlank(placeholderText.text))
+            {
+                placeholderText.text = "Participant code";
+            }
+
+            ApplyInputTextStyle(
+                placeholderText,
+                new Color(0f, 0f, 0f, 0.45f),
+                FontStyle.Normal
+            );
+        }
+
+        Image background = participantCodeInput.GetComponent<Image>();
+
+        if (background != null)
+        {
+            background.color = new Color(0.96f, 0.98f, 1f, 1f);
+        }
+
+        participantCodeInput.ForceLabelUpdate();
+    }
+
+    private void InitializeExternalSurveyState()
+    {
+        externalSurveyVerified = false;
+        isCheckingExternalStatus = false;
+        isCheckingSkipStatus = false;
+        isVerifyingByCode = false;
+        shouldCheckCurrentOnFocus = false;
+
+        if (UsesExternalSurvey)
+        {
+            SetSkipSectionVisible(false);
+
+            if (verifyByCodePanel != null)
+            {
+                verifyByCodePanel.SetActive(false);
+            }
+
+            SetExternalStatusText(
+                "Click OPEN QUESTIONNAIRE and submit the survey to unlock "
+                + GetSubmitButtonVerb()
+                + "."
+            );
+            SetVerifyByCodeStatusText("");
+        }
+    }
+
+    private void TriggerInitialVerificationChecks()
+    {
+        if (!UsesExternalSurvey)
+        {
+            return;
+        }
+
+        if (IsOnlinePreMatchSurvey)
+        {
+            string storedSessionId = PlayerPrefs.GetString(
+                PreSurveyVerifiedSessionPrefsKey,
+                ""
+            ).Trim();
+
+            if (!IsBlank(storedSessionId))
+            {
+                StartCoroutine(CheckPriorPreSurveyForSkipRoutine(storedSessionId));
+            }
+        }
+        else if (IsOnlinePostMatchSurvey
+            && !IsBlank(OnlineMatchContext.PendingSurveyMatchId)
+            && !externalSurveyVerified
+            && !isCheckingExternalStatus)
+        {
+            // Silent entry check (e.g. already submitted before a refresh): only a verified
+            // submission changes the status text, so a player who has not opened the survey
+            // yet never sees "Not submitted yet" on arrival.
+            StartCoroutine(CheckExternalSurveyRoutine(showCheckingStatus: false));
         }
     }
 
@@ -237,13 +405,61 @@ public class QuestionnaireController : MonoBehaviour
         }
     }
 
+    private bool IsOnlinePreMatchSurvey
+    {
+        get
+        {
+            return string.Equals(
+                surveyId,
+                OnlinePreMatchSurveyId,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    private bool IsOnlinePostMatchSurvey
+    {
+        get
+        {
+            return string.Equals(
+                surveyId,
+                OnlinePostMatchSurveyId,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    private bool canSkipPreSurvey;
+
     private void UpdateSubmitState()
     {
         if (submitButton != null)
         {
             submitButton.interactable = UsesExternalSurvey
-                ? externalSurveyOpened
+                ? externalSurveyVerified && !isSubmitting
                 : !isSubmitting && IsComplete();
+        }
+
+        if (externalSurveyLinkButton != null)
+        {
+            externalSurveyLinkButton.interactable = !isSubmitting;
+        }
+
+        if (checkSubmissionButton != null)
+        {
+            checkSubmissionButton.interactable = UsesExternalSurvey
+                && !isSubmitting
+                && !isCheckingExternalStatus;
+        }
+
+        if (verifyByCodeSubmitButton != null)
+        {
+            verifyByCodeSubmitButton.interactable = !isSubmitting && !isVerifyingByCode;
+        }
+
+        if (alwaysAvailableContinueButton != null)
+        {
+            alwaysAvailableContinueButton.interactable = !isSubmitting && canSkipPreSurvey;
         }
     }
 
@@ -264,17 +480,40 @@ public class QuestionnaireController : MonoBehaviour
             Debug.LogError(
                 "QuestionnaireController: External survey URL must be an HTTP/HTTPS URL or a root-relative path."
             );
+            SetExternalStatusText("Invalid external survey URL.");
             return;
         }
 
         Application.OpenURL(surveyUrl);
         externalSurveyOpened = true;
+        shouldCheckCurrentOnFocus = true;
+        SetExternalStatusText(
+            "Survey opened. Submit it in the browser, then return here..."
+        );
+        StartExternalPolling();
         UpdateSubmitState();
+    }
+
+    public void CheckExternalSurveySubmissionNow()
+    {
+        if (!UsesExternalSurvey || isSubmitting || isCheckingExternalStatus)
+        {
+            return;
+        }
+
+        if (externalSurveyVerified)
+        {
+            UpdateSubmitState();
+            return;
+        }
+
+        shouldCheckCurrentOnFocus = true;
+        StartCoroutine(CheckExternalSurveyRoutine(showCheckingStatus: true));
     }
 
     public void Leave()
     {
-        if (!UsesExternalSurvey || !externalSurveyOpened || isSubmitting)
+        if (!UsesExternalSurvey || !externalSurveyVerified || isSubmitting)
         {
             return;
         }
@@ -283,17 +522,385 @@ public class QuestionnaireController : MonoBehaviour
         SceneManager.LoadScene(IsBlank(nextSceneName) ? "Menu" : nextSceneName);
     }
 
-    // This is deliberately bound only in Questionnaire(Online1). It follows the
-    // same next-scene route as Continue without requiring the browser hand-off.
+    // Bound in Questionnaire(Online1). Visible only after backend verifies
+    // a prior pre-match submission (Scheme C).
     public void ContinueWithoutExternalSurvey()
     {
-        if (!UsesExternalSurvey || isSubmitting)
+        if (!UsesExternalSurvey || isSubmitting || !canSkipPreSurvey)
         {
             return;
         }
 
         OnlineMatchContext.ClearPendingPostMatchSurvey();
         SceneManager.LoadScene(IsBlank(nextSceneName) ? "Menu" : nextSceneName);
+    }
+
+    public void ToggleVerifyByCodePanel()
+    {
+        if (verifyByCodePanel == null)
+        {
+            return;
+        }
+
+        bool nextActive = !verifyByCodePanel.activeSelf;
+        verifyByCodePanel.SetActive(nextActive);
+
+        if (nextActive)
+        {
+            SetVerifyByCodeStatusText("");
+        }
+    }
+
+    public void VerifyByCode()
+    {
+        if (isSubmitting || isVerifyingByCode)
+        {
+            return;
+        }
+
+        string participantCode = participantCodeInput != null
+            ? participantCodeInput.text.Trim()
+            : "";
+
+        if (IsBlank(participantCode))
+        {
+            SetVerifyByCodeStatusText("Enter your participant code.");
+            return;
+        }
+
+        StartCoroutine(VerifyByCodeRoutine(participantCode));
+    }
+
+    private void StartExternalPolling()
+    {
+        StopExternalPolling();
+
+        if (!externalSurveyVerified)
+        {
+            externalPollCoroutine = StartCoroutine(PollExternalSurveySubmission());
+        }
+    }
+
+    private void StopExternalPolling()
+    {
+        if (externalPollCoroutine != null)
+        {
+            StopCoroutine(externalPollCoroutine);
+            externalPollCoroutine = null;
+        }
+    }
+
+    private IEnumerator PollExternalSurveySubmission()
+    {
+        while (UsesExternalSurvey && !externalSurveyVerified)
+        {
+            yield return new WaitForSecondsRealtime(ExternalPollIntervalSeconds);
+
+            if (!UsesExternalSurvey || externalSurveyVerified)
+            {
+                yield break;
+            }
+
+            if (!isCheckingExternalStatus)
+            {
+                yield return StartCoroutine(CheckExternalSurveyRoutine(showCheckingStatus: false));
+            }
+        }
+
+        externalPollCoroutine = null;
+    }
+
+    private IEnumerator CheckExternalSurveyRoutine(bool showCheckingStatus)
+    {
+        if (isCheckingExternalStatus)
+        {
+            yield break;
+        }
+
+        isCheckingExternalStatus = true;
+        UpdateSubmitState();
+
+        if (showCheckingStatus)
+        {
+            SetExternalStatusText("Checking survey submission...");
+        }
+
+        string sessionId = GetOrCreateSessionId();
+        string url = BuildSubmissionStatusUrl(
+            surveyId,
+            sessionId,
+            IsOnlinePostMatchSurvey ? OnlineMatchContext.PendingSurveyMatchId : "",
+            ""
+        );
+
+        UnityWebRequest.Result requestResult;
+        long responseCode;
+        string requestError;
+        string responseText;
+
+        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        {
+            request.timeout = Mathf.Max(1, requestTimeoutSeconds);
+            yield return request.SendWebRequest();
+            requestResult = request.result;
+            responseCode = request.responseCode;
+            requestError = request.error;
+            responseText = request.downloadHandler != null ? request.downloadHandler.text : "";
+        }
+
+        isCheckingExternalStatus = false;
+
+        if (requestResult == UnityWebRequest.Result.Success
+            && TryParseSubmissionStatus(responseText, out SurveySubmissionStatusResponse status))
+        {
+            if (status.submitted)
+            {
+                externalSurveyVerified = true;
+                StopExternalPolling();
+
+                if (IsOnlinePreMatchSurvey && !IsBlank(sessionId))
+                {
+                    PlayerPrefs.SetString(PreSurveyVerifiedSessionPrefsKey, sessionId);
+                    PlayerPrefs.Save();
+                }
+
+                SetExternalStatusText(
+                    "Submission verified! Click " + GetSubmitButtonVerb() + " to proceed."
+                );
+            }
+            else if (showCheckingStatus || externalSurveyOpened)
+            {
+                SetExternalStatusText(
+                    "Not submitted yet. Finish the survey in browser, then click CHECK STATUS."
+                );
+            }
+        }
+        else
+        {
+            Debug.LogWarning(
+                "Questionnaire submission status check failed:"
+                + " url=" + url
+                + ", error=" + requestError
+                + ", responseCode=" + responseCode
+            );
+
+            if (showCheckingStatus)
+            {
+                SetExternalStatusText(
+                    responseCode > 0
+                        ? "Check failed (HTTP " + responseCode + "). Click CHECK STATUS."
+                        : "Network error checking status. Click CHECK STATUS."
+                );
+            }
+        }
+
+        UpdateSubmitState();
+    }
+
+    private IEnumerator CheckPriorPreSurveyForSkipRoutine(string priorSessionId)
+    {
+        if (isCheckingSkipStatus || IsBlank(priorSessionId))
+        {
+            yield break;
+        }
+
+        isCheckingSkipStatus = true;
+        string url = BuildSubmissionStatusUrl(
+            OnlinePreMatchSurveyId,
+            priorSessionId,
+            "",
+            ""
+        );
+
+        UnityWebRequest.Result requestResult;
+        long responseCode;
+        string requestError;
+        string responseText;
+
+        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        {
+            request.timeout = Mathf.Max(1, requestTimeoutSeconds);
+            yield return request.SendWebRequest();
+            requestResult = request.result;
+            responseCode = request.responseCode;
+            requestError = request.error;
+            responseText = request.downloadHandler != null ? request.downloadHandler.text : "";
+        }
+
+        isCheckingSkipStatus = false;
+
+        if (requestResult == UnityWebRequest.Result.Success
+            && TryParseSubmissionStatus(responseText, out SurveySubmissionStatusResponse status))
+        {
+            if (status.submitted)
+            {
+                SetSkipSectionVisible(true);
+            }
+            else
+            {
+                PlayerPrefs.DeleteKey(PreSurveyVerifiedSessionPrefsKey);
+                PlayerPrefs.Save();
+                SetSkipSectionVisible(false);
+            }
+        }
+        else
+        {
+            Debug.LogWarning(
+                "Prior pre-survey SKIP check failed:"
+                + " url=" + url
+                + ", error=" + requestError
+                + ", responseCode=" + responseCode
+            );
+            SetSkipSectionVisible(false);
+        }
+
+        UpdateSubmitState();
+    }
+
+    private IEnumerator VerifyByCodeRoutine(string participantCode)
+    {
+        isVerifyingByCode = true;
+        UpdateSubmitState();
+        SetVerifyByCodeStatusText("Verifying participant code...");
+
+        string url = BuildSubmissionStatusUrl(
+            OnlinePreMatchSurveyId,
+            "",
+            "",
+            participantCode
+        );
+
+        UnityWebRequest.Result requestResult;
+        long responseCode;
+        string requestError;
+        string responseText;
+
+        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        {
+            request.timeout = Mathf.Max(1, requestTimeoutSeconds);
+            yield return request.SendWebRequest();
+            requestResult = request.result;
+            responseCode = request.responseCode;
+            requestError = request.error;
+            responseText = request.downloadHandler != null ? request.downloadHandler.text : "";
+        }
+
+        isVerifyingByCode = false;
+
+        if (requestResult == UnityWebRequest.Result.Success
+            && TryParseSubmissionStatus(responseText, out SurveySubmissionStatusResponse status))
+        {
+            if (status.submitted)
+            {
+                externalSurveyVerified = true;
+                StopExternalPolling();
+                SetSkipSectionVisible(true);
+                SetVerifyByCodeStatusText("Verified! Click SKIP or CONTINUE.");
+                SetExternalStatusText(
+                    "Verified by participant code! Click CONTINUE or SKIP."
+                );
+            }
+            else
+            {
+                SetVerifyByCodeStatusText("No finished round 1 for that code (round 2 only).");
+            }
+        }
+        else
+        {
+            Debug.LogWarning(
+                "Participant code verification failed:"
+                + " url=" + url
+                + ", error=" + requestError
+                + ", responseCode=" + responseCode
+            );
+            SetVerifyByCodeStatusText(
+                responseCode > 0
+                    ? "Verification failed (HTTP " + responseCode + ")."
+                    : "Network error. Please try again."
+            );
+        }
+
+        UpdateSubmitState();
+    }
+
+    private string BuildSubmissionStatusUrl(
+        string targetSurveyId,
+        string studySessionId,
+        string matchId,
+        string participantCode)
+    {
+        StringBuilder queryBuilder = new StringBuilder();
+        AppendQueryParameter(
+            queryBuilder,
+            "surveyId",
+            IsBlank(targetSurveyId) ? surveyId : targetSurveyId
+        );
+        AppendQueryParameter(queryBuilder, "studySessionId", studySessionId);
+        AppendQueryParameter(queryBuilder, "matchId", matchId);
+        AppendQueryParameter(queryBuilder, "participantCode", participantCode);
+
+        string baseUrl = GetBackendUrl(SurveySubmissionStatusPath);
+        return queryBuilder.Length > 0
+            ? baseUrl + "?" + queryBuilder.ToString()
+            : baseUrl;
+    }
+
+    private static bool TryParseSubmissionStatus(
+        string responseText,
+        out SurveySubmissionStatusResponse status)
+    {
+        status = null;
+
+        if (IsBlank(responseText))
+        {
+            return false;
+        }
+
+        try
+        {
+            status = JsonUtility.FromJson<SurveySubmissionStatusResponse>(responseText);
+            return status != null;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("Failed to parse survey submission status JSON: " + ex.Message);
+            return false;
+        }
+    }
+
+    private void SetSkipSectionVisible(bool visible)
+    {
+        canSkipPreSurvey = visible;
+
+        if (skipSectionRoot != null)
+        {
+            skipSectionRoot.SetActive(visible);
+        }
+        else if (alwaysAvailableContinueButton != null)
+        {
+            alwaysAvailableContinueButton.gameObject.SetActive(visible);
+        }
+    }
+
+    private void SetExternalStatusText(string message)
+    {
+        if (externalStatusText != null)
+        {
+            externalStatusText.text = message ?? "";
+        }
+    }
+
+    private void SetVerifyByCodeStatusText(string message)
+    {
+        if (verifyByCodeStatusText != null)
+        {
+            verifyByCodeStatusText.text = message ?? "";
+        }
+    }
+
+    private string GetSubmitButtonVerb()
+    {
+        return IsOnlinePreMatchSurvey ? "CONTINUE" : "LEAVE";
     }
 
     private bool IsComplete()
@@ -726,4 +1333,12 @@ public class SurveyAnswerRecord
     public int optionIndex;
     public string optionId;
     public string optionText;
+}
+
+[Serializable]
+public class SurveySubmissionStatusResponse
+{
+    public bool submitted;
+    public string surveyId;
+    public string checkedBy;
 }

@@ -14,6 +14,7 @@ def _build_binary_discovery_system(
     needs_initial_requirements: bool,
     can_ask: bool,
     has_verified_options: bool = False,
+    question_limit: int = 3,
 ) -> str:
     lines = [
         "You are the Policy-2 Sokoban co-creation binary discovery planner. Return ONLY JSON "
@@ -48,7 +49,9 @@ def _build_binary_discovery_system(
     if can_ask:
         lines.append(
             "- 'ask': ONLY for an unresolved consequential choice on broad wishes. Provide ONE "
-            "short non-blank question, optional 1-sentence note, EXACTLY two materially distinct "
+            "short non-blank question, optional 1-sentence note (nothing has been applied to the "
+            "map yet: never say an edit was already made, e.g. '已经移除了' / 'I have removed'), "
+            "EXACTLY two materially distinct "
             "branches (different label AND promise), planStrategies=[], protectedEntities=[]. "
             "Each branch has label (short natural action without letter prefixes), strategy, and "
             "tagged promise: "
@@ -78,17 +81,32 @@ def _build_binary_discovery_system(
                 "strategy and promise exactly; write your own short natural labels and question "
                 "in responseLanguage, tied to the designer's words (do not echo the entry). Use a "
                 "branch outside the list ONLY when no listed entry fits the request; such a "
-                "branch must still satisfy every rule above and may be rejected."
+                "branch must still satisfy every rule above and may be rejected. Each entry's "
+                "measuredEffect is the verified minimum moves/pushes before -> after (never copy "
+                "it into a branch). When the request is to make the level easier/simpler or the "
+                "route shorter, build branches ONLY from entries with "
+                "measuredEffect.shortensSolution=true; branches that do not shorten the solution "
+                "are rejected for such requests."
             )
+    elif question_limit < 3:
+        lines.append(
+            "- Asking is disabled: the player wants an easier/shorter level and already chose a "
+            "verified shortening direction in selectedChoices (question and branches are omitted "
+            "from the schema); choose 'plan' with that direction, 'protected_refusal', or "
+            "'blocked'."
+        )
     else:
         lines.append(
             "- Asking is disabled because questionCount >= 3 (question and branches are omitted "
             "from the schema); choose 'plan', 'protected_refusal', or 'blocked'."
         )
     lines.append(
+        "- If only ONE verified direction can satisfy the request, choose 'plan' with that "
+        "strategy instead of 'blocked' or a forced second branch.\n"
         "- 'blocked': when the request is contradictory/impossible or no safe editable path "
-        "exists (do NOT guess unachievable ask branches); provide a brief non-blank note and "
-        "keep all other action fields empty"
+        "exists (do NOT guess unachievable ask branches); provide a brief non-blank note "
+        "written to the player in the second person (no analysis jargon) and keep all other "
+        "action fields empty"
         + (" (initialRequirements=null)." if needs_initial_requirements else ".")
     )
     if needs_initial_requirements:
@@ -107,6 +125,12 @@ def _build_binary_discovery_system(
             "experience/dependency -> seek|avoid (use component='gameplay', "
             "property='experience', relation='seek', value=null, unit='none' for qualitative "
             "corridor/route/feel wishes); timing -> early|later|seek|avoid. "
+            "A wish to make the level easier/simpler or the solution/box route shorter MUST "
+            "also produce a measurable goal: component='gameplay', property='solutionSteps', "
+            "relation='decrease', value=null, unit='none', strength='goal'. "
+            "Write each requirement statement as a short goal phrase in the designer's "
+            "language, never mentioning 'the designer', 'the user' or the platform; write "
+            "question and note to the player in the second person. "
             "For action='protected_refusal' or action='blocked', set initialRequirements=null."
         )
     else:
@@ -128,6 +152,7 @@ def build_binary_discovery_messages(
     design_context: Mapping[str, Any] | None = None,
     language: str = "en",
     verified_feasible_options: Sequence[Mapping[str, Any]] = (),
+    question_limit: int = 3,
 ) -> list[dict[str, str]]:
     """Build Policy-2 binary discovery messages with all user/topic data in JSON.
 
@@ -135,12 +160,13 @@ def build_binary_discovery_messages(
     this Stage, offered on the first attempt so the model does not guess infeasible ones.
     """
     locale = normalize_language(language)
-    can_ask = int(question_count) < 3
+    can_ask = int(question_count) < int(question_limit)
     options = [dict(option) for option in verified_feasible_options] if can_ask else []
     system_prompt = _build_binary_discovery_system(
         needs_initial_requirements=verified_initial_requirements is None,
         can_ask=can_ask,
         has_verified_options=bool(options),
+        question_limit=int(question_limit),
     )
     payload = {
         "responseLanguage": locale,

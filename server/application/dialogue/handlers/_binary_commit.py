@@ -704,6 +704,11 @@ async def commit_binary_step_impl(
                 ),
                 # L7: A/B slots filled from the verified deterministic menu (1-based).
                 **({"deterministicBranchIndices": list(salvaged)} if salvaged else {}),
+                **(
+                    {"singleDirectionPlan": True}
+                    if getattr(step_res, "single_direction_plan", False)
+                    else {}
+                ),
             },
             now_iso,
         )

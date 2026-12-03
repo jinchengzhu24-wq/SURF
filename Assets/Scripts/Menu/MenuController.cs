@@ -14,6 +14,7 @@ public class MenuController : MonoBehaviour
     public float tryTransitionFadeTime = 1f;
 
     private bool tryTransitioning;
+    private bool userNavigatedAway;
 
     private void Start()
     {
@@ -23,10 +24,18 @@ public class MenuController : MonoBehaviour
         {
             tryTransitionPanel.raycastTarget = false;
         }
+
+        StartCoroutine(
+            OnlineMatchRecovery.TryRecoverFromMenu(
+                this,
+                () => userNavigatedAway || tryTransitioning
+            )
+        );
     }
 
     public void StartGame()
     {
+        userNavigatedAway = true;
         LevelStudyRecorder.MarkMenuStartedFlow();
         LoadScene(creativeWorkshopSceneName, "creative workshop");
     }
@@ -43,6 +52,7 @@ public class MenuController : MonoBehaviour
             return;
         }
 
+        userNavigatedAway = true;
         tryTransitioning = true;
         LevelStudyRecorder.BeginGameRound();
 
@@ -67,6 +77,7 @@ public class MenuController : MonoBehaviour
 
     public void OpenMatchmaking()
     {
+        userNavigatedAway = true;
         LevelStudyRecorder.MarkMenuStartedFlow();
         LoadScene(matchmakingSceneName, "matchmaking");
     }

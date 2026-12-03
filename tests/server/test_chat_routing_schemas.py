@@ -1214,3 +1214,22 @@ def test_real_split_schemas_normalize_cleanly_for_all_modes() -> None:
         assert "title" not in compact
         for prop_schema in compact["properties"].values():
             assert "title" not in prop_schema
+
+
+def test_level_plan_trims_overlong_internal_notes_instead_of_failing() -> None:
+    """A 200-char designNote used to discard the whole blueprint (MODEL_SCHEMA_INVALID)."""
+    import json
+
+    from server.llm._schemas_tasks import LevelPlanPayload
+    from tests.conftest import make_level_plan_json
+
+    long_note = "Compact goal room with two corridors " * 6
+    raw = json.loads(make_level_plan_json(design_note=long_note))
+    raw["style"] = "open medium workshop with linked pushes and short routes " * 2
+    plan = LevelPlanPayload.model_validate(raw)
+    assert len(plan.design_note) <= 160
+    assert plan.design_note.endswith("…")
+    assert plan.design_note.startswith("Compact goal room")
+    assert len(plan.style) <= 80
+    short = LevelPlanPayload.model_validate(json.loads(make_level_plan_json()))
+    assert short.design_note == "Base two-box route."

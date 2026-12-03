@@ -392,6 +392,12 @@ def find_internal_player_terms(text: str | None) -> list[str]:
     return list(dict.fromkeys(term.strip() for term in found if term.strip()))
 
 
+def find_applied_edit_claims(text: str | None) -> list[str]:
+    """Return wording that claims a map edit was already applied (e.g. '已经移除了')."""
+    found = gp.APPLIED_EDIT_CLAIM_RE.findall(str(text or ""))
+    return list(dict.fromkeys(term.strip() for term in found if term.strip()))
+
+
 def route_exists(
     grid_or_rows: Grid | Sequence[str],
     start: tuple[int, int],

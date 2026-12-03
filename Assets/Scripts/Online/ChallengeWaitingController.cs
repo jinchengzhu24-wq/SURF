@@ -29,8 +29,12 @@ public class ChallengeWaitingController : MonoBehaviour
         WireUi();
         OnlineSceneUi.ConfigureRaycastTargets();
 
+        bool alreadySubmitted = OnlineMatchContext.RoomState
+            ?.FindPlayer(OnlineMatchContext.PlayerNumber)
+            ?.challengeSubmitted == true;
+
         if (!OnlineMatchContext.HasMatch
-            || !OnlineMatchContext.HasPendingChallenge)
+            || (!OnlineMatchContext.HasPendingChallenge && !alreadySubmitted))
         {
             SetStatus("NO ACTIVE CHALLENGE WAS FOUND.");
             SetText(ownLevelStatusText, "NO ACTIVE LEVEL");
@@ -49,6 +53,11 @@ public class ChallengeWaitingController : MonoBehaviour
         SetText(roomCodeText, "ROOM " + OnlineMatchContext.RoomCode);
         SetText(playButtonText, "PLAY PARTNER'S LEVEL");
         SetPlayEnabled(false);
+        OnlineMatchRecovery.SaveChallengeWaitingState();
+        if (alreadySubmitted)
+        {
+            UpdateFromState(OnlineMatchContext.RoomState);
+        }
         StartCoroutine(SynchronizeChallenge());
     }
 
@@ -148,6 +157,7 @@ public class ChallengeWaitingController : MonoBehaviour
         if (succeeded)
         {
             OnlineMatchContext.ClearPendingChallenge();
+            OnlineMatchRecovery.SaveChallengeWaitingState();
         }
     }
 
@@ -182,6 +192,7 @@ public class ChallengeWaitingController : MonoBehaviour
 
         if (state.status == "cancelled")
         {
+            OnlineMatchRecovery.Clear();
             SetText(partnerLevelStatusText, "PARTNER LEFT");
             SetStatus("YOUR OPPONENT LEFT. THIS MATCH WAS CANCELLED.");
             SetPlayEnabled(false);
@@ -218,6 +229,7 @@ public class ChallengeWaitingController : MonoBehaviour
 
         transitioning = true;
         SetPlayEnabled(false);
+        OnlineMatchRecovery.Clear();
         SceneManager.LoadScene(OnlineLevelSceneName);
     }
 

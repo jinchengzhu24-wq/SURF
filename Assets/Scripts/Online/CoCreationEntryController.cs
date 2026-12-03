@@ -132,9 +132,15 @@ public sealed class CoCreationEntryController : MonoBehaviour
                 ApplyFailure("The existing co-creation session could not be resumed.");
                 return;
             }
+            bool autoOpenLab = CoCreationDraftContext.ConsumeAutoOpenLabPending();
             SetButtonState(true, "RETURN TO CO-CREATION LAB");
             SetStatus("Draft preview is synchronized. Continue in the existing lab tab.", ReadyStatusColor);
+            OnlineMatchRecovery.SaveCoCreationState(labWasOpen: autoOpenLab);
             RestartSessionCompletionTracking();
+            if (autoOpenLab)
+            {
+                OpenCoCreationLab();
+            }
             return;
         }
 
@@ -191,6 +197,7 @@ public sealed class CoCreationEntryController : MonoBehaviour
 #else
         Application.OpenURL(launchUrl);
 #endif
+        OnlineMatchRecovery.SaveCoCreationState(labWasOpen: true);
         SetStatus(
             "Co-creation lab opened. Unity is waiting for final confirmation and intention.",
             ReadyStatusColor
@@ -306,6 +313,7 @@ public sealed class CoCreationEntryController : MonoBehaviour
                 response.sessionId,
                 response.integrationToken
             );
+            OnlineMatchRecovery.SaveCoCreationState(labWasOpen: false);
             CoCreationPlayBootstrap.RefreshBrowserBridgeReady();
 #if UNITY_WEBGL && !UNITY_EDITOR
             SokobanSetDraftRegenerationBridgeSession(
@@ -561,6 +569,7 @@ public sealed class CoCreationEntryController : MonoBehaviour
         if (succeeded)
         {
             CoCreationDraftContext.AcceptRegenerationResult();
+            OnlineMatchRecovery.SaveCoCreationState(labWasOpen: true);
         }
         NotifyBrowserRegenerationReturn(requestId, succeeded ? "completed" : "failed");
         CoCreationDraftContext.ClearRegeneration();
@@ -612,6 +621,7 @@ public sealed class CoCreationEntryController : MonoBehaviour
                 if (completed)
                 {
                     CoCreationDraftContext.AcceptRegenerationResult();
+                    OnlineMatchRecovery.SaveCoCreationState(labWasOpen: true);
                 }
                 NotifyBrowserRegenerationReturn(requestId, completed ? "completed" : "failed");
                 CoCreationDraftContext.ClearRegeneration();
@@ -735,6 +745,7 @@ public sealed class CoCreationEntryController : MonoBehaviour
             CoCreationDraftContext.InitialDraftMethod
         );
         CoCreationDraftContext.Clear();
+        OnlineMatchRecovery.SaveChallengeWaitingState();
         SceneManager.LoadScene(waitingSceneName);
     }
 

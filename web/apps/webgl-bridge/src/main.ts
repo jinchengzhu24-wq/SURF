@@ -1,6 +1,7 @@
 import { createCoCreationHost } from "./cocreation-host";
 import { createDashboardGate } from "./dashboard-gate";
 import { createLobbyOverlay } from "./lobby-overlay";
+import { createOnlineMatchRecovery } from "./recovery";
 import { createBridgeRouter } from "./router";
 import { createInitialBridgeState } from "./state";
 import { createUnityMessenger, registerUnityExports } from "./unity-exports";
@@ -174,18 +175,22 @@ export function bootstrapWebGLBridge(
     doc,
   });
 
+  const recovery = createOnlineMatchRecovery({ win });
+
   const unregisterExports = registerUnityExports({
     win,
     state,
     host,
     lobbyOverlay,
     dashboardGate,
+    recovery,
     isAllowedOrigin: router.isAllowedOrigin,
     showErrorBanner: (message) => shell.showBanner(message, "error"),
   });
 
   return () => {
     unregisterExports();
+    recovery.destroy();
     dashboardGate.destroy();
     lobbyOverlay.destroy();
     router.destroy();

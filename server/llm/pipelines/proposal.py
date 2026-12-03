@@ -266,6 +266,68 @@ def _minimum_pushes_or_none(rows: Sequence[str], *, deadline: float, clock: Cloc
         return None
 
 
+_SEARCHABLE_GOAL_METRICS = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
+
+
+def _searchable_goal_properties(record: Mapping[str, Any] | None) -> frozenset[str]:
+    return frozenset(
+        str(item["property"])
+        for item in (record or {}).get("requirements") or ()
+        if isinstance(item, Mapping)
+        and item.get("property") in _SEARCHABLE_GOAL_METRICS
+        and item.get("relation") in {"increase", "decrease"}
+        and item.get("strength") == "goal"
+    )
+
+
+def _meets_goal_properties(
+    outcomes: Sequence[Mapping[str, Any]], properties: frozenset[str]
+) -> bool:
+    return all(
+        any(
+            outcome.get("property") == prop and outcome.get("status") == "fulfilled"
+            for outcome in outcomes
+        )
+        for prop in properties
+    )
+
+
+def _with_requirement_metric_goals(
+    strategies: Sequence[Mapping[str, Any]] | None,
+    record: Mapping[str, Any] | None,
+) -> list[dict[str, Any]] | None:
+    """Carry metric goals from the requirement record into precompiled strategies.
+
+    Policy-2 (binary) strategies always arrive with empty metricGoals, so a verified
+    "fewer steps" goal was checked but never searched for: 83 of 84 single-direction plans
+    on generated maps came back with the same solution length. The beam search treats
+    strategy metricGoals as hard filters, which is what an explicit easier/shorter goal asks.
+    """
+    if not strategies:
+        return None if strategies is None else []
+    directions = {
+        str(item["property"]): str(item["relation"])
+        for item in (record or {}).get("requirements") or ()
+        if isinstance(item, Mapping)
+        and str(item.get("property")) in _searchable_goal_properties(record)
+    }
+    goals = [{"metric": metric, "direction": direction} for metric, direction in directions.items()]
+    if not goals:
+        return [dict(item) for item in strategies]
+    merged: list[dict[str, Any]] = []
+    for item in strategies:
+        strategy = dict(item)
+        existing = list(strategy.get("metricGoals") or ())
+        seen = {goal.get("metric") for goal in existing if isinstance(goal, Mapping)}
+        for goal in goals:
+            if goal["metric"] not in seen and len(existing) < 3:
+                existing.append(goal)
+                seen.add(goal["metric"])
+        strategy["metricGoals"] = existing
+        merged.append(strategy)
+    return merged
+
+
 class ProposalPipeline:
     """Native-async proposal generation with lazy min-push solving and beam-search fallback."""
 
@@ -495,7 +557,9 @@ class ProposalPipeline:
                 grid_or_rows=base_grid,
                 authorized_brief=authorized_brief,
                 requirements=resolved_record,
-                precompiled_strategies=precompiled_strategies,
+                precompiled_strategies=_with_requirement_metric_goals(
+                    precompiled_strategies, resolved_record
+                ),
                 language=locale,
                 design_context=design_context,
                 preserved_components=preserved_components,
@@ -648,6 +712,19 @@ class ProposalPipeline:
             # Fall back to the deterministic search below, but keep the spent attempts visible.
             attempts_total += exc.attempts_used
             failures.extend(exc.attempt_failures)
+
+        goal_properties = _searchable_goal_properties(resolved_record)
+        if goal_properties:
+            # A model candidate that passes validation can still leave an explicit
+            # fewer-steps goal merely "deferred"; only keep ones that meet it and otherwise
+            # let the beam search (which enforces metricGoals) find one.
+            verified = [
+                item
+                for item in verified
+                if _meets_goal_properties(
+                    outcomes_by_fp.get(item[0].fingerprint(), []), goal_properties
+                )
+            ]
 
         if verified:
             return select_best_llm_candidate(

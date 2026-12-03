@@ -286,6 +286,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         ),
         "zh-CN": "切换次数来自已核对的一条求解路线，不能据此断言所有解法都必须这样切换。",
     },
+    "requirements.measured": {
+        "en": "{label} {before} → {after}",
+        "zh-CN": "{label} {before} → {after}",
+    },
+    "requirements.measured_count": {
+        "en": "{label} {delta:+d} tiles",
+        "zh-CN": "{label} {delta:+d} 格",
+    },
+    "requirements.metric.water_count": {"en": "water", "zh-CN": "水域"},
+    "requirements.metric.wall_count": {"en": "walls", "zh-CN": "墙体"},
+    "requirements.metric.solution_steps": {"en": "minimum moves", "zh-CN": "最少步数"},
+    "requirements.metric.pushes": {"en": "box pushes", "zh-CN": "推箱次数"},
     "requirements.tradeoff.locked": {
         "en": "Rechecked fixed requirements: {items}.",
         "zh-CN": "以下固定要求已经复验：{items}。",

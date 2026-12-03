@@ -1996,20 +1996,28 @@
     flex-direction: column;
   }
 
+  /* The hint sits beside the button so it never changes the header height: a hint that
+     appeared below the button pushed the map down mid-edit and the next clicks landed on
+     the wrong cells. */
   .play-control {
+    display: flex;
     min-width: 0;
     max-width: 60%;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 8px;
     text-align: right;
   }
 
   .play-control .play-button {
     min-height: 38px;
+    flex: 0 0 auto;
     font-size: 12px;
   }
 
   .play-control .control-hint {
-    max-width: 250px;
-    margin: 6px 0 0 auto;
+    max-width: 200px;
+    margin: 0;
     color: #ffe8c9;
     font-size: 11px;
     line-height: 1.45;

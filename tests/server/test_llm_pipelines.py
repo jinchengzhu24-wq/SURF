@@ -187,6 +187,45 @@ async def test_chat_pipeline_stage_opening_and_ordinary_structured_json() -> Non
     assert reply.guidance["coordinateLinks"][0]["to"] == {"row": 3, "column": 8}
 
 
+
+async def test_tentative_intent_card_with_internal_wording_is_dropped() -> None:
+    """"用户意图：…" must not reach the player; the verified reply body is still delivered."""
+    claim = {
+        "normalizedMeaning": "Keep upper lane uncluttered",
+        "subjectType": "route",
+        "subjectText": "upper lane",
+        "attributeType": "clarity",
+        "attributeText": "uncluttered",
+        "direction": "increase",
+        "degree": "neutral",
+        "aspect": "gameplay",
+        "scopeType": "stage",
+        "scopeText": "stage",
+        "evidenceSpan": "keep the top open",
+    }
+    transport = FakeAsyncTransport(
+        [
+            _chat_payload(
+                "Pushing B1 toward T1 keeps the upper corridor clear.",
+                intent_decision={
+                    "classification": "candidate",
+                    "claims": [claim],
+                    "cardText": "The user wants the upper lane to stay open.",
+                },
+                intent_confidence="medium",
+            )
+        ]
+    )
+    pipeline = ChatPipeline(transport, model="kimi-k2.6", clock=FakeClock())
+    reply = await pipeline.generate_chat_reply(
+        conversation=[{"role": "user", "content": "I want to keep the top open."}],
+        grid_or_rows=parse_grid(SAMPLE_ROWS),
+        language="en",
+    )
+    assert reply.assistant_message.startswith("Pushing B1 toward T1")
+    assert reply.guidance["intentHypothesis"] is None
+
+
 async def test_chat_pipeline_stage_opening_snapshot_fallback_and_ordinary_no_fallback() -> None:
     clock = FakeClock()
     grid = parse_grid(SAMPLE_ROWS)
@@ -1706,3 +1745,92 @@ async def test_proposal_pipeline_reports_every_failed_attempt_across_stages() ->
         ("map_operations", 1, "UPSTREAM_TIMEOUT"),
         ("map_operations", 2, "UPSTREAM_TIMEOUT"),
     ]
+
+
+async def test_chat_prompts_strip_searched_states_and_instruct_natural_labels() -> None:
+    """L18: stage_opening and ordinary_chat omit searchedStates without adding hard retries."""
+    from server.llm.prompts.chat import build_chat_messages, build_stage_opening_messages
+
+    snapshot = {"rows": list(SAMPLE_ROWS)}
+    solver_metrics = {
+        "solvable": True,
+        "solutionSteps": 12,
+        "solutionPushes": 4,
+        "searchedStates": 3593,
+    }
+    opening_msgs = build_stage_opening_messages(
+        stage_snapshot=snapshot,
+        language="zh-CN",
+        stage_number=1,
+        solver_metrics=solver_metrics,
+    )
+    opening_payload = json.loads(opening_msgs[1]["content"])
+    assert opening_payload["solverMetrics"] == {
+        "solvable": True,
+        "solutionSteps": 12,
+        "solutionPushes": 4,
+    }
+    assert "searchedStates" not in opening_payload["solverMetrics"]
+    assert "never echo raw map encoding symbols" in opening_msgs[0]["content"]
+    assert "玩家/P、箱子 B1/B2、目标 T1/T2、水域、墙" in opening_msgs[0]["content"]
+
+    chat_msgs = build_chat_messages(
+        conversation=[{"role": "user", "content": "这关怎么改？"}],
+        stage_snapshot=snapshot,
+        language="zh-CN",
+        solver_metrics=solver_metrics,
+    )
+    chat_payload = json.loads(chat_msgs[1]["content"])
+    assert chat_payload["solverMetrics"] == {
+        "solvable": True,
+        "solutionSteps": 12,
+        "solutionPushes": 4,
+    }
+    assert "searchedStates" not in chat_payload["solverMetrics"]
+    assert "never echo raw map encoding symbols" in chat_msgs[0]["content"]
+
+    # Ensure no hard validation rejection breaks stage_opening first-attempt delivery.
+    grid = parse_grid(SAMPLE_ROWS)
+    transport = FakeAsyncTransport(
+        [
+            _opening_payload(
+                "这版地图从玩家 P 出发，先推 B1 到 T1。",
+                assessment={
+                    "solutionSummary": "可解且路线紧凑。",
+                    "difficultyOpinion": "在我看来难度适中。",
+                    "features": ["包含中心墙体与水域"],
+                    "suggestions": ["先试试把 B1 推向 T1"],
+                },
+            )
+        ]
+    )
+    pipeline = ChatPipeline(transport, model="kimi-k2.6", clock=FakeClock())
+    opening = await pipeline.generate_stage_opening(
+        grid,
+        stage_number=1,
+        language="zh-CN",
+        solver_metrics=solver_metrics,
+    )
+    assert opening.source == "llm"
+    assert opening.attempts_used == 1
+    sent_payload = json.loads(transport.calls[0]["messages"][1]["content"])
+    assert "searchedStates" not in sent_payload["solverMetrics"]
+
+
+
+def test_chat_prompts_forbid_naming_the_solver_to_the_player() -> None:
+    """Live run: ordinary chat said 'The solver reports a 28-step, 12-push solution'."""
+    from server.llm.prompts.chat import build_chat_messages, build_stage_opening_messages
+
+    snapshot = {"rows": list(SAMPLE_ROWS)}
+    chat_system = build_chat_messages(
+        conversation=[{"role": "user", "content": "Is this level too hard?"}],
+        stage_snapshot=snapshot,
+        language="en",
+    )[0]["content"]
+    opening_system = build_stage_opening_messages(stage_snapshot=snapshot, language="en")[0][
+        "content"
+    ]
+    for system in (chat_system, opening_system):
+        assert "never name the solver or any tool" in system
+        assert "the shortest solution takes" in system

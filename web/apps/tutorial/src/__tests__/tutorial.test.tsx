@@ -35,6 +35,8 @@ describe("@sokoban/tutorial 5-station player guide", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "English" })[0]);
     expect(screen.getByText(/Sokoban Co-Create & Swap: 5-Step Guide/)).toBeTruthy();
     expect(screen.getByText("Cast & Keys")).toBeTruthy();
+    expect(screen.getByText(/WASD or Arrow keys ↑ ↓ ← → · R restart · BACK TO LAB \/ Esc exit/)).toBeTruthy();
+    expect(screen.getByText(/WASD or Arrow keys ↑ ↓ ← → · R instant restart/)).toBeTruthy();
 
     const enText = container.textContent || "";
     for (const pat of FORBIDDEN_ACADEMIC_PATTERNS) {
@@ -49,8 +51,8 @@ describe("@sokoban/tutorial 5-station player guide", () => {
     expect(screen.getByText("小青蛙 · 30秒拆对手关")).toBeTruthy();
     expect(screen.getByText(/可选技巧：试玩自己关卡随时用小狐狸/)).toBeTruthy();
     expect(screen.getByText(/必经规则：进入对手关卡拿到控制权后立刻开启 30 秒倒数/)).toBeTruthy();
-    expect(screen.getByText(/W \/ A \/ S \/ D 移动/)).toBeTruthy();
-    expect(screen.getByText(/方向键 ↑ ↓ ← → 移动/)).toBeTruthy();
+    expect(screen.getByText(/WASD 或方向键 ↑ ↓ ← → 移动 · R 重开 · 点 BACK TO LAB \/ 按 Esc 返回/)).toBeTruthy();
+    expect(screen.getByText(/WASD 或方向键 ↑ ↓ ← → 移动 · R 极速重开/)).toBeTruthy();
     expect(screen.getByText("箱子 B1/B2")).toBeTruthy();
     expect(screen.getByText("共创工作台")).toBeTruthy();
     expect(screen.getByText("挑战对手关")).toBeTruthy();

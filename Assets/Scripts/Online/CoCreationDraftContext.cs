@@ -12,6 +12,7 @@ public static class CoCreationDraftContext
     public static bool RegenerationResultReady { get; private set; }
     private static LevelDesignPlan savedLevelDesignPlan;
     private static string[] regeneratedRows;
+    private static bool autoOpenLabPending;
 
     public static bool HasSavedLevelDesignPlan => savedLevelDesignPlan != null;
     public static string[] RegeneratedRows => regeneratedRows == null
@@ -54,7 +55,42 @@ public static class CoCreationDraftContext
         SessionId = "";
         IntegrationToken = "";
         savedLevelDesignPlan = levelDesignPlan == null ? null : levelDesignPlan.Copy();
+        autoOpenLabPending = false;
         ClearRegeneration();
+    }
+
+    public static void RestoreSession(
+        string[] rows,
+        string initialDraftMethod,
+        string sessionId,
+        string integrationToken,
+        LevelDesignPlan levelDesignPlan = null,
+        bool autoOpenLab = false)
+    {
+        if (rows == null || rows.Length != 10)
+        {
+            throw new ArgumentException("A complete 10-row draft is required.");
+        }
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(integrationToken))
+        {
+            throw new ArgumentException("A session ID and integration token are required.");
+        }
+
+        Rows = CloneRows(rows);
+        InitialDraftMethod = initialDraftMethod ?? "";
+        CreationKey = "unity_recovered_" + sessionId.Trim();
+        SessionId = sessionId.Trim();
+        IntegrationToken = integrationToken.Trim();
+        savedLevelDesignPlan = levelDesignPlan == null ? null : levelDesignPlan.Copy();
+        autoOpenLabPending = autoOpenLab;
+        ClearRegeneration();
+    }
+
+    public static bool ConsumeAutoOpenLabPending()
+    {
+        bool pending = autoOpenLabPending;
+        autoOpenLabPending = false;
+        return pending;
     }
 
     public static LevelDesignPlan GetSavedLevelDesignPlan()
@@ -133,6 +169,7 @@ public static class CoCreationDraftContext
         SessionId = "";
         IntegrationToken = "";
         savedLevelDesignPlan = null;
+        autoOpenLabPending = false;
         ClearRegeneration();
     }
 

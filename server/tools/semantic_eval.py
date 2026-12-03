@@ -53,7 +53,9 @@ EXPECTATION_KEYS = {
     "editScopeForbidden",
     "focusEntitiesAll",
     "preserveEmpty",
+    "routeTarget",
 }
+ROUTE_TARGETS = {"ordinary", "binary_discovery"}
 
 
 def suite_hash(suite: dict[str, Any]) -> str:
@@ -88,6 +90,12 @@ def load_suite(path: Path = DEFAULT_SUITE) -> dict[str, Any]:
         inputs = case.get("input") or {}
         if inputs.get("stage") not in stages or set(inputs) - INPUT_KEYS:
             raise ValueError(f"Invalid input in {cid}.")
+        expected = case.get("expected") or {}
+        if set(expected) - EXPECTATION_KEYS:
+            raise ValueError(f"Unknown expectation keys in {cid}.")
+        route = expected.get("routeTarget")
+        if route is not None and route not in ROUTE_TARGETS:
+            raise ValueError(f"Invalid routeTarget expectation in {cid}.")
     return suite
 
 
@@ -106,6 +114,8 @@ def check_result(case: dict[str, Any], result: Any) -> list[str]:
         failures.append("missing_acceptable_act")
     if acts.intersection(expected.get("actsForbidden") or []):
         failures.append("unexpected_act")
+    if expected.get("routeTarget") and payload.route_target != expected["routeTarget"]:
+        failures.append("unexpected_route_target")
 
     components = {c.component for c in payload.changes}
     if not set(expected.get("elementsAll") or []).issubset(components):

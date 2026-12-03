@@ -321,10 +321,21 @@ def parse_binary_branch(branch: Any, position: int) -> dict[str, Any]:
     return parsed
 
 
+DEFAULT_BINARY_QUESTION_LIMIT = 3
+
+
 def parse_binary_step(
-    value: Any, question_count: int, *, screened_branches: bool = False
+    value: Any,
+    question_count: int,
+    *,
+    screened_branches: bool = False,
+    question_limit: int = DEFAULT_BINARY_QUESTION_LIMIT,
 ) -> dict[str, Any]:
     """Validate a binary discovery step.
+
+    ``question_limit`` is the topic's question cap: 3 by default, 1 once the player's verified
+    goal is an easier/shorter level (the first answer already picked a verified shortening
+    direction).
 
     With ``screened_branches=True`` an ``ask`` step's branches are left as given: the caller
     validates each one with `parse_binary_branch` and judges count and distinctness itself, so
@@ -471,13 +482,13 @@ def parse_binary_step(
             "envelope",
             detail=f"action='ask' requires {', '.join(populated)} to be empty [].",
         )
-    if question_count >= 3:
+    if question_count >= question_limit:
         raise BinaryError(
             "BINARY_QUESTION_LIMIT",
             "action",
             detail=(
-                f"action='ask' is forbidden when questionCount={question_count} >= 3; "
-                "use action='plan' or action='blocked'."
+                f"action='ask' is forbidden when questionCount={question_count} >= "
+                f"{question_limit}; use action='plan' or action='blocked'."
             ),
         )
     if not data["question"]:

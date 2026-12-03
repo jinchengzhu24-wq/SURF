@@ -722,7 +722,7 @@
                 {
                   "entryId": "llm:0000002b20264000800000000000002b",
                   "kind": "llm_message",
-                  "text": "Verified in this candidate: Remove an obstacle in the center.",
+                  "text": "Verified in this candidate: walls -2 tiles.",
                   "label": "LLM",
                   "occurredAt": "2026-11-27T08:02:42Z",
                   "language": "en"
@@ -804,7 +804,7 @@
                 {
                   "entryId": "llm:00000032202640008000000000000032",
                   "kind": "llm_message",
-                  "text": "Verified in this candidate: Remove the central water tile instead.",
+                  "text": "Verified in this candidate: water -1 tiles.",
                   "label": "LLM",
                   "occurredAt": "2026-11-27T08:03:12Z",
                   "language": "en"
@@ -1311,7 +1311,7 @@
                 {
                   "entryId": "llm:00000049202640008000000000000049",
                   "kind": "llm_message",
-                  "text": "Verified in this candidate: Remove an obstacle in the center.",
+                  "text": "Verified in this candidate: walls -1 tiles.",
                   "label": "LLM",
                   "occurredAt": "2026-11-27T08:25:37Z",
                   "language": "en"

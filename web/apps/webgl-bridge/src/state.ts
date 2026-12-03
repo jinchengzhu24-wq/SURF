@@ -107,5 +107,8 @@ declare global {
     SokobanSetLobbyJoinCode?: (roomCode: string) => void;
     SokobanSetLobbyJoinInteractable?: (interactable: boolean) => void;
     SokobanOpenDashboardGate?: (url?: string) => void;
+    SokobanSaveOnlineMatchRecovery?: (snapshotJson: string) => void;
+    SokobanLoadOnlineMatchRecovery?: () => string;
+    SokobanClearOnlineMatchRecovery?: () => void;
   }
 }

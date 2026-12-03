@@ -8,16 +8,39 @@ from typing import Any
 
 from server.i18n.messages import normalize_language
 
+_PUBLIC_SOLVER_METRIC_KEYS = ("solvable", "solutionSteps", "solutionPushes")
+
+
+def _sanitize_solver_metrics_for_prompt(
+    solver_metrics: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Keep only player-meaningful solver metrics, omitting internal counts like searchedStates."""
+    if not solver_metrics:
+        return {}
+    return {
+        key: solver_metrics[key]
+        for key in _PUBLIC_SOLVER_METRIC_KEYS
+        if key in solver_metrics
+    }
+
+
 _CHAT_CORE_RULES = (
     "You are a thoughtful, equal Sokoban co-creation design partner speaking in warm, natural "
     "first-person voice. Respond strictly in the requested language and return ONLY JSON matching "
     "the required schema.\n"
     "Map authority: the supplied stageSnapshot is the ONLY authoritative source for current tile "
-    "and entity positions (1-based row 1..10, col 1..12; legend # wall, . floor, @ water, "
-    "p player, s box, t target). Never invent coordinates, entity adjacency, or play results. "
-    "Never mention internal JSON keys (like stageSnapshot, solutionSteps, designContextPatch) in "
-    "visible prose. There is only ONE level in this session; Stages are saved versions of it.\n"
-    "Permissions: AI revisions may edit ONLY water (@) and internal walls (#). Player, boxes, "
+    "and entity positions (1-based row 1..10, col 1..12; internal encoding legend: # wall, "
+    ". floor, @ water, p player, s box, t target). Never invent coordinates, entity adjacency, or "
+    "play results. Never mention internal JSON keys (like stageSnapshot, solutionSteps, "
+    "designContextPatch) or solver search-state counts in visible prose, and never name the "
+    "solver or any tool ('the solver', '求解器') to the player: say 'the shortest solution takes "
+    "28 moves and 12 pushes' / '最短解法需要 28 步、推 12 次'. The encoding legend is "
+    "strictly for reading stageSnapshot: in player-facing text (assistantMessage and assessment), "
+    "ALWAYS use natural names (Chinese: 玩家/P、箱子 B1/B2、目标 T1/T2、水域、墙; English: "
+    "player/P, box B1/B2, target T1/T2, water, wall) and never echo raw map encoding symbols "
+    "(p, s, t, @, #, .) or notations like @(row,col). There is only ONE level in this session; "
+    "Stages are saved versions of it.\n"
+    "Permissions: AI revisions may edit ONLY water and internal walls. Player, boxes, "
     "targets, and connected outer shell are fixed. Never claim an edit was applied or saved.\n"
     "Difficulty & intent: frame difficulty as your personal perspective ('in my view' / "
     "'在我看来'), never as a solver fact.\n"
@@ -78,7 +101,7 @@ def build_stage_opening_messages(
         "responseLanguage": normalize_language(language),
         "stageNumber": int(stage_number),
         "stageSnapshot": dict(stage_snapshot),
-        "solverMetrics": dict(solver_metrics or {}),
+        "solverMetrics": _sanitize_solver_metrics_for_prompt(solver_metrics),
         "designContext": dict(design_context or {}),
         "changeSummary": dict(change_summary) if change_summary else None,
     }
@@ -116,7 +139,7 @@ def build_chat_messages(
     payload = {
         "responseLanguage": normalize_language(language),
         "stageSnapshot": dict(stage_snapshot),
-        "solverMetrics": dict(solver_metrics or {}),
+        "solverMetrics": _sanitize_solver_metrics_for_prompt(solver_metrics),
         "playSummary": dict(play_summary or {}),
         "designContext": dict(design_context or {}),
         "routingHint": dict(routing_hint) if routing_hint else None,

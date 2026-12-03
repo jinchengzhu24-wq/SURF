@@ -90,6 +90,51 @@ class StudyRepository:
             assert row is not None
             return row_to_study_record(row), False
 
+    def has_submitted_survey(
+        self,
+        *,
+        survey_id: str,
+        study_session_id: str | None = None,
+        match_id: str | None = None,
+        participant_code: str | None = None,
+    ) -> bool:
+        """Return whether a non-standalone survey submission exists matching the lookup key."""
+        clauses = [
+            "record_type = 'survey'",
+            "json_extract(payload_json, '$.surveyId') = ?",
+            (
+                "LOWER(TRIM(COALESCE(json_extract(payload_json, '$.entrySource'), ''))) "
+                "!= 'standalone'"
+            ),
+        ]
+        params: list[Any] = [survey_id]
+
+        if study_session_id is not None:
+            clauses.append(
+                "(json_extract(payload_json, '$.studySessionId') = ? "
+                "OR json_extract(payload_json, '$.sessionId') = ?)"
+            )
+            params.extend([study_session_id, study_session_id])
+            if match_id is not None:
+                clauses.append(
+                    "(match_id = ? OR json_extract(payload_json, '$.matchId') = ?)"
+                )
+                params.extend([match_id, match_id])
+        elif participant_code is not None:
+            clauses.append(
+                "(LOWER(TRIM(COALESCE(participant_id, ''))) = LOWER(?) "
+                "OR LOWER(TRIM(COALESCE(json_extract(payload_json, '$.participantId'), ''))) "
+                "= LOWER(?))"
+            )
+            params.extend([participant_code, participant_code])
+        else:
+            raise ValueError("study_session_id or participant_code is required")
+
+        sql = f"SELECT 1 FROM study_records WHERE {' AND '.join(clauses)} LIMIT 1"
+        with self._db.read_conn() as conn:
+            row = conn.execute(sql, params).fetchone()
+            return row is not None
+
     def query_records(
         self,
         *,
