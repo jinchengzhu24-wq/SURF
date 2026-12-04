@@ -41,8 +41,10 @@ from server.domain.proposals.binary_discovery import (
     _corridor_span,
     _focus_cells,
 )
+from server.domain.proposals.difficulty import HARDER_MIN_STEP_DELTA
 from server.i18n.messages import get_message, normalize_language
 from server.llm._schemas_proposals import (
+    LongerSolutionPromisePayload,
     ReduceObstaclesPromisePayload,
     ReshapeWaterPromisePayload,
     ShorterSolutionPromisePayload,
@@ -60,7 +62,7 @@ from server.llm.grounding import (
 )
 from server.llm.prompts.binary import build_binary_discovery_messages
 
-from .proposal import format_preflight_issues, merge_revision_strategies
+from .proposal import derive_difficulty_goals, format_preflight_issues, merge_revision_strategies
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,9 @@ _MENU_BUDGET_SECONDS = 6.0
 _MENU_UPFRONT_MIN_REMAINING_SECONDS = 45.0
 _MENU_TEMPLATE_SECONDS = 1.5
 _MENU_MAX_OPTIONS = 4
+# Easier/neutral templates and the harder (longer_solution) ones are capped separately so a
+# Stage with many opening directions still offers the two route-blocking ones.
+_MENU_MAX_OPTIONS_BY_SLOT = {"other": _MENU_MAX_OPTIONS, "harder": 2}
 
 # Failure codes after which the last attempt may be completed from the verified menu.
 _SALVAGEABLE_CODES = frozenset({"BINARY_PREFLIGHT_NOT_FOUND", "BINARY_BRANCH_INVALID"})
@@ -259,6 +264,8 @@ def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
         alt_hint = "switching to 'shorter_solution' or 'reshape_water'"
     elif kind == "shorter_solution":
         alt_hint = "switching to 'reduce_obstacles' or 'reshape_water'"
+    elif kind == "longer_solution":
+        alt_hint = "switching component (internal_walls <-> water) or using a verified entry"
     else:
         alt_hint = "switching to 'reduce_obstacles' or 'shorter_solution'"
     return (
@@ -273,6 +280,7 @@ _PROMISE_PAYLOAD_BY_KIND: dict[str, type[StrictSchema]] = {
     "widen_corridor": WidenCorridorPromisePayload,
     "reshape_water": ReshapeWaterPromisePayload,
     "shorter_solution": ShorterSolutionPromisePayload,
+    "longer_solution": LongerSolutionPromisePayload,
 }
 
 
@@ -300,6 +308,9 @@ def _measured_effect(candidate_solve: SolveResult, base: SolveResult) -> dict[st
             "after": candidate_solve.solution_pushes,
         },
         "shortensSolution": candidate_solve.solution_steps < base.solution_steps,
+        "lengthensSolution": (
+            candidate_solve.solution_steps - base.solution_steps >= HARDER_MIN_STEP_DELTA
+        ),
     }
 
 
@@ -319,57 +330,83 @@ def _menu_options(
     return options
 
 
-_SHORTENING_PROPERTIES = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
-EASIER_GOAL_QUESTION_LIMIT = 1
+_DIFFICULTY_PROPERTIES = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
+DIFFICULTY_GOAL_QUESTION_LIMIT = 1
+# Kept for callers/tests written when only the easier direction existed.
+EASIER_GOAL_QUESTION_LIMIT = DIFFICULTY_GOAL_QUESTION_LIMIT
+
+DifficultyGoals = frozenset[tuple[str, str]]
 
 
-def _shortening_goal_properties(record: Mapping[str, Any] | None) -> frozenset[str]:
-    """Metric properties the verified initial requirements ask to decrease (easier/shorter)."""
+def _difficulty_goals(record: Mapping[str, Any] | None) -> DifficultyGoals:
+    """(property, relation) step/push goals of the verified initial requirements.
+
+    `decrease` is the easier/shorter wish, `increase` the harder/longer one.
+    """
     if not isinstance(record, Mapping):
         return frozenset()
     return frozenset(
-        str(item["property"])
+        (str(item["property"]), str(item["relation"]))
         for item in record.get("requirements") or ()
         if isinstance(item, Mapping)
-        and item.get("property") in _SHORTENING_PROPERTIES
-        and item.get("relation") == "decrease"
+        and item.get("property") in _DIFFICULTY_PROPERTIES
+        and item.get("relation") in {"increase", "decrease"}
         and item.get("strength") != "invariant"
     )
 
 
 def _question_limit(verified_initial_requirements: Mapping[str, Any] | None) -> int:
-    """Topic question cap: one answer suffices once the verified goal is easier/shorter.
+    """Topic question cap: one answer suffices once the verified goal is easier or harder.
 
-    The first ask of such a topic only offers branches verified to shorten the solution, so
-    after one answer a verified shortening direction exists and the next step plans it.
+    The first ask of such a topic only offers branches verified to move the solution length
+    the requested way, so after one answer such a direction exists and the next step plans it.
     """
-    if _shortening_goal_properties(verified_initial_requirements):
-        return EASIER_GOAL_QUESTION_LIMIT
+    if _difficulty_goals(verified_initial_requirements):
+        return DIFFICULTY_GOAL_QUESTION_LIMIT
     return DEFAULT_BINARY_QUESTION_LIMIT
 
 
-def _shortens_solution(
-    candidate: SolveResult, base: SolveResult, properties: frozenset[str]
+def _meets_difficulty_goals(
+    candidate: SolveResult, base: SolveResult, goals: DifficultyGoals
 ) -> bool:
-    """True when no shortening goal exists or the candidate measurably lowers that metric."""
-    if not properties:
+    """True when no step/push goal exists or the candidate moves one of them the right way."""
+    if not goals:
         return True
-    if "solutionSteps" in properties and candidate.solution_steps < base.solution_steps:
-        return True
-    return bool(
-        properties & {"solutionPushes", "minimumPushes"}
-        and candidate.solution_pushes < base.solution_pushes
-    )
+    for prop, relation in goals:
+        if prop == "solutionSteps":
+            before, after = base.solution_steps, candidate.solution_steps
+            min_increase = HARDER_MIN_STEP_DELTA
+        else:
+            before, after = base.solution_pushes, candidate.solution_pushes
+            min_increase = 1
+        if (relation == "decrease" and after < before) or (
+            relation == "increase" and after - before >= min_increase
+        ):
+            return True
+    return False
 
 
 def _goal_menu(
-    menu: Sequence[Mapping[str, Any]], base: SolveResult, properties: frozenset[str]
+    menu: Sequence[Mapping[str, Any]], base: SolveResult, goals: DifficultyGoals
 ) -> list[Mapping[str, Any]]:
     return [
         option
         for option in menu
-        if _shortens_solution(option["candidate"].solve_result, base, properties)
+        if _meets_difficulty_goals(option["candidate"].solve_result, base, goals)
     ]
+
+
+def _goal_miss_reason(goals: DifficultyGoals) -> str:
+    if any(relation == "increase" for _, relation in goals):
+        return (
+            f"does not lengthen the solution by at least {HARDER_MIN_STEP_DELTA} moves; the "
+            "designer asked for a harder/longer level, so offer directions that block the "
+            "current route (longer_solution)"
+        )
+    return (
+        "does not shorten the solution; the designer asked for an easier/shorter level, so "
+        "offer directions that open the solution route"
+    )
 
 
 def _menu_hint(menu: Sequence[Mapping[str, Any]], base: SolveResult | None = None) -> str:
@@ -555,12 +592,34 @@ class BinaryDiscoveryPipeline:
             branch_deadline: float,
         ) -> BranchPreflightCandidate:
             """Deterministically realize one branch (strategy + cumulative promises)."""
-            # Binary strategies omit metricGoals (always empty in Policy 2, see
-            # _validate_binary_strategy_dict); the revision-plan parser requires the key.
-            plan = parse_revision_plan(
-                {"strategies": [{"metricGoals": [], **_effective_strategy(branch["strategy"])}]}
-            )
             cumulative_promises = [*prior_promises, branch["promise"]]
+            # Binary strategies omit metricGoals (always empty in Policy 2, see
+            # _validate_binary_strategy_dict); the revision-plan parser requires the key. A
+            # longer_solution promise searches with a "more steps" goal so added tiles are
+            # tried on the current solution route first (off-route tiles rarely lengthen it).
+            lengthen = any(
+                promise.get("kind") == "longer_solution" for promise in cumulative_promises
+            )
+            plan = parse_revision_plan(
+                {
+                    "strategies": [
+                        {
+                            **_effective_strategy(branch["strategy"]),
+                            "metricGoals": (
+                                [
+                                    {
+                                        "metric": "solutionSteps",
+                                        "direction": "increase",
+                                        "minimumDelta": HARDER_MIN_STEP_DELTA,
+                                    }
+                                ]
+                                if lengthen
+                                else []
+                            ),
+                        }
+                    ]
+                }
+            )
             outcomes_holder: dict[str, list[dict[str, Any]]] = {}
 
             def _branch_validator(rows: list[str]) -> SolveResult:
@@ -608,9 +667,13 @@ class BinaryDiscoveryPipeline:
             menu_deadline = self.clock.monotonic() + _MENU_BUDGET_SECONDS
             if deadline is not None:
                 menu_deadline = min(menu_deadline, deadline)
+            counts = {"harder": 0, "other": 0}
             for template in fallback_branch_templates(grid.rows, locale):
-                if len(menu) >= _MENU_MAX_OPTIONS or self.clock.monotonic() >= menu_deadline:
+                if self.clock.monotonic() >= menu_deadline:
                     break
+                slot = "harder" if template["promise"]["kind"] == "longer_solution" else "other"
+                if counts[slot] >= _MENU_MAX_OPTIONS_BY_SLOT[slot]:
+                    continue
                 promise = BinaryPromise.model_validate(template["promise"]).model_dump()
                 if binary_signature(promise) in prior_sigs:
                     continue
@@ -632,6 +695,7 @@ class BinaryDiscoveryPipeline:
                 except LLMValidationError:
                     continue
                 menu.append({"branch": branch, "candidate": candidate})
+                counts[slot] += 1
             state_holder["menu"] = menu
             return menu
 
@@ -701,6 +765,12 @@ class BinaryDiscoveryPipeline:
                         "BINARY_INITIAL_REQUIREMENTS_REQUIRED",
                         "initialRequirements must be non-null until verified.",
                     )
+                # The model classifies easier/harder; the step goal is derived in code and a
+                # record contradicting the designer's words is retried (2026-12-04 incident:
+                # "make it harder" was recorded as fewer steps).
+                step["initialRequirements"] = derive_difficulty_goals(
+                    step["initialRequirements"], list(initial_designer_turns)[:1], locale
+                )
                 try:
                     normalized_req, _ = normalize_requirement_record(
                         step["initialRequirements"],
@@ -767,7 +837,7 @@ class BinaryDiscoveryPipeline:
                     )
 
             candidates: list[BranchPreflightCandidate] = []
-            shortening = _shortening_goal_properties(initial_req)
+            difficulty_goals = _difficulty_goals(initial_req)
             if step["action"] == "ask":
                 failures: list[str] = []
                 passing: list[tuple[int, Mapping[str, Any]]] = []
@@ -810,18 +880,17 @@ class BinaryDiscoveryPipeline:
                             except LLMValidationError as exc:
                                 failures.append(str(exc))
                                 continue
-                            if not _shortens_solution(
-                                candidate.solve_result, base_solve, shortening
+                            if not _meets_difficulty_goals(
+                                candidate.solve_result, base_solve, difficulty_goals
                             ):
                                 failures.append(
                                     f"Branch {idx} (promise={branch['promise']['kind']}/"
-                                    f"{branch['promise']['component']}) does not shorten the "
-                                    f"solution (steps {base_solve.solution_steps}->"
+                                    f"{branch['promise']['component']}) "
+                                    f"{_goal_miss_reason(difficulty_goals)} (steps "
+                                    f"{base_solve.solution_steps}->"
                                     f"{candidate.solve_result.solution_steps}, pushes "
                                     f"{base_solve.solution_pushes}->"
-                                    f"{candidate.solve_result.solution_pushes}); the designer "
-                                    "asked for an easier/shorter level, so offer directions "
-                                    "that open the solution route."
+                                    f"{candidate.solve_result.solution_pushes})."
                                 )
                                 continue
                             candidates.append(candidate)
@@ -844,7 +913,9 @@ class BinaryDiscoveryPipeline:
                         "initial_requirements": initial_req,
                         "valid": tuple(candidates),
                     }
-                    menu = _goal_menu(await _feasible_menu(base_solve), base_solve, shortening)
+                    menu = _goal_menu(
+                        await _feasible_menu(base_solve), base_solve, difficulty_goals
+                    )
                     state_holder["goal_menu"] = menu
                     # Server-generated reasons only (branch kind, component, search detail).
                     logger.warning(
@@ -1000,7 +1071,7 @@ class BinaryDiscoveryPipeline:
                 upfront_menu = _goal_menu(
                     await _feasible_menu(upfront_base),
                     upfront_base,
-                    _shortening_goal_properties(verified_initial_requirements),
+                    _difficulty_goals(verified_initial_requirements),
                 )
             except (SolverError, TimeoutError, ValueError):
                 upfront_menu = []

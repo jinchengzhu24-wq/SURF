@@ -48,6 +48,11 @@ from server.domain.proposals import (
     validate_requirement_record,
     validate_revision_plan_against_map,
 )
+from server.domain.proposals.difficulty import (
+    HARDER_MIN_STEP_DELTA,
+    DifficultyDirectionError,
+    apply_difficulty_direction,
+)
 from server.i18n.messages import normalize_language
 from server.llm._schemas_proposals import (
     MapOperationsPayload,
@@ -269,6 +274,24 @@ def _minimum_pushes_or_none(rows: Sequence[str], *, deadline: float, clock: Cloc
 _SEARCHABLE_GOAL_METRICS = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
 
 
+def derive_difficulty_goals(
+    raw_record: Mapping[str, Any],
+    designer_turns: Sequence[Mapping[str, Any]],
+    language: str | None,
+) -> dict[str, Any]:
+    """Strip the model's `difficultyDirection` and derive the step goal from it in code.
+
+    A record whose wording, explicit numbers or the designer's words contradict the
+    direction is a retryable validation failure (`REQUIREMENT_DIRECTION_CONFLICT`).
+    """
+    payload = dict(raw_record)
+    direction = str(payload.pop("difficultyDirection", None) or "none")
+    try:
+        return apply_difficulty_direction(payload, direction, designer_turns, language=language)
+    except DifficultyDirectionError as exc:
+        raise LLMValidationError("REQUIREMENT_DIRECTION_CONFLICT", str(exc)) from exc
+
+
 def _searchable_goal_properties(record: Mapping[str, Any] | None) -> frozenset[str]:
     return frozenset(
         str(item["property"])
@@ -292,6 +315,29 @@ def _meets_goal_properties(
     )
 
 
+def _requires_harder_steps(record: Mapping[str, Any] | None) -> bool:
+    return any(
+        isinstance(item, Mapping)
+        and item.get("property") == "solutionSteps"
+        and item.get("relation") == "increase"
+        and item.get("strength") == "goal"
+        for item in (record or {}).get("requirements") or ()
+    )
+
+
+def _meets_harder_minimum(
+    record: Mapping[str, Any] | None, baseline: SolveResult, candidate: SolveResult
+) -> bool:
+    """A harder (more steps) goal counts only with at least HARDER_MIN_STEP_DELTA more moves.
+
+    The requirement evaluation marks any increase as fulfilled; a level 27 -> 28 is not
+    delivered as "harder".
+    """
+    return not _requires_harder_steps(record) or (
+        candidate.solution_steps - baseline.solution_steps >= HARDER_MIN_STEP_DELTA
+    )
+
+
 def _with_requirement_metric_goals(
     strategies: Sequence[Mapping[str, Any]] | None,
     record: Mapping[str, Any] | None,
@@ -311,18 +357,34 @@ def _with_requirement_metric_goals(
         if isinstance(item, Mapping)
         and str(item.get("property")) in _searchable_goal_properties(record)
     }
-    goals = [{"metric": metric, "direction": direction} for metric, direction in directions.items()]
+    goals = [
+        {
+            "metric": metric,
+            "direction": direction,
+            **(
+                {"minimumDelta": HARDER_MIN_STEP_DELTA}
+                if metric == "solutionSteps" and direction == "increase"
+                else {}
+            ),
+        }
+        for metric, direction in directions.items()
+    ]
     if not goals:
         return [dict(item) for item in strategies]
+    record_metrics = {goal["metric"] for goal in goals}
     merged: list[dict[str, Any]] = []
     for item in strategies:
         strategy = dict(item)
-        existing = list(strategy.get("metricGoals") or ())
-        seen = {goal.get("metric") for goal in existing if isinstance(goal, Mapping)}
+        # The verified requirement owns the direction of its metric: a strategy goal on the
+        # same metric that points elsewhere is replaced, never searched for.
+        existing = [
+            dict(goal)
+            for goal in strategy.get("metricGoals") or ()
+            if isinstance(goal, Mapping) and goal.get("metric") not in record_metrics
+        ]
         for goal in goals:
-            if goal["metric"] not in seen and len(existing) < 3:
-                existing.append(goal)
-                seen.add(goal["metric"])
+            if len(existing) < 3:
+                existing.append(dict(goal))
         strategy["metricGoals"] = existing
         merged.append(strategy)
     return merged
@@ -375,7 +437,9 @@ class ProposalPipeline:
 
         def _validate(parsed: RequirementRecordPayload) -> RequirementRecordPayload:
             normalized_payload, _ = normalize_requirement_record(
-                parsed.model_dump(by_alias=True),
+                derive_difficulty_goals(
+                    parsed.model_dump(by_alias=True), designer_turns, language
+                ),
                 designer_turns,
                 snapshot,
                 design_context=design_context,
@@ -572,6 +636,20 @@ class ProposalPipeline:
             exc.attempt_failures = (*failures, *exc.attempt_failures)
             raise
         attempts_total += plan_attempts
+        if precompiled_strategies is None and _searchable_goal_properties(resolved_record):
+            # A model-compiled plan gets the requirement's step/push goals too, so the beam
+            # search below only accepts candidates that move them the requested way. If the
+            # merged plan does not parse, the final direction guard below still applies.
+            try:
+                plan = parse_revision_plan(
+                    {
+                        "strategies": _with_requirement_metric_goals(
+                            plan.as_dict()["strategies"], resolved_record
+                        )
+                    }
+                )
+            except ValueError:
+                pass
 
         need_pushes = requirements_mention_pushes(resolved_record, plan)
         budget = step_budget(deadline, self.clock)
@@ -724,6 +802,7 @@ class ProposalPipeline:
                 if _meets_goal_properties(
                     outcomes_by_fp.get(item[0].fingerprint(), []), goal_properties
                 )
+                and _meets_harder_minimum(resolved_record, baseline_solve, item[1])
             ]
 
         if verified:
@@ -769,6 +848,20 @@ class ProposalPipeline:
             raise
         cand_grid = parse_grid(search_res.rows)
         fp = map_fingerprint(cand_grid.rows)
+        if goal_properties and not (
+            _meets_goal_properties(outcomes_by_fp.get(fp, []), goal_properties)
+            and _meets_harder_minimum(resolved_record, baseline_solve, search_res.validation)
+        ):
+            # Last line of defence: a candidate that misses the verified step/push direction
+            # (e.g. fewer steps for a harder request) is never delivered.
+            raise ProposalSearchExhausted(
+                {
+                    **search_res.diagnostics,
+                    "failureReasons": {"metric_goal_direction_not_met": 1},
+                    "attemptsUsed": attempts_total,
+                    "attemptFailures": attempt_failure_records(failures),
+                }
+            )
         return ProposalResult(
             candidate_grid=cand_grid,
             solve_result=search_res.validation,

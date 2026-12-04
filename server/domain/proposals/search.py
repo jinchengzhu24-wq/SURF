@@ -35,6 +35,9 @@ from .plan_parser import (
     validate_revision_plan_against_map,
 )
 
+# A strategy goal to increase one of these asks for a longer/harder solution.
+_LENGTH_METRICS = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
+
 
 def _evaluate_state(
     state: SearchState,
@@ -243,7 +246,13 @@ def search_revision_plan(
             continue
 
         seen_maps = {rows}
-        primitives = _generate_primitives(rows, strategy, baseline, preserved_components)
+        lengthen = any(
+            goal.direction == "increase" and goal.metric in _LENGTH_METRICS
+            for goal in strategy.metric_goals
+        )
+        primitives = _generate_primitives(
+            rows, strategy, baseline, preserved_components, lengthen=lengthen
+        )
         candidate_primitives: list[Primitive] = []
         seen_keys: set[tuple[str, tuple[tuple[int, int, str, str], ...]]] = set()
         for item in primitives:
@@ -260,7 +269,8 @@ def search_revision_plan(
                 s
                 for p in candidate_primitives
                 if (s := _state_from_primitives(rows, (p,), strategy.edit_budget)) is not None
-            ]
+            ],
+            lengthen=lengthen,
         )
 
         for depth in range(1, max_depth + 1):
@@ -312,7 +322,7 @@ def search_revision_plan(
                 or len(verified) >= maximum_valid_candidates
             ):
                 break
-            beam = _select_beam(next_states)
+            beam = _select_beam(next_states, lengthen=lengthen)
         if (
             diagnostics["constructedCandidates"] >= MAX_CONSTRUCTED_CANDIDATES
             or diagnostics["deadlineReached"]

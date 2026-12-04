@@ -13,14 +13,17 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
 from server.i18n.messages import format_protected_refusal, get_message
 
+from .difficulty import HARDER_MIN_STEP_DELTA
 from .models import _WALKABLE_TILES, EDITABLE_OPERATORS, BinaryError
 from .plan_parser import parse_revision_plan
 
 BINARY_POLICY_VERSION = 2
 BINARY_PROMISE_VERSION = 1
 BINARY_KINDS: frozenset[str] = frozenset(
-    {"reduce_obstacles", "widen_corridor", "shorter_solution", "reshape_water"}
+    {"reduce_obstacles", "widen_corridor", "shorter_solution", "reshape_water", "longer_solution"}
 )
+# Promise kinds whose check compares the verified minimum moves (before -> after).
+METRIC_PROMISE_KINDS: frozenset[str] = frozenset({"shorter_solution", "longer_solution"})
 BINARY_ACTIVE_STATUSES: frozenset[str] = frozenset(
     {"clarifying", "planning", "retry_pending", "revision_needed"}
 )
@@ -40,7 +43,13 @@ class CorridorSpec(BaseModel):
 
 
 class BinaryPromise(BaseModel):
-    kind: Literal["reduce_obstacles", "widen_corridor", "shorter_solution", "reshape_water"]
+    kind: Literal[
+        "reduce_obstacles",
+        "widen_corridor",
+        "shorter_solution",
+        "reshape_water",
+        "longer_solution",
+    ]
     component: Literal["water", "internal_walls", "obstacles"]
     focus: FocusModel | None = None
     corridor: CorridorSpec | None = None
@@ -606,7 +615,7 @@ def check_promises(
                     "BINARY_METRIC_UNVERIFIED",
                     "promise",
                     detail=(
-                        "shorter_solution promise requires baseline and candidate solver metrics."
+                        f"{kind} promise requires baseline and candidate solver metrics."
                     ),
                 )
             before = (
@@ -624,11 +633,15 @@ def check_promises(
                     "BINARY_METRIC_UNVERIFIED",
                     "promise",
                     detail=(
-                        "shorter_solution promise requires integer solutionSteps "
+                        f"{kind} promise requires integer solutionSteps "
                         f"(got before={before!r}, after={after!r})."
                     ),
                 )
-            passed = after < before
+            passed = (
+                after - before >= HARDER_MIN_STEP_DELTA
+                if kind == "longer_solution"
+                else after < before
+            )
         outcomes.append({"kind": kind, "passed": bool(passed), "before": before, "after": after})
 
     failed = [item for item in outcomes if not item["passed"]]
@@ -715,6 +728,30 @@ def fallback_branch_templates(
             },
             "promise": {"kind": "shorter_solution", "component": "obstacles", "focus": None},
         },
+        # Harder: one added tile that blocks the current solution route (the search tries
+        # cells on that route first when the promise asks for a longer solution).
+        {
+            "label": get_message("binary.fallback.longer_walls", language),
+            "strategy": {
+                "effect": "narrow_route",
+                "focus": None,
+                "operators": ["add_wall"],
+                "preserve": ["water"],
+                "editBudget": 2,
+            },
+            "promise": {"kind": "longer_solution", "component": "internal_walls", "focus": None},
+        },
+        {
+            "label": get_message("binary.fallback.longer_water", language),
+            "strategy": {
+                "effect": "narrow_route",
+                "focus": None,
+                "operators": ["add_water"],
+                "preserve": ["walls"],
+                "editBudget": 2,
+            },
+            "promise": {"kind": "longer_solution", "component": "water", "focus": None},
+        },
     ]
     for row, col, axis in corridor_candidates(rows):
         templates.append(
@@ -758,6 +795,8 @@ def compile_choice_requirements_deterministic(
             req_property, req_relation = "count", "decrease"
         elif kind == "shorter_solution":
             req_component, req_property, req_relation = "gameplay", "solutionSteps", "decrease"
+        elif kind == "longer_solution":
+            req_component, req_property, req_relation = "gameplay", "solutionSteps", "increase"
         else:
             req_component, req_property, req_relation = "water", "positions", "relocate"
         compiled.append(

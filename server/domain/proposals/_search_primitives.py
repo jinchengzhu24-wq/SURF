@@ -71,7 +71,16 @@ def _generate_primitives(
     strategy: RevisionStrategy,
     baseline_metrics: Mapping[str, Any],
     preserved_components: Sequence[str] | None,
+    *,
+    lengthen: bool = False,
 ) -> list[Primitive]:
+    """Candidate edits, best first; the search truncates this list to PRIMITIVE_LIMIT.
+
+    Added tiles normally avoid the current solution route so the level stays solvable. With
+    `lengthen` (a "more steps" goal) the route tiles come first instead: blocking the current
+    route is what forces a longer solution, and off-route additions almost never do (offline:
+    14/60 generated maps lengthened with the old order, 60/60 trying route tiles first).
+    """
     shell = connected_outer_shell(rows)
     trace_cells = _solution_trace_cells(rows, baseline_metrics.get("solution"))
     internal_walls = [
@@ -175,7 +184,7 @@ def _generate_primitives(
     primitives.sort(
         key=lambda item: (
             item.operator not in preferred,
-            not item.preserves_solution,
+            item.preserves_solution if lengthen else not item.preserves_solution,
             item.distance,
             len(item.changes),
             item.operator,
@@ -235,14 +244,18 @@ def _solution_trace_cells(rows: Sequence[str], solution: Any) -> set[tuple[int, 
     return traced
 
 
-def _select_beam(states: Sequence[SearchState]) -> list[SearchState]:
+def _select_beam(states: Sequence[SearchState], *, lengthen: bool = False) -> list[SearchState]:
     unique: dict[tuple[str, ...], SearchState] = {}
     for state in states:
         unique.setdefault(state.rows, state)
     ordered = sorted(
         unique.values(),
         key=lambda state: (
-            not all(item.preserves_solution for item in state.primitives),
+            # Same preference as `_generate_primitives`: route-blocking states first when
+            # the strategy has to lengthen the solution.
+            all(item.preserves_solution for item in state.primitives)
+            if lengthen
+            else not all(item.preserves_solution for item in state.primitives),
             sum(item.distance for item in state.primitives),
             sum(len(item.changes) for item in state.primitives),
             tuple((item.operator, item.changes) for item in state.primitives),

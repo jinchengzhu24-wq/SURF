@@ -472,25 +472,30 @@ async def test_shorter_goal_rejects_branches_that_do_not_shorten_the_solution() 
     assert "does not shorten the solution" in repair
 
 
-def test_shortens_solution_compares_requested_metric() -> None:
+def test_difficulty_goals_compare_requested_metric_and_direction() -> None:
     from server.core.solver import SolveResult
 
     def _solve(steps: int, pushes: int) -> SolveResult:
         return SolveResult(True, (), 0, steps, pushes, "")
 
-    shortens = binary_pipeline_mod._shortens_solution
-    steps_goal = frozenset({"solutionSteps"})
-    pushes_goal = frozenset({"minimumPushes"})
-    assert shortens(_solve(26, 10), _solve(26, 10), frozenset())
-    assert not shortens(_solve(26, 10), _solve(26, 10), steps_goal)
-    assert shortens(_solve(22, 10), _solve(26, 10), steps_goal)
-    assert not shortens(_solve(22, 10), _solve(26, 10), pushes_goal)
-    assert shortens(_solve(26, 9), _solve(26, 10), pushes_goal)
+    meets = binary_pipeline_mod._meets_difficulty_goals
+    shorter = frozenset({("solutionSteps", "decrease")})
+    fewer_pushes = frozenset({("minimumPushes", "decrease")})
+    longer = frozenset({("solutionSteps", "increase")})
+    assert meets(_solve(26, 10), _solve(26, 10), frozenset())
+    assert not meets(_solve(26, 10), _solve(26, 10), shorter)
+    assert meets(_solve(22, 10), _solve(26, 10), shorter)
+    assert not meets(_solve(22, 10), _solve(26, 10), fewer_pushes)
+    assert meets(_solve(26, 9), _solve(26, 10), fewer_pushes)
+    # Harder: only a longer verified solution counts; a shorter one is the opposite.
+    assert meets(_solve(30, 10), _solve(26, 10), longer)
+    assert not meets(_solve(22, 10), _solve(26, 10), longer)
     record = {"requirements": [_valid_initial_req(prop="solutionSteps", relation="decrease")[
         "requirements"
     ][0]]}
-    assert binary_pipeline_mod._shortening_goal_properties(record) == steps_goal
-    assert binary_pipeline_mod._shortening_goal_properties(_valid_initial_req()) == frozenset()
+    assert binary_pipeline_mod._difficulty_goals(record) == shorter
+    assert binary_pipeline_mod._difficulty_goals(_valid_initial_req()) == frozenset()
+    assert binary_pipeline_mod._question_limit(record) == 1
 
 
 @pytest.mark.asyncio
@@ -768,7 +773,7 @@ async def test_easier_goal_plans_after_one_answer_instead_of_asking_again() -> N
 
     assert result.step["action"] == "plan"
     system, payload = _first_prompt_payload(transport)
-    assert "Asking is disabled: the player wants an easier/shorter level" in system
+    assert "Asking is disabled: the player wants an easier or harder level" in system
     assert "- 'ask':" not in system
     assert "verifiedFeasibleOptions" not in payload
 

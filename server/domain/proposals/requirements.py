@@ -728,6 +728,9 @@ def goal_rank(results: Sequence[Mapping[str, Any]]) -> tuple[int, ...]:
     )
 
 
+_GOAL_METRIC_PROPERTIES: frozenset[str] = frozenset(
+    {"solutionSteps", "solutionPushes", "minimumPushes"}
+)
 _MEASURED_LABEL_KEYS: dict[tuple[str, str], str] = {
     ("water", "count"): "requirements.metric.water_count",
     ("wall", "count"): "requirements.metric.wall_count",
@@ -738,7 +741,10 @@ _MEASURED_LABEL_KEYS: dict[tuple[str, str], str] = {
 
 
 def _achieved_item_text(
-    outcome: Mapping[str, Any], components: Mapping[str, str], language: str
+    outcome: Mapping[str, Any],
+    components: Mapping[str, str],
+    language: str,
+    relations: Mapping[str, str] | None = None,
 ) -> str:
     """Describe a fulfilled/partial goal by its verified numbers, never by the designer's
     own wording: echoing "remove half of the water" next to "verified" overstates a
@@ -762,6 +768,21 @@ def _achieved_item_text(
             # Wall counts include the outer shell, so report the change, not the total.
             return get_message(
                 "requirements.measured_count", language, label=label, delta=after - before
+            )
+        relation = (relations or {}).get(str(outcome.get("requirementId") or ""))
+        if outcome.get("property") in _GOAL_METRIC_PROPERTIES and relation in {
+            "increase",
+            "decrease",
+        }:
+            # Step/push goals show the requested direction next to the verified result, so a
+            # card can never read as "done" while moving the solution the other way.
+            return get_message(
+                "requirements.measured_goal",
+                language,
+                label=label,
+                before=before,
+                after=after,
+                goal=get_message(f"requirements.goal.{relation}", language),
             )
         return get_message(
             "requirements.measured", language, label=label, before=before, after=after
@@ -791,13 +812,18 @@ def build_tradeoff_notice(
         for item in rec.get("requirements") or ()
         if isinstance(item, Mapping)
     }
+    relations = {
+        str(item.get("requirementId")): str(item.get("relation") or "")
+        for item in rec.get("requirements") or ()
+        if isinstance(item, Mapping)
+    }
     fulfilled = [
-        _achieved_item_text(x, components, language)
+        _achieved_item_text(x, components, language, relations)
         for x in outcomes
         if x["strength"] != "invariant" and x["status"] == "fulfilled"
     ]
     partial = [
-        _achieved_item_text(x, components, language)
+        _achieved_item_text(x, components, language, relations)
         for x in outcomes
         if x["strength"] != "invariant" and x["status"] == "partial"
     ]

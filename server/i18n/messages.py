@@ -183,6 +183,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Make the solution shorter",
         "zh-CN": "缩短通关路线",
     },
+    "binary.fallback.longer_walls": {
+        "en": "Add a wall that blocks the current route",
+        "zh-CN": "加一段墙挡住现在的路线",
+    },
+    "binary.fallback.longer_water": {
+        "en": "Add water that blocks the current route",
+        "zh-CN": "加一片水挡住现在的路线",
+    },
     "binary.fallback.widen_corridor": {
         "en": "Widen the passage near row {row}, column {column}",
         "zh-CN": "拓宽第{row}行第{column}列附近的通道",
@@ -289,6 +297,20 @@ MESSAGES: dict[str, dict[str, str]] = {
     "requirements.measured": {
         "en": "{label} {before} → {after}",
         "zh-CN": "{label} {before} → {after}",
+    },
+    "requirements.measured_goal": {
+        "en": "{label} {before} → {after} (goal: {goal})",
+        "zh-CN": "{label} {before} → {after}（目标：{goal}）",
+    },
+    "requirements.goal.increase": {"en": "more", "zh-CN": "增加"},
+    "requirements.goal.decrease": {"en": "fewer", "zh-CN": "减少"},
+    "requirements.difficulty.harder": {
+        "en": "Make the level harder",
+        "zh-CN": "让关卡更难",
+    },
+    "requirements.difficulty.easier": {
+        "en": "Make the level easier",
+        "zh-CN": "让关卡更简单",
     },
     "requirements.measured_count": {
         "en": "{label} {delta:+d} tiles",

@@ -398,6 +398,11 @@ class ExactTransitionPayload(StrictSchema):
 
 
 class RequirementRecordPayload(StrictSchema):
+    # The model only classifies the difficulty wish; the platform derives the step goal from
+    # it (`server.domain.proposals.difficulty`) and strips this key before validation.
+    difficulty_direction: Literal["easier", "harder", "none"] = Field(
+        default="none", alias="difficultyDirection"
+    )
     requirements: list[RequirementItemPayload] = Field(default_factory=list, max_length=48)
     automatic_bindings: list[AutomaticBindingPayload] = Field(
         default_factory=list, alias="automaticBindings", max_length=8
@@ -562,13 +567,22 @@ class ShorterSolutionPromisePayload(StrictSchema):
     focus: None = None
 
 
+class LongerSolutionPromisePayload(StrictSchema):
+    """Harder: added walls/water that make the verified minimum solution longer."""
+
+    kind: Literal["longer_solution"]
+    component: Literal["water", "internal_walls", "obstacles"]
+    focus: None = None
+
+
 # Discriminated by `kind` so a malformed promise reports only the errors of its own kind
 # instead of one error per union member (L8).
 BinaryPromisePayload = Annotated[
     ReduceObstaclesPromisePayload
     | WidenCorridorPromisePayload
     | ReshapeWaterPromisePayload
-    | ShorterSolutionPromisePayload,
+    | ShorterSolutionPromisePayload
+    | LongerSolutionPromisePayload,
     Field(discriminator="kind"),
 ]
 
@@ -604,6 +618,20 @@ class BinaryBranchPayload(StrictSchema):
                 raise ValueError(
                     f"promise {kind}/obstacles requires 'remove_wall' or 'remove_water' in "
                     f"usable strategy.operators (got usable={sorted(usable)})."
+                )
+        elif kind == "longer_solution":
+            comp = self.promise.component
+            needed = (
+                {"add_wall"}
+                if comp == "internal_walls"
+                else {"add_water"}
+                if comp == "water"
+                else {"add_wall", "add_water"}
+            )
+            if not (usable & needed):
+                raise ValueError(
+                    f"promise longer_solution/{comp} requires one of {sorted(needed)} in usable "
+                    f"strategy.operators (got usable={sorted(usable)})."
                 )
         elif kind == "reshape_water":
             if not {"add_water", "remove_water"}.issubset(usable):
@@ -938,6 +966,7 @@ __all__ = [
     "RevisionPlanPayload",
     "RevisionStrategyPayload",
     "ShorterSolutionPromisePayload",
+    "LongerSolutionPromisePayload",
     "WidenCorridorPromisePayload",
     "select_binary_discovery_schema",
 ]

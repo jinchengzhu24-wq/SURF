@@ -445,6 +445,7 @@ _PROPOSAL_SCHEMA_EXPORTS = frozenset(
         "RevisionPlanPayload",
         "RevisionStrategyPayload",
         "ShorterSolutionPromisePayload",
+        "LongerSolutionPromisePayload",
         "WidenCorridorPromisePayload",
         "select_binary_discovery_schema",
     }
