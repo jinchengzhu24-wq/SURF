@@ -4,7 +4,7 @@ export function FoxSprite({
   size = "md",
   label = "Fox hero",
 }: {
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "board";
   label?: string;
 }): JSX.Element {
   return (
@@ -20,7 +20,7 @@ export function FrogSprite({
   size = "md",
   label = "Frog hero",
 }: {
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "board";
   label?: string;
 }): JSX.Element {
   return (
@@ -32,7 +32,13 @@ export function FrogSprite({
   );
 }
 
-export type TileKind = "box" | "target" | "target-green" | "water" | "wall" | "grass";
+export type TileKind =
+  | "box"
+  | "target"
+  | "target-green"
+  | "water"
+  | "wall"
+  | "grass";
 
 export function TilesetSprite({
   kind,
@@ -66,18 +72,22 @@ export function KeycapIcon({
   name,
   alt,
   pressed = false,
+  highlight = false,
 }: {
   name: KeyIconName;
   alt: string;
   pressed?: boolean;
+  highlight?: boolean;
 }): JSX.Element {
   return (
     <img
-      class={`keycap-img${pressed ? " keycap-img--active" : ""}`}
+      class={`keycap-img${pressed ? " keycap-img--active" : ""}${
+        highlight ? " keycap-img--highlight" : ""
+      }`}
       src={`/tutorial/assets/keys/${name}.png`}
       alt={alt}
-      width={36}
-      height={36}
+      width={34}
+      height={34}
       decoding="async"
     />
   );
