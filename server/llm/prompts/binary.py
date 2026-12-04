@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from server.domain.proposals.strategies import promise_kinds_prompt
 from server.i18n.messages import normalize_language
 
 
@@ -55,24 +56,8 @@ def _build_binary_discovery_system(
             "branches (different label AND promise), planStrategies=[], protectedEntities=[]. "
             "Each branch has label (short natural action without letter prefixes), strategy, and "
             "tagged promise: "
-            "reduce_obstacles (component in water/internal_walls/obstacles; requires matching "
-            "remove_wall/remove_water in usable operators; optional focus containing matching "
-            "editable tiles on the current Stage or null), "
-            "widen_corridor (component in water/internal_walls/obstacles; requires matching "
-            "remove_wall/remove_water in usable operators; REQUIRED corridor with "
-            "interior walkable floor cell row 2..9, column 2..11 where axis is the narrow "
-            "cross-section axis to widen, perpendicular to travel direction — use axis='vertical' "
-            "to widen a horizontal corridor and axis='horizontal' to widen a vertical corridor — "
-            "with span along axis strictly narrower than perpendicular length >= 3; prefer "
-            "reduce_obstacles or shorter_solution when unsure), "
-            "reshape_water (component='water'; requires both add_water and remove_water in "
-            "usable operators with editBudget>=2; optional focus containing both '@' and interior "
-            "'.'/editable '#' or null), or "
-            "shorter_solution (component='obstacles'), or "
-            "longer_solution (harder: component in water/internal_walls/obstacles; requires "
-            "matching add_water/add_wall in usable operators, effect='narrow_route'; focus "
-            "null). "
-            "Prefer removing obstacles when compatible, EXCEPT when the designer wants a harder "
+            + promise_kinds_prompt()
+            + "Prefer removing obstacles when compatible, EXCEPT when the designer wants a harder "
             "or longer level: then use ONLY longer_solution branches (never remove obstacles "
             "or shorten the route for a harder request). When selectedChoices is non-empty, each "
             "branch strategy MUST satisfy ALL prior promises plus its new promise on the ORIGINAL "

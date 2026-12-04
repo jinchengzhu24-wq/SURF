@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     Field,
@@ -19,6 +19,7 @@ from server.domain.proposals.models import (
     OPERATOR_COMPONENT,
     PROPERTY_RELATIONS,
 )
+from server.domain.proposals.strategies import STRATEGY_BY_KIND, STRATEGY_KINDS
 
 from ._schemas_tasks import (
     EditableOpName,
@@ -587,6 +588,28 @@ BinaryPromisePayload = Annotated[
 ]
 
 
+def _promise_payload_by_kind() -> dict[str, type[StrictSchema]]:
+    """kind -> payload class, read from the discriminated union and checked against the table.
+
+    The domain strategy table owns the kinds; this layer owns their response schemas. A kind
+    without a payload class (or a payload without a table entry) fails at import time.
+    """
+    union = get_args(get_args(BinaryPromisePayload)[0])
+    mapping: dict[str, type[StrictSchema]] = {}
+    for payload_cls in union:
+        (kind,) = get_args(payload_cls.model_fields["kind"].annotation)
+        mapping[kind] = payload_cls
+    if set(mapping) != set(STRATEGY_KINDS) or len(mapping) != len(union):
+        raise RuntimeError(
+            "BinaryPromisePayload kinds "
+            f"{sorted(mapping)} do not match the strategy table {sorted(STRATEGY_KINDS)}."
+        )
+    return mapping
+
+
+PROMISE_PAYLOAD_BY_KIND: dict[str, type[StrictSchema]] = _promise_payload_by_kind()
+
+
 class BinaryBranchPayload(StrictSchema):
     label: str = Field(min_length=1, max_length=240)
     strategy: BinaryStrategyPayload
@@ -601,49 +624,11 @@ class BinaryBranchPayload(StrictSchema):
             for op in self.strategy.operators
             if OPERATOR_COMPONENT.get(op) not in self.strategy.preserve
         }
-        kind = self.promise.kind
-        if kind in {"reduce_obstacles", "widen_corridor"}:
-            comp = self.promise.component
-            if comp == "internal_walls" and "remove_wall" not in usable:
-                raise ValueError(
-                    f"promise {kind}/internal_walls requires 'remove_wall' in usable "
-                    f"strategy.operators (got usable={sorted(usable)})."
-                )
-            if comp == "water" and "remove_water" not in usable:
-                raise ValueError(
-                    f"promise {kind}/water requires 'remove_water' in usable "
-                    f"strategy.operators (got usable={sorted(usable)})."
-                )
-            if comp == "obstacles" and not (usable & {"remove_wall", "remove_water"}):
-                raise ValueError(
-                    f"promise {kind}/obstacles requires 'remove_wall' or 'remove_water' in "
-                    f"usable strategy.operators (got usable={sorted(usable)})."
-                )
-        elif kind == "longer_solution":
-            comp = self.promise.component
-            needed = (
-                {"add_wall"}
-                if comp == "internal_walls"
-                else {"add_water"}
-                if comp == "water"
-                else {"add_wall", "add_water"}
-            )
-            if not (usable & needed):
-                raise ValueError(
-                    f"promise longer_solution/{comp} requires one of {sorted(needed)} in usable "
-                    f"strategy.operators (got usable={sorted(usable)})."
-                )
-        elif kind == "reshape_water":
-            if not {"add_water", "remove_water"}.issubset(usable):
-                raise ValueError(
-                    "promise reshape_water requires both 'add_water' and 'remove_water' in "
-                    f"usable strategy.operators (got usable={sorted(usable)})."
-                )
-            if self.strategy.edit_budget < 2:
-                raise ValueError(
-                    "promise reshape_water requires strategy.editBudget >= 2 "
-                    f"(got editBudget={self.strategy.edit_budget})."
-                )
+        issue = STRATEGY_BY_KIND[self.promise.kind].operator_issue(
+            self.promise.component, frozenset(usable), self.strategy.edit_budget
+        )
+        if issue is not None:
+            raise ValueError(issue)
         return self
 
 
@@ -967,6 +952,7 @@ __all__ = [
     "RevisionStrategyPayload",
     "ShorterSolutionPromisePayload",
     "LongerSolutionPromisePayload",
+    "PROMISE_PAYLOAD_BY_KIND",
     "WidenCorridorPromisePayload",
     "select_binary_discovery_schema",
 ]

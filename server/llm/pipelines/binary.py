@@ -36,19 +36,18 @@ from server.domain.proposals import (
     search_revision_plan,
     validate_requirement_record,
 )
-from server.domain.proposals.binary_discovery import (
-    DEFAULT_BINARY_QUESTION_LIMIT,
-    _corridor_span,
-    _focus_cells,
-)
+from server.domain.proposals.binary_discovery import DEFAULT_BINARY_QUESTION_LIMIT
 from server.domain.proposals.difficulty import HARDER_MIN_STEP_DELTA
+from server.domain.proposals.strategies import (
+    GOAL_MISS_REASONS,
+    MENU_SLOT_CAPS,
+    STRATEGY_BY_KIND,
+    search_goals_for,
+    strategy_for,
+)
 from server.i18n.messages import get_message, normalize_language
 from server.llm._schemas_proposals import (
-    LongerSolutionPromisePayload,
-    ReduceObstaclesPromisePayload,
-    ReshapeWaterPromisePayload,
-    ShorterSolutionPromisePayload,
-    WidenCorridorPromisePayload,
+    PROMISE_PAYLOAD_BY_KIND,
     select_binary_discovery_schema,
 )
 from server.llm._schemas_tasks import StrictSchema
@@ -73,10 +72,10 @@ _MENU_BUDGET_SECONDS = 6.0
 # Skip the up-front menu when less than this much request time is left.
 _MENU_UPFRONT_MIN_REMAINING_SECONDS = 45.0
 _MENU_TEMPLATE_SECONDS = 1.5
-_MENU_MAX_OPTIONS = 4
-# Easier/neutral templates and the harder (longer_solution) ones are capped separately so a
-# Stage with many opening directions still offers the two route-blocking ones.
-_MENU_MAX_OPTIONS_BY_SLOT = {"other": _MENU_MAX_OPTIONS, "harder": 2}
+# Per-slot caps live in the strategy table (MENU_SLOT_CAPS): easier/neutral templates and the
+# harder ones are capped separately so a Stage with many opening directions still offers the
+# route-blocking ones.
+_MENU_MAX_OPTIONS = MENU_SLOT_CAPS["other"]
 
 # Failure codes after which the last attempt may be completed from the verified menu.
 _SALVAGEABLE_CODES = frozenset({"BINARY_PREFLIGHT_NOT_FOUND", "BINARY_BRANCH_INVALID"})
@@ -147,106 +146,12 @@ def _check_branch_promise_precondition(
     strategy: Mapping[str, Any] | None = None,
 ) -> None:
     """Fast base-map precondition check before spending beam-search budget on doomed branches."""
-    kind = str(promise.get("kind") or "")
-    component = str(promise.get("component") or "")
-    if kind == "widen_corridor":
-        corridor = promise.get("corridor")
-        if isinstance(corridor, Mapping):
-            row = int(corridor["row"])
-            col = int(corridor["column"])
-            axis = str(corridor["axis"])
-            orth_axis = "vertical" if axis == "horizontal" else "horizontal"
-            before = _corridor_span(rows, row, col, axis)
-            if before == 0:
-                tile = rows[row - 1][col - 1]
-                raise LLMValidationError(
-                    "BINARY_PREFLIGHT_NOT_FOUND",
-                    (
-                        f"Branch {branch_index} widen_corridor cell ({row},{col}) is not "
-                        f"walkable (tile={tile!r}); choose a walkable floor cell inside a "
-                        "narrow corridor, or switch promise.kind to 'reduce_obstacles' or "
-                        "'shorter_solution'."
-                    ),
-                )
-            along = _corridor_span(rows, row, col, orth_axis)
-            if along < 3 or before >= along:
-                raise LLMValidationError(
-                    "BINARY_PREFLIGHT_NOT_FOUND",
-                    (
-                        f"Branch {branch_index} widen_corridor at ({row},{col}) axis='{axis}' "
-                        f"fails corridor geometry on the current Stage (width={before}, "
-                        f"orthogonal length={along}; requires width < length and length >= 3). "
-                        "Note: corridor.axis is the narrow cross-section axis to widen "
-                        "(perpendicular to travel direction: use axis='vertical' for a horizontal "
-                        "corridor and axis='horizontal' for a vertical corridor). Pick the "
-                        "narrower axis/cell, or switch promise.kind to 'reduce_obstacles' or "
-                        "'shorter_solution'."
-                    ),
-                )
-    elif kind in {"reduce_obstacles", "reshape_water"}:
-        prom_focus = promise.get("focus") if isinstance(promise.get("focus"), Mapping) else None
-        strat_focus = (
-            strategy.get("focus")
-            if isinstance(strategy, Mapping) and isinstance(strategy.get("focus"), Mapping)
-            else None
-        )
-        height = len(rows)
-        inter_cells = [
-            (y, x, tile)
-            for y, x, tile in _focus_cells(rows, prom_focus)
-            if 0 < y < height - 1
-            and 0 < x < len(rows[y]) - 1
-            and (
-                strat_focus is None
-                or max(
-                    abs(y + 1 - int(strat_focus["row"])),
-                    abs(x + 1 - int(strat_focus["column"])),
-                )
-                <= int(strat_focus["radius"])
-            )
-        ]
-        if kind == "reshape_water":
-            water_count = sum(1 for _, _, tile in inter_cells if tile == "@")
-            dest_count = sum(
-                1
-                for y, x, tile in inter_cells
-                if tile == "." or (tile == "#" and (x, y) not in outer_shell)
-            )
-            if water_count == 0 or dest_count == 0:
-                raise LLMValidationError(
-                    "BINARY_PREFLIGHT_NOT_FOUND",
-                    (
-                        f"Branch {branch_index} reshape_water/water requires both '@' "
-                        f"(got {water_count}) and destination '.' or editable '#' "
-                        f"(got {dest_count}) inside strategy.focus={strat_focus} & "
-                        f"promise.focus={prom_focus}; widen/align focus, set focus=null, "
-                        "or switch to 'reduce_obstacles'."
-                    ),
-                )
-            return
-
-        if component == "water":
-            editable_count = sum(1 for _, _, tile in inter_cells if tile == "@")
-        elif component == "internal_walls":
-            editable_count = sum(
-                1 for y, x, tile in inter_cells if tile == "#" and (x, y) not in outer_shell
-            )
-        else:
-            editable_count = sum(
-                1
-                for y, x, tile in inter_cells
-                if tile == "@" or (tile == "#" and (x, y) not in outer_shell)
-            )
-        if editable_count == 0:
-            raise LLMValidationError(
-                "BINARY_PREFLIGHT_NOT_FOUND",
-                (
-                    f"Branch {branch_index} reduce_obstacles/{component} contains 0 matching "
-                    f"editable tiles inside strategy.focus={strat_focus} & "
-                    f"promise.focus={prom_focus} on the current Stage; align/widen focus, "
-                    "set focus=null, or pick another component."
-                ),
-            )
+    spec = strategy_for(promise)
+    if spec is None or spec.precondition is None:
+        return
+    problem = spec.precondition(rows, outer_shell, branch_index, promise, strategy)
+    if problem is not None:
+        raise LLMValidationError("BINARY_PREFLIGHT_NOT_FOUND", problem)
 
 
 def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
@@ -259,15 +164,12 @@ def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
     detail = f"{detail} failureReasons={reasons}"
     if "BINARY_PROMISE_NOT_REALIZED" not in str(reasons):
         return detail
-    kind = str(promise.get("kind") or "")
-    if kind == "reduce_obstacles":
-        alt_hint = "switching to 'shorter_solution' or 'reshape_water'"
-    elif kind == "shorter_solution":
-        alt_hint = "switching to 'reduce_obstacles' or 'reshape_water'"
-    elif kind == "longer_solution":
-        alt_hint = "switching component (internal_walls <-> water) or using a verified entry"
-    else:
-        alt_hint = "switching to 'reduce_obstacles' or 'shorter_solution'"
+    spec = strategy_for(promise)
+    alt_hint = (
+        spec.alt_hint
+        if spec is not None
+        else "switching to 'reduce_obstacles' or 'shorter_solution'"
+    )
     return (
         f"{detail} Try broadening/aligning strategy.focus and promise.focus (or focus=null), "
         f"increasing editBudget, {alt_hint}, or returning action='blocked' if the request is "
@@ -275,13 +177,6 @@ def _search_failure_detail(exc: Exception, promise: Mapping[str, Any]) -> str:
     )
 
 
-_PROMISE_PAYLOAD_BY_KIND: dict[str, type[StrictSchema]] = {
-    "reduce_obstacles": ReduceObstaclesPromisePayload,
-    "widen_corridor": WidenCorridorPromisePayload,
-    "reshape_water": ReshapeWaterPromisePayload,
-    "shorter_solution": ShorterSolutionPromisePayload,
-    "longer_solution": LongerSolutionPromisePayload,
-}
 
 
 def _prompt_promise(promise: Mapping[str, Any]) -> dict[str, Any]:
@@ -291,7 +186,7 @@ def _prompt_promise(promise: Mapping[str, Any]) -> dict[str, Any]:
     reduce_obstacles), which the strict per-kind payload rejects; a model copying a menu
     entry verbatim must get a valid branch.
     """
-    payload_cls = _PROMISE_PAYLOAD_BY_KIND[str(promise.get("kind"))]
+    payload_cls = PROMISE_PAYLOAD_BY_KIND[str(promise.get("kind"))]
     shaped = {key: value for key, value in promise.items() if key in payload_cls.model_fields}
     return payload_cls.model_validate(shaped).model_dump(by_alias=True)
 
@@ -397,16 +292,8 @@ def _goal_menu(
 
 
 def _goal_miss_reason(goals: DifficultyGoals) -> str:
-    if any(relation == "increase" for _, relation in goals):
-        return (
-            f"does not lengthen the solution by at least {HARDER_MIN_STEP_DELTA} moves; the "
-            "designer asked for a harder/longer level, so offer directions that block the "
-            "current route (longer_solution)"
-        )
-    return (
-        "does not shorten the solution; the designer asked for an easier/shorter level, so "
-        "offer directions that open the solution route"
-    )
+    harder = any(relation == "increase" for _, relation in goals)
+    return GOAL_MISS_REASONS["harder" if harder else "easier"]
 
 
 def _menu_hint(menu: Sequence[Mapping[str, Any]], base: SolveResult | None = None) -> str:
@@ -597,25 +484,12 @@ class BinaryDiscoveryPipeline:
             # _validate_binary_strategy_dict); the revision-plan parser requires the key. A
             # longer_solution promise searches with a "more steps" goal so added tiles are
             # tried on the current solution route first (off-route tiles rarely lengthen it).
-            lengthen = any(
-                promise.get("kind") == "longer_solution" for promise in cumulative_promises
-            )
             plan = parse_revision_plan(
                 {
                     "strategies": [
                         {
                             **_effective_strategy(branch["strategy"]),
-                            "metricGoals": (
-                                [
-                                    {
-                                        "metric": "solutionSteps",
-                                        "direction": "increase",
-                                        "minimumDelta": HARDER_MIN_STEP_DELTA,
-                                    }
-                                ]
-                                if lengthen
-                                else []
-                            ),
+                            "metricGoals": search_goals_for(cumulative_promises),
                         }
                     ]
                 }
@@ -667,12 +541,13 @@ class BinaryDiscoveryPipeline:
             menu_deadline = self.clock.monotonic() + _MENU_BUDGET_SECONDS
             if deadline is not None:
                 menu_deadline = min(menu_deadline, deadline)
-            counts = {"harder": 0, "other": 0}
+            counts = dict.fromkeys(MENU_SLOT_CAPS, 0)
             for template in fallback_branch_templates(grid.rows, locale):
                 if self.clock.monotonic() >= menu_deadline:
                     break
-                slot = "harder" if template["promise"]["kind"] == "longer_solution" else "other"
-                if counts[slot] >= _MENU_MAX_OPTIONS_BY_SLOT[slot]:
+                spec = STRATEGY_BY_KIND[template["promise"]["kind"]]
+                slot = spec.menu_slot
+                if counts[slot] >= spec.menu_cap:
                     continue
                 promise = BinaryPromise.model_validate(template["promise"]).model_dump()
                 if binary_signature(promise) in prior_sigs:

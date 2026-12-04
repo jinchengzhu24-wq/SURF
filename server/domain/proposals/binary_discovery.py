@@ -11,19 +11,29 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
-from server.i18n.messages import format_protected_refusal, get_message
+from server.i18n.messages import format_protected_refusal
 
-from .difficulty import HARDER_MIN_STEP_DELTA
-from .models import _WALKABLE_TILES, EDITABLE_OPERATORS, BinaryError
+# Re-exported: callers and tests import these geometry helpers from here.
+from ._binary_geometry import _corridor_span as _corridor_span
+from ._binary_geometry import _focus_cells as _focus_cells
+from ._binary_geometry import corridor_candidates as corridor_candidates
+from .models import EDITABLE_OPERATORS, BinaryError
 from .plan_parser import parse_revision_plan
+from .strategies import (
+    CORRIDOR_KINDS,
+    STRATEGY_BY_KIND,
+    STRATEGY_KINDS,
+    fallback_templates,
+)
+from .strategies import (
+    METRIC_PROMISE_KINDS as METRIC_PROMISE_KINDS,
+)
 
 BINARY_POLICY_VERSION = 2
 BINARY_PROMISE_VERSION = 1
-BINARY_KINDS: frozenset[str] = frozenset(
-    {"reduce_obstacles", "widen_corridor", "shorter_solution", "reshape_water", "longer_solution"}
-)
-# Promise kinds whose check compares the verified minimum moves (before -> after).
-METRIC_PROMISE_KINDS: frozenset[str] = frozenset({"shorter_solution", "longer_solution"})
+# The promise kinds come from the strategy table; `BinaryPromise.kind` below stays a literal
+# for pydantic and a test asserts both agree.
+BINARY_KINDS: frozenset[str] = STRATEGY_KINDS
 BINARY_ACTIVE_STATUSES: frozenset[str] = frozenset(
     {"clarifying", "planning", "retry_pending", "revision_needed"}
 )
@@ -62,22 +72,23 @@ class BinaryPromise(BaseModel):
         info: Any,
     ) -> CorridorSpec | None:
         kind = info.data.get("kind")
-        if kind == "widen_corridor" and value is None:
+        if kind in CORRIDOR_KINDS and value is None:
             raise BinaryError(
                 "BINARY_CORRIDOR_INVALID",
                 "promise.corridor",
                 detail=(
-                    "promise.kind='widen_corridor' requires a non-null 'corridor' object "
+                    f"promise.kind={kind!r} requires a non-null 'corridor' object "
                     "with row, column, and axis."
                 ),
             )
-        if kind != "widen_corridor" and value is not None:
+        if kind not in CORRIDOR_KINDS and value is not None:
+            accepted = ", ".join(repr(item) for item in CORRIDOR_KINDS)
             raise BinaryError(
                 "BINARY_CORRIDOR_UNEXPECTED",
                 "promise.corridor",
                 detail=(
                     f"promise.kind={kind!r} must set corridor=null "
-                    "(only 'widen_corridor' accepts corridor)."
+                    f"(only {accepted} accepts corridor)."
                 ),
             )
         return value
@@ -540,33 +551,6 @@ def parse_binary_step(
     return data
 
 
-def _focus_cells(
-    rows: Sequence[str],
-    focus: Mapping[str, Any] | None,
-) -> list[tuple[int, int, str]]:
-    return [
-        (y, x, tile)
-        for y, row in enumerate(rows)
-        for x, tile in enumerate(row)
-        if focus is None
-        or max(abs(y + 1 - focus["row"]), abs(x + 1 - focus["column"])) <= focus["radius"]
-    ]
-
-
-def _corridor_span(rows: Sequence[str], row: int, col: int, axis: str) -> int:
-    y, x = row - 1, col - 1
-    if rows[y][x] not in _WALKABLE_TILES:
-        return 0
-    dx, dy = (1, 0) if axis == "horizontal" else (0, 1)
-    size = 1
-    for sign in (-1, 1):
-        a, b = x + sign * dx, y + sign * dy
-        while 0 <= a < GRID_WIDTH and 0 <= b < GRID_HEIGHT and rows[b][a] in _WALKABLE_TILES:
-            size += 1
-            a, b = a + sign * dx, b + sign * dy
-    return size
-
-
 def check_promises(
     base: Sequence[str],
     candidate: Sequence[str],
@@ -577,71 +561,10 @@ def check_promises(
     outcomes: list[dict[str, Any]] = []
     for raw_promise in promises:
         promise = BinaryPromise.model_validate(raw_promise).model_dump()
-        kind, focus = promise["kind"], promise["focus"]
-        if kind == "reduce_obstacles":
-            tiles = (
-                {"@"}
-                if promise["component"] == "water"
-                else {"#"}
-                if promise["component"] == "internal_walls"
-                else {"#", "@"}
-            )
-            before: Any = sum(tile in tiles for _, _, tile in _focus_cells(base, focus))
-            after: Any = sum(tile in tiles for _, _, tile in _focus_cells(candidate, focus))
-            passed = after < before
-        elif kind == "reshape_water":
-            before_set = {(y, x) for y, x, tile in _focus_cells(base, focus) if tile == "@"}
-            after_set = {(y, x) for y, x, tile in _focus_cells(candidate, focus) if tile == "@"}
-            passed = (
-                before_set != after_set
-                and len(before_set) == len(after_set)
-                and sum(r.count("@") for r in base) == sum(r.count("@") for r in candidate)
-            )
-            before, after = len(before_set), len(after_set)
-        elif kind == "widen_corridor":
-            c = promise["corridor"]
-            before = _corridor_span(base, c["row"], c["column"], c["axis"])
-            after = _corridor_span(candidate, c["row"], c["column"], c["axis"])
-            along = _corridor_span(
-                base,
-                c["row"],
-                c["column"],
-                "vertical" if c["axis"] == "horizontal" else "horizontal",
-            )
-            passed = before > 0 and along >= 3 and before < along and after > before
-        else:
-            if baseline is None or validation is None:
-                raise BinaryError(
-                    "BINARY_METRIC_UNVERIFIED",
-                    "promise",
-                    detail=(
-                        f"{kind} promise requires baseline and candidate solver metrics."
-                    ),
-                )
-            before = (
-                baseline.get("solutionSteps")
-                if isinstance(baseline, Mapping)
-                else baseline.solution_steps
-            )
-            after = (
-                validation.get("solutionSteps")
-                if isinstance(validation, Mapping)
-                else validation.solution_steps
-            )
-            if type(before) is not int or type(after) is not int:
-                raise BinaryError(
-                    "BINARY_METRIC_UNVERIFIED",
-                    "promise",
-                    detail=(
-                        f"{kind} promise requires integer solutionSteps "
-                        f"(got before={before!r}, after={after!r})."
-                    ),
-                )
-            passed = (
-                after - before >= HARDER_MIN_STEP_DELTA
-                if kind == "longer_solution"
-                else after < before
-            )
+        kind = promise["kind"]
+        passed, before, after = STRATEGY_BY_KIND[kind].check(
+            base, candidate, promise, baseline, validation
+        )
         outcomes.append({"kind": kind, "passed": bool(passed), "before": before, "after": after})
 
     failed = [item for item in outcomes if not item["passed"]]
@@ -659,122 +582,16 @@ def check_promises(
     return outcomes
 
 
-def corridor_candidates(rows: Sequence[str], limit: int = 2) -> list[tuple[int, int, str]]:
-    """Walkable 1-based cells whose narrow cross-section satisfies widen_corridor geometry.
-
-    Same geometry as `check_promises` (0 < width < length, length >= 3), narrowest first.
-    """
-    found: list[tuple[int, int, int, int, str]] = []
-    for row in range(2, GRID_HEIGHT):
-        for col in range(2, GRID_WIDTH):
-            for axis in ("vertical", "horizontal"):
-                width = _corridor_span(rows, row, col, axis)
-                if width == 0:
-                    continue
-                along = _corridor_span(
-                    rows, row, col, "horizontal" if axis == "vertical" else "vertical"
-                )
-                if along >= 3 and width < along:
-                    found.append((width, -along, row, col, axis))
-    found.sort()
-    picked: list[tuple[int, int, str]] = []
-    for _, _, row, col, axis in found:
-        if all(abs(row - r) + abs(col - c) > 2 for r, c, _ in picked):
-            picked.append((row, col, axis))
-        if len(picked) >= limit:
-            break
-    return picked
-
-
 def fallback_branch_templates(
     rows: Sequence[str], language: str | None
 ) -> list[dict[str, Any]]:
     """Deterministic candidate A/B branches (label, strategy, promise) for this Stage.
 
     Used when model-proposed branches fail preflight: the binary pipeline verifies each
-    template with the same deterministic search before offering or using it.
+    template with the same deterministic search before offering or using it. The order comes
+    from the strategy table (`template_rank`) and bounds the verified menu.
     """
-    templates: list[dict[str, Any]] = [
-        {
-            "label": get_message("binary.fallback.reduce_walls", language),
-            "strategy": {
-                "effect": "open_route",
-                "focus": None,
-                "operators": ["remove_wall"],
-                "preserve": ["water"],
-                "editBudget": 2,
-            },
-            "promise": {"kind": "reduce_obstacles", "component": "internal_walls", "focus": None},
-        },
-        {
-            "label": get_message("binary.fallback.reduce_water", language),
-            "strategy": {
-                "effect": "open_route",
-                "focus": None,
-                "operators": ["remove_water"],
-                "preserve": ["walls"],
-                "editBudget": 2,
-            },
-            "promise": {"kind": "reduce_obstacles", "component": "water", "focus": None},
-        },
-        {
-            "label": get_message("binary.fallback.shorter_solution", language),
-            "strategy": {
-                "effect": "open_route",
-                "focus": None,
-                "operators": ["remove_wall", "remove_water"],
-                "preserve": [],
-                "editBudget": 3,
-            },
-            "promise": {"kind": "shorter_solution", "component": "obstacles", "focus": None},
-        },
-        # Harder: one added tile that blocks the current solution route (the search tries
-        # cells on that route first when the promise asks for a longer solution).
-        {
-            "label": get_message("binary.fallback.longer_walls", language),
-            "strategy": {
-                "effect": "narrow_route",
-                "focus": None,
-                "operators": ["add_wall"],
-                "preserve": ["water"],
-                "editBudget": 2,
-            },
-            "promise": {"kind": "longer_solution", "component": "internal_walls", "focus": None},
-        },
-        {
-            "label": get_message("binary.fallback.longer_water", language),
-            "strategy": {
-                "effect": "narrow_route",
-                "focus": None,
-                "operators": ["add_water"],
-                "preserve": ["walls"],
-                "editBudget": 2,
-            },
-            "promise": {"kind": "longer_solution", "component": "water", "focus": None},
-        },
-    ]
-    for row, col, axis in corridor_candidates(rows):
-        templates.append(
-            {
-                "label": get_message(
-                    "binary.fallback.widen_corridor", language, row=row, column=col
-                ),
-                "strategy": {
-                    "effect": "open_route",
-                    "focus": {"row": row, "column": col, "radius": 1},
-                    "operators": ["remove_wall", "remove_water"],
-                    "preserve": [],
-                    "editBudget": 2,
-                },
-                "promise": {
-                    "kind": "widen_corridor",
-                    "component": "obstacles",
-                    "focus": None,
-                    "corridor": {"row": row, "column": col, "axis": axis},
-                },
-            }
-        )
-    return templates
+    return fallback_templates(rows, language)
 
 
 def compile_choice_requirements_deterministic(
@@ -788,17 +605,9 @@ def compile_choice_requirements_deterministic(
         turn_id = choice["sourceTurnId"]
         span = sources.get(turn_id) or str(choice.get("label") or "")
         promise = choice["promise"]
-        kind = promise["kind"]
-        comp = promise["component"]
-        if kind in {"reduce_obstacles", "widen_corridor"}:
-            req_component = "water" if comp == "water" else "wall"
-            req_property, req_relation = "count", "decrease"
-        elif kind == "shorter_solution":
-            req_component, req_property, req_relation = "gameplay", "solutionSteps", "decrease"
-        elif kind == "longer_solution":
-            req_component, req_property, req_relation = "gameplay", "solutionSteps", "increase"
-        else:
-            req_component, req_property, req_relation = "water", "positions", "relocate"
+        req_component, req_property, req_relation = STRATEGY_BY_KIND[promise["kind"]].requirement(
+            promise["component"]
+        )
         compiled.append(
             {
                 "component": req_component,
