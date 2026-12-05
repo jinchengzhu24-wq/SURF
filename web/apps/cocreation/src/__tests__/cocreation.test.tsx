@@ -1220,3 +1220,144 @@ describe("opening assessment failures", () => {
     expect(assessSpy).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("phase-4 plan direction menu", () => {
+  function startEditable(overrides: Partial<Session> = {}): void {
+    chatStatus.value = "idle";
+    chatError.value = null;
+    applySession(makeSession(overrides));
+    sessionId.value = "sess_1";
+    selectedVersionId.value = "v1";
+  }
+
+  function planButton(): HTMLButtonElement {
+    return document.querySelector(".proposal-mode-toggle") as HTMLButtonElement;
+  }
+
+  afterEach(() => {
+    chatStatus.value = "idle";
+    chatError.value = null;
+  });
+
+  it("opens a keyboard-operable menu with four directions and Something else", () => {
+    startEditable();
+    render(<Composer />);
+    const button = planButton();
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(button);
+    const menu = screen.getByRole("menu", { name: t("en", "proposalDirectionMenu") });
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      t("en", "proposalDirection.easier"),
+      t("en", "proposalDirection.harder"),
+      t("en", "proposalDirection.roomier"),
+      t("en", "proposalDirection.cramped"),
+      t("en", "proposalDirection.other"),
+    ]);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe(menu.id);
+    expect(document.activeElement).toBe(items[0]);
+
+    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1], { key: "End" });
+    expect(document.activeElement).toBe(items[4]);
+    fireEvent.keyDown(items[4], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(items[4]);
+
+    fireEvent.keyDown(items[4], { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+
+    // With focus still on the trigger (mouse open), arrows enter the menu and Escape closes it.
+    fireEvent.click(button);
+    button.focus();
+    fireEvent.keyDown(button, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getAllByRole("menuitem")[4]);
+    button.focus();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // A click outside the control closes it without moving focus back.
+    fireEvent.click(button);
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("sends a preset direction at once without touching the composer draft", async () => {
+    startEditable();
+    composerText.value = "half-written idea";
+    const sendSpy = vi.spyOn(api, "sendMessage").mockResolvedValue(makeSession());
+    render(<Composer />);
+
+    fireEvent.click(planButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: t("en", "proposalDirection.harder") }));
+    await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+
+    const payload = sendSpy.mock.calls[0][1];
+    expect(payload).toMatchObject({
+      content: REQUEST_COPY.en.presetDirections.harder,
+      baseVersionId: "v1",
+      requestProposal: true,
+      presetDirection: "harder",
+    });
+    expect(payload.idempotencyKey.startsWith("preset-harder_")).toBe(true);
+    await vi.waitFor(() => expect(busy.value).toBe(false));
+    expect(composerText.value).toBe("half-written idea");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("Something else switches on the typed request and the same button switches it off", () => {
+    startEditable();
+    const sendSpy = vi.spyOn(api, "sendMessage");
+    render(<Composer />);
+
+    fireEvent.click(planButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: t("en", "proposalDirection.other") }));
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(planButton().classList.contains("is-active")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText(t("en", "messageLabel")));
+
+    fireEvent.click(planButton());
+    expect(planButton().classList.contains("is-active")).toBe(false);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("stays unavailable under the toggle's rules and retries a preset start with its direction", async () => {
+    startEditable({
+      proposalFlowState: {
+        active: true,
+        interactionMode: "binary_choice",
+        status: "retry_pending",
+        retryable: true,
+        retryAction: {
+          kind: "start",
+          baseVersionId: "v1",
+          topicId: "top_1",
+          content: REQUEST_COPY.en.presetDirections.roomier,
+          requestProposal: true,
+          presetDirection: "roomier",
+          idempotencyKey: "preset-roomier_abc",
+        },
+      },
+    } as Partial<Session>);
+    render(<Composer />);
+    // An active proposal topic hides the control (binary mode) and keeps it disabled.
+    expect(planButton().disabled).toBe(true);
+
+    const sendSpy = vi.spyOn(api, "sendMessage").mockResolvedValue(makeSession());
+    await workflows.retryBinaryProposal();
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy.mock.calls[0][1]).toMatchObject({
+      idempotencyKey: "preset-roomier_abc",
+      requestProposal: true,
+      presetDirection: "roomier",
+    });
+  });
+});

@@ -317,8 +317,13 @@ async def commit_binary_step_impl(
     display_language: str | None = None,
     record_choice_selected: bool = False,
     complete_idempotency_scope: str | None = None,
+    entry: str | None = None,
 ) -> dict[str, Any]:
-    """Generate final proposal if `propose_ready` (OUTSIDE write_tx), then commit step."""
+    """Generate final proposal if `propose_ready` (OUTSIDE write_tx), then commit step.
+
+    `entry` is how the topic started: "preset" (phase-4 direction button) or "free_text"
+    (the proposal toggle with a typed description); it is kept on the topic and audited.
+    """
     session = read_model.session
     step = step_res.step
     action = step["action"]
@@ -333,8 +338,9 @@ async def commit_binary_step_impl(
     initial_turn_id = str(initial_turns[0]["id"]) if initial_turns else ""
     search_exhausted = False
     # Direction the step was judged against; stored on the topic so later steps and the final
-    # proposal use the same one (phase-4 buttons will set it directly).
+    # proposal use the same one (a phase-4 direction button sets it directly).
     topic_direction = str(getattr(step_res, "direction", "") or "other")
+    topic_entry = entry if entry in {"preset", "free_text"} else "free_text"
 
     def _retry_pending_outcome() -> tuple[dict[str, Any], dict[str, Any]]:
         """Readable proposal_search_exhausted reply that keeps the topic retryable."""
@@ -356,6 +362,7 @@ async def commit_binary_step_impl(
                 "topicId": topic_id,
                 "content": initial_request,
                 "requestProposal": True,
+                "presetDirection": topic_direction if topic_entry == "preset" else None,
                 "idempotencyKey": idempotency_key,
             }
         guidance: dict[str, Any] = {
@@ -614,6 +621,7 @@ async def commit_binary_step_impl(
                 "updatedAt": now_iso,
             }
 
+    topic_state["entry"] = topic_entry
     with db.write_tx() as conn:
         cur_session, cur_ver = require_current_version_tx(
             conn, session.session_id, current_ver.version_id, clock=clock
@@ -638,6 +646,8 @@ async def commit_binary_step_impl(
                     "messageKey": idempotency_key,
                     "baseVersionId": cur_ver.version_id,
                     "topicId": topic_id,
+                    "entry": topic_entry,
+                    "direction": topic_direction,
                 },
                 now_iso,
             )
@@ -716,6 +726,8 @@ async def commit_binary_step_impl(
                 or (action == "ask" and not salvaged and not search_exhausted),
                 "verifiedProposal": proposal_res is not None,
                 "proposalRequested": True,
+                "entry": topic_entry,
+                "direction": topic_direction,
                 "attemptsUsed": total_attempts,
                 "latencyMs": step_res.latency_ms,
                 **attempt_failures_field(attempt_failures),

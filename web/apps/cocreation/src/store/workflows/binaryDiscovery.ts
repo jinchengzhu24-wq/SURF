@@ -207,6 +207,7 @@ export async function retryBinaryProposal(): Promise<void> {
       baseVersionId: action.baseVersionId,
       idempotencyKey: action.idempotencyKey,
       requestProposal: action.requestProposal,
+      ...(action.presetDirection ? { presetDirection: action.presetDirection } : {}),
     };
     await workflowHooks.submitPendingMessage?.();
     return;

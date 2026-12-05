@@ -171,6 +171,16 @@ export interface BinaryQuestion {
   choices: BinaryChoice[];
 }
 
+/** Phase-4 direction buttons: the direction is decided by the button, not by the model. */
+export type PresetDirection = "easier" | "harder" | "roomier" | "cramped";
+
+export const PRESET_DIRECTIONS: readonly PresetDirection[] = [
+  "easier",
+  "harder",
+  "roomier",
+  "cramped",
+];
+
 export interface BinaryRetryAction {
   kind: "start" | "choice" | "cancel";
   baseVersionId: string;
@@ -181,6 +191,7 @@ export interface BinaryRetryAction {
   displayLanguage?: Language;
   content?: string;
   requestProposal?: boolean;
+  presetDirection?: PresetDirection | null;
 }
 
 export interface BinaryDiscovery {
@@ -438,6 +449,7 @@ export interface PendingMessage {
   baseVersionId: string;
   idempotencyKey: string;
   requestProposal?: boolean;
+  presetDirection?: PresetDirection;
   action?: MessageAction;
   sourceTurnId?: string;
   challengeId?: string;

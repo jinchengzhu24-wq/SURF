@@ -193,6 +193,8 @@ class MessageRequest(StrictModel):
     baseVersionId: str
     idempotencyKey: str
     requestProposal: bool = False
+    # Phase-4 direction button: the direction is decided by the button, not by the model.
+    presetDirection: Literal["easier", "harder", "roomier", "cramped"] | None = None
     action: Literal[
         "none",
         "send",

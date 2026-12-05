@@ -1,4 +1,4 @@
-import type { PendingBinaryAction, PendingMessage } from "../types";
+import { PRESET_DIRECTIONS, type PendingBinaryAction, type PendingMessage } from "../types";
 
 export const STORAGE_NAMESPACE = "sokoban.cocreation.v1:";
 export const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -261,6 +261,12 @@ export function readValidatedPendingMessage(
     return null;
   }
   if (pending.requestProposal !== undefined && typeof pending.requestProposal !== "boolean") {
+    return null;
+  }
+  if (
+    pending.presetDirection !== undefined &&
+    (!PRESET_DIRECTIONS.includes(pending.presetDirection) || pending.requestProposal !== true)
+  ) {
     return null;
   }
   if (

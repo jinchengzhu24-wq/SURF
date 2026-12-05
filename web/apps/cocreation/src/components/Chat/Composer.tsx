@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { localizeError, t } from "../../i18n";
 import {
   MAX_MESSAGE_LENGTH,
@@ -47,11 +47,13 @@ import {
   retryBinaryProposal,
   retryPendingMessage,
   sendMessage,
+  sendPresetProposal,
   toggleProposalMode,
 } from "../../store/workflows";
 import type { StructuredErrorLike } from "../../types";
 import { TechnicalDetails } from "../Common/TechnicalDetails";
 import { tooltipHandlers } from "../Common/Tooltip";
+import { ProposalDirectionMenu, type ProposalDirectionOption } from "./ProposalDirectionMenu";
 
 interface EffectiveFailure {
   error: StructuredErrorLike | null;
@@ -82,6 +84,11 @@ export function Composer(): JSX.Element {
   const proposalPlanning = flowStatus === "planning";
   const proposalRetryPending = flowStatus === "retry_pending" && Boolean(pendingMessage.value);
   const binaryRetryPending = binaryActive && flowStatus === "retry_pending";
+
+  const [directionMenuOpen, setDirectionMenuOpen] = useState(false);
+  const proposalControlRef = useRef<HTMLDivElement>(null);
+  const proposalButtonRef = useRef<HTMLButtonElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if ((!editable || disagreementActive || intentConflictPending) && proposalMode.value) {
@@ -117,6 +124,34 @@ export function Composer(): JSX.Element {
   const proposalActive = proposalMode.value || proposalLocked;
   const proposalToggleDisabled =
     interactionBusy || !editable || disagreementActive || proposalLocked || intentConflictPending;
+
+  useEffect(() => {
+    if (proposalToggleDisabled && directionMenuOpen) setDirectionMenuOpen(false);
+  }, [proposalToggleDisabled, directionMenuOpen]);
+
+  const dismissDirectionMenu = useCallback((returnFocus: boolean) => {
+    setDirectionMenuOpen(false);
+    if (returnFocus) proposalButtonRef.current?.focus();
+  }, []);
+
+  const selectDirection = useCallback((option: ProposalDirectionOption) => {
+    setDirectionMenuOpen(false);
+    if (option === "other") {
+      setProposalMode(true);
+      textareaRef.current?.focus();
+      return;
+    }
+    void sendPresetProposal(option);
+  }, []);
+
+  const onProposalButtonClick = () => {
+    if (proposalMode.value) {
+      // "Something else" is on: the same button turns it off again.
+      toggleProposalMode();
+      return;
+    }
+    setDirectionMenuOpen((open) => !open);
+  };
   const sendDisabled = inputDisabled || !text.trim();
   const cancelDisabled = interactionBusy || !editable || proposalPlanning;
 
@@ -285,6 +320,7 @@ export function Composer(): JSX.Element {
           {t(lang, "messageLabel")}
         </label>
         <textarea
+          ref={textareaRef}
           id="messageInput"
           aria-describedby={feedbackMessage ? "chatControlHint" : undefined}
           rows={2}
@@ -303,16 +339,28 @@ export function Composer(): JSX.Element {
           }}
         />
         <div class="composer-actions">
-          <div class="proposal-control">
+          <div class="proposal-control" ref={proposalControlRef}>
+            {directionMenuOpen ? (
+              <ProposalDirectionMenu
+                id="proposalDirectionMenu"
+                lang={lang}
+                containerRef={proposalControlRef}
+                onSelect={selectDirection}
+                onDismiss={dismissDirectionMenu}
+              />
+            ) : null}
             <button
-              class={`secondary-button proposal-mode-toggle${proposalActive ? " is-active" : ""}`}
+              ref={proposalButtonRef}
+              class={`secondary-button proposal-mode-toggle${proposalActive ? " is-active" : ""}${directionMenuOpen ? " is-open" : ""}`}
               type="button"
-              aria-pressed={proposalActive ? "true" : "false"}
+              aria-haspopup="menu"
+              aria-expanded={directionMenuOpen ? "true" : "false"}
+              aria-controls={directionMenuOpen ? "proposalDirectionMenu" : undefined}
               aria-describedby="proposalModeCaption proposalModeHelp"
               aria-label={t(lang, "requestProposalHint")}
               disabled={proposalToggleDisabled}
               aria-disabled={proposalToggleDisabled ? "true" : undefined}
-              onClick={toggleProposalMode}
+              onClick={onProposalButtonClick}
               {...tooltipHandlers({
                 kind: "action",
                 helpKey: "proposalRequest",

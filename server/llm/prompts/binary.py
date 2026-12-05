@@ -16,6 +16,7 @@ def _build_binary_discovery_system(
     can_ask: bool,
     has_verified_options: bool = False,
     question_limit: int = 3,
+    preset: bool = False,
 ) -> str:
     lines = [
         "You are the Policy-2 Sokoban co-creation binary discovery planner. Return ONLY JSON "
@@ -95,6 +96,14 @@ def _build_binary_discovery_system(
             "- Asking is disabled because questionCount >= 3 (question and branches are omitted "
             "from the schema); choose 'plan', 'protected_refusal', or 'blocked'."
         )
+    if preset and can_ask:
+        lines.append(
+            "topic.presetDirection is set: the player pressed a direction button instead of "
+            "describing the change, so the direction is already decided and only HOW is open. "
+            "Prefer action='ask' with two branches that achieve that direction in different "
+            "ways (copied from verifiedFeasibleOptions when present); label each branch by "
+            "what it does on this map, and ask which way the player prefers."
+        )
     lines.append(
         "- If only ONE verified direction can satisfy the request, choose 'plan' with that "
         "strategy instead of 'blocked' or a forced second branch.\n"
@@ -153,11 +162,13 @@ def build_binary_discovery_messages(
     language: str = "en",
     verified_feasible_options: Sequence[Mapping[str, Any]] = (),
     question_limit: int = 3,
+    preset_direction: str | None = None,
 ) -> list[dict[str, str]]:
     """Build Policy-2 binary discovery messages with all user/topic data in JSON.
 
     `verified_feasible_options` (L11): branches already realized by deterministic search on
     this Stage, offered on the first attempt so the model does not guess infeasible ones.
+    `preset_direction`: the phase-4 direction button the topic started from (if any).
     """
     locale = normalize_language(language)
     can_ask = int(question_count) < int(question_limit)
@@ -167,6 +178,7 @@ def build_binary_discovery_messages(
         can_ask=can_ask,
         has_verified_options=bool(options),
         question_limit=int(question_limit),
+        preset=preset_direction is not None,
     )
     payload = {
         "responseLanguage": locale,
@@ -175,6 +187,7 @@ def build_binary_discovery_messages(
             "initialRequest": str(initial_request),
             "questionCount": int(question_count),
             "selectedChoices": [dict(c) for c in selected_choices],
+            **({"presetDirection": preset_direction} if preset_direction else {}),
         },
         "verifiedInitialRequirements": (
             dict(verified_initial_requirements)

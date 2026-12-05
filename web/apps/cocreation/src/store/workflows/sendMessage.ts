@@ -1,7 +1,9 @@
 import { COMPONENT_RECOVERY_TIMEOUT_MS } from "../../api/cocreationApi";
 import { REQUEST_COPY, t } from "../../i18n";
 import { recordReplyDiagnostic } from "../../storage/safeStorage";
-import type { ComponentRecovery, RevisionCardAction, Session, Turn } from "../../types";
+import type {
+  ComponentRecovery, PresetDirection, RevisionCardAction, Session, Turn,
+} from "../../types";
 import {
   canUseChallengeChoice, chatBusy, chatBusyVersionId, chatError, chatStatus,
   clearComposerText, clearPendingMessage, clearReplyNotice, composerText,
@@ -101,6 +103,32 @@ export async function sendMessage(): Promise<void> {
       ...(challenge ? { action: "continue_challenge" as const, challengeId: challenge.challengeId } : {}),
     };
   }
+  persistPendingMessage();
+  await submitPendingMessage();
+}
+
+/**
+ * Phase-4 direction button: request a plan for `direction` at once, without typing.
+ * The chat shows the fixed preset copy as the player's turn; the backend derives the
+ * initial requirement from the direction instead of asking the model to interpret it.
+ */
+export async function sendPresetProposal(direction: PresetDirection): Promise<void> {
+  const s = session.value;
+  if (
+    !s || busy.value || unityPlayActive.value || !canEditSelected.value ||
+    proposalFlowActive.value || selectedStageHasActiveDisagreement.value ||
+    activeChallengeState.value
+  ) {
+    return;
+  }
+  setProposalMode(false);
+  pendingMessage.value = {
+    content: REQUEST_COPY[language.value].presetDirections[direction],
+    baseVersionId: s.currentVersionId,
+    idempotencyKey: uniqueId(`preset-${direction}`),
+    requestProposal: true,
+    presetDirection: direction,
+  };
   persistPendingMessage();
   await submitPendingMessage();
 }

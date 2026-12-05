@@ -93,7 +93,9 @@ export function isCardActionPending(pending: PendingMessage | null | undefined):
     pending.action === "execute_revision" ||
     pending.action === "challenge_revision" ||
     pending.action === "alternative_revision" ||
-    (pending.action === "continue_challenge" && Boolean(pending.challengeChoice))
+    (pending.action === "continue_challenge" && Boolean(pending.challengeChoice)) ||
+    // A direction button sends fixed copy: it never owns or clears the composer draft.
+    Boolean(pending.presetDirection)
   );
 }
 

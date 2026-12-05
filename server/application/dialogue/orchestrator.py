@@ -22,6 +22,7 @@ from server.domain.errors import (
     NotFoundError,
     ValidationError,
 )
+from server.domain.proposals.directions import CONCRETE_DIRECTIONS
 from server.llm.pipelines.understanding import UnderstandingPipeline
 from server.persistence.database import SQLiteDatabase
 from server.persistence.models import RevisionChallengeRecord, SessionReadModel
@@ -99,6 +100,7 @@ class MessageOrchestrator:
         content: str = "",
         action: MessageAction = "send",
         request_proposal: bool = False,
+        preset_direction: str | None = None,
         assistant_turn_id: str | None = None,
         proposal_id: str | None = None,
         challenge_id: str | None = None,
@@ -107,7 +109,12 @@ class MessageOrchestrator:
         request_id: str = "",
         deadline: float | None = None,
     ) -> dict[str, Any]:
-        """Execute one idempotent Policy-2 message turn without holding write locks on LLM."""
+        """Execute one idempotent Policy-2 message turn without holding write locks on LLM.
+
+        `preset_direction` (phase-4 direction button) starts a proposal topic whose direction
+        and initial requirement come from the button; it needs `request_proposal` and a plain
+        send.
+        """
         require_browser_session(
             self._sessions_repo,
             session_id,
@@ -119,6 +126,13 @@ class MessageOrchestrator:
             raise ValidationError("MESSAGE_TOO_LONG", "error.validation_failed")
         if action == "send" and not clean_text and not exit_challenge:
             raise ValidationError("EMPTY_MESSAGE", "error.validation_failed")
+        if preset_direction is not None and (
+            preset_direction not in CONCRETE_DIRECTIONS
+            or not request_proposal
+            or action != "send"
+            or exit_challenge
+        ):
+            raise ValidationError("INVALID_PRESET_DIRECTION", "error.validation_failed")
 
         sig = request_digest(
             {
@@ -126,6 +140,7 @@ class MessageOrchestrator:
                 "baseVersionId": base_version_id,
                 "content": clean_text,
                 "requestProposal": bool(request_proposal),
+                "presetDirection": preset_direction,
                 "assistantTurnId": assistant_turn_id,
                 "proposalId": proposal_id,
                 "challengeId": challenge_id,
@@ -172,6 +187,7 @@ class MessageOrchestrator:
                 clean_text=clean_text,
                 action=action,
                 request_proposal=request_proposal,
+                preset_direction=preset_direction,
                 assistant_turn_id=assistant_turn_id,
                 proposal_id=proposal_id,
                 challenge_id=challenge_id,
@@ -211,6 +227,7 @@ class MessageOrchestrator:
         clean_text: str,
         action: MessageAction,
         request_proposal: bool,
+        preset_direction: str | None,
         assistant_turn_id: str | None,
         proposal_id: str | None,
         challenge_id: str | None,
@@ -310,6 +327,7 @@ class MessageOrchestrator:
                 request_id=request_id,
                 deadline=deadline,
                 complete_idempotency_scope="message",
+                preset_direction=preset_direction,
             )
         if action == "continue_challenge" or active_challenge is not None:
             if active_challenge is None:

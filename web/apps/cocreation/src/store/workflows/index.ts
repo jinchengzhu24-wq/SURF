@@ -23,6 +23,7 @@ export {
   scheduleComponentRecovery,
   sendChallengeChoice,
   sendMessage,
+  sendPresetProposal,
   sendRevisionCardAction,
   submitPendingMessage,
   toggleProposalMode,

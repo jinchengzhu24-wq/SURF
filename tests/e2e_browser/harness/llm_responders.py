@@ -397,6 +397,26 @@ def respond_binary_discovery(payload: Mapping[str, Any], schema_keys: set[str]) 
             "exactTransitions": [],
         }
 
+    verified = payload.get("verifiedFeasibleOptions") or []
+    if can_ask and topic.get("presetDirection") and len(verified) >= 2:
+        # Direction button: copy two verified options, as the prompt asks.
+        result.update(
+            {
+                "action": "ask",
+                "question": "你更喜欢哪种改法？" if zh else "Which way do you prefer?",
+                "branches": [
+                    {
+                        "label": (f"方案{index}" if zh else f"Option {index}"),
+                        "strategy": option["strategy"],
+                        "promise": option["promise"],
+                    }
+                    for index, option in enumerate(verified[:2], start=1)
+                ],
+                "planStrategies": [],
+            }
+        )
+        return result
+
     if can_ask and len(options) >= 2:
         result.update(
             {

@@ -7,8 +7,12 @@ from typing import Any
 
 from server.application.sessions import RoomSyncWriter, append_audit_event_tx
 from server.core.clock import Clock
+from server.core.grid import parse_grid
 from server.domain.errors import ConflictError, NotFoundError, ValidationError
+from server.domain.proposals import normalize_requirement_record, validate_requirement_record
+from server.domain.proposals.directions import preset_requirement_envelope
 from server.i18n.messages import normalize_language
+from server.llm.grounding import build_stage_facts
 from server.llm.pipelines.binary import BinaryDiscoveryPipeline
 from server.llm.pipelines.proposal import ProposalPipeline
 from server.persistence.database import SQLiteDatabase, dump_json
@@ -16,6 +20,25 @@ from server.persistence.models import SessionReadModel
 from server.persistence.repositories.operational_repo import OperationalRepository
 
 from ._binary_commit import commit_binary_step_impl
+
+
+def _preset_requirements(
+    current_ver: Any,
+    direction: str,
+    initial_turns: list[dict[str, Any]],
+    language: str,
+) -> dict[str, Any]:
+    """Verified initial requirement of a direction-button topic (no model involved)."""
+    snapshot = build_stage_facts(
+        parse_grid(current_ver.rows), current_ver.entity_bindings
+    ).to_prompt_dict()
+    raw, _ = normalize_requirement_record(
+        preset_requirement_envelope(direction, initial_turns[0], language),
+        initial_turns,
+        snapshot,
+        design_context=current_ver.design_context,
+    )
+    return validate_requirement_record(raw, initial_turns, snapshot)
 
 
 class BinaryDiscoveryHandler:
@@ -47,8 +70,14 @@ class BinaryDiscoveryHandler:
         request_id: str,
         deadline: float | None = None,
         complete_idempotency_scope: str | None = None,
+        preset_direction: str | None = None,
     ) -> dict[str, Any]:
-        """Run Policy-2 binary discovery OUTSIDE write_tx and commit question or proposal."""
+        """Run Policy-2 binary discovery OUTSIDE write_tx and commit question or proposal.
+
+        With `preset_direction` (phase-4 direction button) the topic direction is the button's
+        and the initial requirement is derived from it in code; the model only writes the A/B
+        question and labels.
+        """
         if self._binary_pipeline is None or self._proposal_pipeline is None:
             raise ConflictError("LLM_UNAVAILABLE", "error.configuration")
         session = read_model.session
@@ -68,18 +97,25 @@ class BinaryDiscoveryHandler:
         topic_id = f"top_{uuid.uuid4().hex[:16]}"
         turn_id_hint = f"user_{uuid.uuid4().hex[:12]}"
         initial_turns = [{"id": turn_id_hint, "content": user_text}]
+        preset_req = (
+            _preset_requirements(current_ver, preset_direction, initial_turns, session.language)
+            if preset_direction is not None
+            else None
+        )
         step_res = await self._binary_pipeline.run_step(
             grid_or_rows=current_ver.rows,
             initial_request=user_text,
             initial_designer_turns=initial_turns,
             question_count=0,
             selected_choices=(),
-            verified_initial_requirements=None,
+            verified_initial_requirements=preset_req,
             design_context=current_ver.design_context,
             entity_bindings=current_ver.entity_bindings,
             language=session.language,
             deadline=deadline,
             request_id=request_id or idempotency_key,
+            direction=preset_direction,
+            preset=preset_direction is not None,
         )
         return await self._commit_step(
             read_model=read_model,
@@ -92,6 +128,7 @@ class BinaryDiscoveryHandler:
             step_res=step_res,
             user_text=user_text,
             user_visible_action=True,
+            entry="preset" if preset_direction is not None else "free_text",
             idempotency_key=idempotency_key,
             request_id=request_id,
             deadline=deadline,
@@ -222,6 +259,7 @@ class BinaryDiscoveryHandler:
             display_language=locale_display,
             record_choice_selected=record_choice_selected,
             complete_idempotency_scope=complete_idempotency_scope,
+            entry=state.get("entry"),
         )
 
     async def cancel_topic(
@@ -286,6 +324,7 @@ class BinaryDiscoveryHandler:
         display_language: str | None = None,
         record_choice_selected: bool = False,
         complete_idempotency_scope: str | None = None,
+        entry: str | None = None,
     ) -> dict[str, Any]:
         return await commit_binary_step_impl(
             db=self._db,
@@ -309,4 +348,5 @@ class BinaryDiscoveryHandler:
             display_language=display_language,
             record_choice_selected=record_choice_selected,
             complete_idempotency_scope=complete_idempotency_scope,
+            entry=entry,
         )

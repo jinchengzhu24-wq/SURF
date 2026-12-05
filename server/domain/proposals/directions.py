@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from server.core.space_features import open_block_count
-from server.i18n.messages import MESSAGES
+from server.i18n.messages import MESSAGES, get_message
 
 from ._binary_geometry import corridor_section_run
 from .difficulty import EASIER_MIN_STEP_DELTA, HARDER_MIN_STEP_DELTA
@@ -302,6 +302,45 @@ def direction_candidate_order(direction: str | None) -> str | None:
     return entry[2] if entry is not None else None
 
 
+def preset_requirement_envelope(
+    direction: str, turn: Mapping[str, Any], language: str | None
+) -> dict[str, Any]:
+    """Raw requirement envelope for a direction button (phase 4), built without the model.
+
+    The button decides the direction, so the record is the direction's own requirement
+    (`DirectionSpec.requirement`), bound verbatim to the preset player turn. The caller still
+    validates it like any record.
+    """
+    spec = DIRECTION_BY_ID.get(direction)
+    if spec is None or spec.requirement is None or spec.statement_key is None:
+        raise ValueError(f"preset direction must be one of {sorted(CONCRETE_DIRECTIONS)}")
+    content = str(turn.get("content") or "").strip()
+    if not content:
+        raise ValueError("preset turn content must not be blank")
+    prop, relation, strength = spec.requirement
+    return {
+        "requirements": [
+            {
+                "component": "gameplay",
+                "property": prop,
+                "relation": relation,
+                "strength": strength,
+                "entities": [],
+                "value": None,
+                "unit": "none",
+                "priorityEvidenceSpan": "",
+                "focused": False,
+                "sourceTurnId": str(turn.get("id") or ""),
+                "evidenceSpan": content[:400],
+                "statement": get_message(spec.statement_key, language),
+                "scope": "all",
+            }
+        ],
+        "automaticBindings": [],
+        "exactTransitions": [],
+    }
+
+
 def tactic_serves(direction: str | None, serves: Sequence[str]) -> bool:
     """A/B offers, for a concrete direction, only tactics declared for it (or general ones)."""
     if direction not in CONCRETE_DIRECTIONS:
@@ -370,5 +409,6 @@ __all__ = [
     "meets_direction",
     "meets_step_goals",
     "miss_reason",
+    "preset_requirement_envelope",
     "tactic_serves",
 ]

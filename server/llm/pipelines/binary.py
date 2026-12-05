@@ -555,11 +555,15 @@ class BinaryDiscoveryPipeline:
         request_id: str = "",
         max_attempts: int = 2,
         direction: str | None = None,
+        preset: bool = False,
     ) -> BinaryDiscoveryResult:
         """Execute Policy-2 single-slot binary discovery with bounded deterministic preflight.
 
         `direction` is the topic's direction (easier/harder/roomier/cramped/other); when absent
-        it is read from the verified requirement record.
+        it is read from the verified requirement record. `preset` marks a topic started from a
+        phase-4 direction button: the caller passes the code-derived record, the model only
+        writes the A/B question and labels, and when no option of that direction is verified
+        on this Stage the step reports `directions_exhausted` without calling the model.
         """
         locale = normalize_language(language)
         grid = parse_grid(grid_or_rows)
@@ -577,6 +581,7 @@ class BinaryDiscoveryPipeline:
             design_context=design_context,
             language=locale,
             question_limit=question_limit,
+            preset_direction=direction if preset else None,
         )
         prior_promises = [choice["promise"] for choice in selected_choices if "promise" in choice]
         prior_sigs = {binary_signature(p) for p in prior_promises}
@@ -727,7 +732,21 @@ class BinaryDiscoveryPipeline:
             counts = dict.fromkeys(MENU_SLOT_CAPS, 0)
             started = self.clock.monotonic()
             templates = fallback_branch_templates(grid.rows, locale)
-            stats = {"templates": len(templates), "verified": 0, "skippedByBudget": 0}
+            # Once the direction is known (a direction button, or a verified record) only the
+            # tactics declared for it are preflighted; before that, every tactic is.
+            menu_direction = _resolve_direction(direction, verified_initial_requirements)
+            if menu_direction in CONCRETE_DIRECTIONS:
+                templates = [
+                    template
+                    for template in templates
+                    if menu_direction in STRATEGY_BY_KIND[template["promise"]["kind"]].serves
+                ]
+            stats = {
+                "direction": menu_direction,
+                "templates": len(templates),
+                "verified": 0,
+                "skippedByBudget": 0,
+            }
             for position, template in enumerate(templates):
                 if self.clock.monotonic() >= menu_deadline:
                     stats["skippedByBudget"] = len(templates) - position
@@ -1203,6 +1222,41 @@ class BinaryDiscoveryPipeline:
             except (SolverError, TimeoutError, ValueError):
                 upfront_menu = []
                 state_holder.pop("menu", None)
+            menu_complete = "menu" in state_holder and not (
+                state_holder.get("menu_stats") or {}
+            ).get("skippedByBudget")
+            if preset and not upfront_menu and menu_complete:
+                # Every option of the button's direction was tried and none is verified on
+                # this Stage: say so (no greyed-out buttons, user decision 2026-12-04) instead
+                # of letting the model guess branches that cannot pass.
+                logger.warning(
+                    "binary discovery preset direction has no verified option request_id=%s "
+                    "direction=%s menu=%s",
+                    request_id,
+                    direction,
+                    state_holder.get("menu_stats"),
+                )
+                return BinaryDiscoveryResult(
+                    step={
+                        "action": "blocked",
+                        "question": "",
+                        "note": "",
+                        "branches": [],
+                        "planStrategies": [],
+                        "protectedEntities": [],
+                        "initialRequirements": None,
+                    },
+                    initial_requirements=(
+                        dict(verified_initial_requirements)
+                        if verified_initial_requirements is not None
+                        else None
+                    ),
+                    direction=_resolve_direction(direction, verified_initial_requirements),
+                    branch_candidates=(),
+                    request_id=request_id,
+                    directions_exhausted=True,
+                    menu_stats=dict(state_holder.get("menu_stats") or {}),
+                )
             if upfront_menu:
                 messages = build_binary_discovery_messages(
                     stage_snapshot=snapshot,
@@ -1215,6 +1269,7 @@ class BinaryDiscoveryPipeline:
                     language=locale,
                     verified_feasible_options=_menu_options(upfront_menu, upfront_base),
                     question_limit=question_limit,
+                    preset_direction=direction if preset else None,
                 )
 
         now_mono = self.clock.monotonic()

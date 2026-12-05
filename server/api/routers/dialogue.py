@@ -59,6 +59,7 @@ async def send_message(
         content=payload.content,
         action=action,
         request_proposal=payload.requestProposal,
+        preset_direction=payload.presetDirection,
         assistant_turn_id=assistant_turn_id,
         proposal_id=proposal_id,
         challenge_id=payload.challengeId,
