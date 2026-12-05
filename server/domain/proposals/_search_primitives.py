@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from itertools import combinations
 from typing import Any
 
+from server.core.space_features import SPACE_WALKABLE, is_corridor_cell
+
 from .models import (
     BEAM_WIDTH,
     EFFECT_OPERATORS,
@@ -66,20 +68,86 @@ def _state_from_primitives(
     return SearchState(primitives, tuple("".join(row) for row in mutable))
 
 
+CANDIDATE_ORDERS = frozenset(
+    {"off_trace", "on_trace", "open_block_seed", "open_block_interior", "near_trace"}
+)
+
+
+def _order_key(order: str, neg_score: int, preserves: bool) -> tuple[int | bool, ...]:
+    if order == "on_trace":
+        return (preserves,)
+    if order in {"open_block_seed", "open_block_interior", "near_trace"}:
+        return (neg_score, not preserves)
+    return (not preserves,)
+
+
+def _walk(rows: Sequence[str], x: int, y: int) -> bool:
+    return 0 <= y < len(rows) and 0 <= x < len(rows[y]) and rows[y][x] in SPACE_WALKABLE
+
+
+def _seed_score(rows: Sequence[str], x: int, y: int) -> int:
+    """Open 2x2 areas completed by making (x, y) walkable."""
+    return sum(
+        all(
+            (cx, cy) == (x, y) or _walk(rows, cx, cy)
+            for cx, cy in ((ox, oy), (ox + 1, oy), (ox, oy + 1), (ox + 1, oy + 1))
+        )
+        for ox in (x - 1, x)
+        for oy in (y - 1, y)
+    )
+
+
+def _removal_score(
+    rows: Sequence[str], trace_cells: set[tuple[int, int]], x: int, y: int, order: str
+) -> int:
+    if order == "open_block_seed":
+        return _seed_score(rows, x, y)
+    if order == "near_trace":
+        # Shortcuts open next to the current route: obstacles touching more route cells first.
+        return sum((x + dx, y + dy) in trace_cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    return 0
+
+
+def _interior_score(rows: Sequence[str], x: int, y: int) -> int:
+    """Open 2x2 areas removed plus one-tile passage cells created by blocking (x, y)."""
+    blocks = sum(
+        all(
+            _walk(rows, cx, cy)
+            for cx, cy in ((ox, oy), (ox + 1, oy), (ox, oy + 1), (ox + 1, oy + 1))
+        )
+        for ox in (x - 1, x)
+        for oy in (y - 1, y)
+    )
+    changed = [list(row) for row in rows]
+    changed[y][x] = "#"
+    after = ["".join(row) for row in changed]
+    around = [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+    passages = sum(is_corridor_cell(after, cx, cy) for cx, cy in around) - sum(
+        is_corridor_cell(rows, cx, cy) for cx, cy in around
+    )
+    return blocks + max(0, passages)
+
+
 def _generate_primitives(
     rows: tuple[str, ...],
     strategy: RevisionStrategy,
     baseline_metrics: Mapping[str, Any],
     preserved_components: Sequence[str] | None,
     *,
-    lengthen: bool = False,
+    order: str = "off_trace",
 ) -> list[Primitive]:
     """Candidate edits, best first; the search truncates this list to PRIMITIVE_LIMIT.
 
-    Added tiles normally avoid the current solution route so the level stays solvable. With
-    `lengthen` (a "more steps" goal) the route tiles come first instead: blocking the current
-    route is what forces a longer solution, and off-route additions almost never do (offline:
-    14/60 generated maps lengthened with the old order, 60/60 trying route tiles first).
+    `order` says where candidate tiles come from first (see CANDIDATE_ORDERS):
+    - off_trace (default): added tiles avoid the current solution route, keeping the level
+      solvable;
+    - on_trace: route tiles first; blocking the current route is what forces a longer
+      solution (offline: 14/60 generated maps lengthened off-route, 60/60 on-route);
+    - open_block_seed: removals that complete the most open 2x2 floor areas first;
+    - open_block_interior: additions inside open 2x2 areas (or that create one-tile passage
+      cells) first;
+    - near_trace: removals touching the most cells of the current solution route first (where
+      shortcuts open; used for easier/shorter).
     """
     shell = connected_outer_shell(rows)
     trace_cells = _solution_trace_cells(rows, baseline_metrics.get("solution"))
@@ -156,6 +224,7 @@ def _generate_primitives(
                         ((x, y, ".", after),),
                         (x, y) not in trace_cells,
                         _focus_distance(strategy.focus, x, y),
+                        _interior_score(rows, x, y) if order == "open_block_interior" else 0,
                     )
                 )
         elif operator == "remove_wall":
@@ -167,6 +236,7 @@ def _generate_primitives(
                             ((x, y, "#", "."),),
                             True,
                             _focus_distance(strategy.focus, x, y),
+                            _removal_score(rows, trace_cells, x, y, order),
                         )
                     )
         elif operator == "remove_water":
@@ -177,6 +247,7 @@ def _generate_primitives(
                         ((x, y, "@", "."),),
                         True,
                         _focus_distance(strategy.focus, x, y),
+                        _removal_score(rows, trace_cells, x, y, order),
                     )
                 )
 
@@ -184,7 +255,7 @@ def _generate_primitives(
     primitives.sort(
         key=lambda item: (
             item.operator not in preferred,
-            item.preserves_solution if lengthen else not item.preserves_solution,
+            *_order_key(order, -item.score, item.preserves_solution),
             item.distance,
             len(item.changes),
             item.operator,
@@ -244,18 +315,20 @@ def _solution_trace_cells(rows: Sequence[str], solution: Any) -> set[tuple[int, 
     return traced
 
 
-def _select_beam(states: Sequence[SearchState], *, lengthen: bool = False) -> list[SearchState]:
+def _select_beam(states: Sequence[SearchState], *, order: str = "off_trace") -> list[SearchState]:
     unique: dict[tuple[str, ...], SearchState] = {}
     for state in states:
         unique.setdefault(state.rows, state)
     ordered = sorted(
         unique.values(),
         key=lambda state: (
-            # Same preference as `_generate_primitives`: route-blocking states first when
-            # the strategy has to lengthen the solution.
-            all(item.preserves_solution for item in state.primitives)
-            if lengthen
-            else not all(item.preserves_solution for item in state.primitives),
+            # Same preference as `_generate_primitives` (route-blocking states first for
+            # on_trace, highest space score first for the open-block orders).
+            *_order_key(
+                order,
+                -sum(item.score for item in state.primitives),
+                all(item.preserves_solution for item in state.primitives),
+            ),
             sum(item.distance for item in state.primitives),
             sum(len(item.changes) for item in state.primitives),
             tuple((item.operator, item.changes) for item in state.primitives),

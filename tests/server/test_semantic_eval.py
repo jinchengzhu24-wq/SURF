@@ -31,6 +31,7 @@ def _case(suite: dict, case_id: str) -> dict:
 
 
 def test_suite_validates_and_includes_difficulty_wish_routing_cases() -> None:
+    # 2026-12-04: the 12-03 exception is withdrawn; difficulty/space wishes stay ordinary.
     suite = load_suite()
     ids = {c["id"] for c in suite["cases"]}
     assert {
@@ -39,8 +40,17 @@ def test_suite_validates_and_includes_difficulty_wish_routing_cases() -> None:
         "en_easier_wish",
         "zh_difficulty_reaction",
         "en_difficulty_question",
+        "zh_harder_wish",
+        "en_harder_wish",
+        "zh_roomier_wish",
+        "en_cramped_wish",
+        "zh_negated_harder",
+        "zh_combined_wish",
     } <= ids
-    assert _case(suite, "zh_easier_wish")["expected"]["routeTarget"] == "binary_discovery"
+    for case_id in ("zh_easier_wish", "zh_shorter_route_wish", "en_easier_wish", "zh_harder_wish"):
+        expected = _case(suite, case_id)["expected"]
+        assert expected["routeTarget"] == "ordinary"
+        assert "revision_request" in expected["actsForbidden"]
     assert _case(suite, "zh_difficulty_reaction")["expected"]["routeTarget"] == "ordinary"
     # Earlier approved boundary is unchanged: non-difficulty wishes stay intent.
     assert "revision_request" in _case(suite, "zh_open_intent")["expected"]["actsForbidden"]
@@ -50,9 +60,9 @@ def test_route_target_expectation_is_scored() -> None:
     suite = load_suite()
     wish = _case(suite, "zh_easier_wish")
     text = wish["input"]["conversation"][-1]["content"]
-    assert check_result(wish, _routing(["revision_request"], "binary_discovery", text)) == []
+    assert check_result(wish, _routing(["intent"], "ordinary", text)) == []
     assert "unexpected_route_target" in check_result(
-        wish, _routing(["revision_request"], "ordinary", text)
+        wish, _routing(["intent"], "binary_discovery", text)
     )
     reaction = _case(suite, "zh_difficulty_reaction")
     text = reaction["input"]["conversation"][-1]["content"]
@@ -66,7 +76,7 @@ def test_route_target_expectation_is_scored() -> None:
             {
                 "caseId": "zh_easier_wish",
                 "repeat": 1,
-                "result": _routing(["intent"], "ordinary", text_of(wish)),
+                "result": _routing(["intent"], "binary_discovery", text_of(wish)),
             }
         ],
     }
@@ -84,9 +94,8 @@ def test_unknown_or_invalid_expectations_are_rejected(tmp_path) -> None:
         load_suite(path)
 
 
-def test_routing_prompt_treats_difficulty_wishes_as_revision_requests() -> None:
+def test_routing_prompt_keeps_difficulty_and_space_wishes_ordinary() -> None:
     system = build_turn_routing_messages(latest_user_message="我想让这关简单一些")[0]["content"]
-    assert "Exception (difficulty wishes)" in system
-    assert "routeTarget='binary_discovery'" in system
-    assert "Pure difficulty reactions or questions" in system
+    assert "Exception (difficulty wishes)" not in system
+    assert "only when the designer presses the proposal button" in system
     assert "Never promote evaluation, intent, or explanation_request" in system

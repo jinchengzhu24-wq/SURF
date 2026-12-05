@@ -21,6 +21,7 @@ from server.core.grid import (
 )
 from server.core.llm_client import AttemptFailure
 from server.core.solver import SolveResult, solve_min_pushes, solve_min_steps
+from server.core.space_features import space_features
 from server.domain.proposals import (
     RevisionPlan,
     build_tradeoff_notice,
@@ -28,6 +29,7 @@ from server.domain.proposals import (
     evaluate_requirements,
     goal_rank,
 )
+from server.domain.proposals.strategies import METRIC_PROMISE_KINDS
 
 _PUSH_KEYWORD_MARKERS = ("push", "pushes", "minimumpushes", "推", "推动")
 
@@ -247,7 +249,9 @@ def _witness_route_evidence(
     box_alternations = sum(
         left != right for left, right in zip(push_sequence, push_sequence[1:], strict=False)
     )
-    box_labels = {item["box"] for item in push_order}
+    # Sorted: a set of strings iterates in per-process hash order, which made the map-ops
+    # prompt (firstRuns/interruptions) differ from run to run.
+    box_labels = sorted({item["box"] for item in push_order})
     return {
         "mode": "verified_route_summary",
         "pushBlocks": len(push_order),
@@ -283,6 +287,9 @@ def compute_route_features(
         "routeMode": evidence.get("mode", "totals_only"),
         "entityPositions": evidence.get("entityPositions") or {},
     }
+    space = space_features(grid.rows)
+    features["openBlocks"] = space["openBlocks"]
+    features["corridorCells"] = space["corridorCells"]
     if evidence.get("mode") == "verified_route_summary":
         features.update(
             {
@@ -315,12 +322,18 @@ def build_candidate_validator(
     entity_bindings: Mapping[str, Any] | None = None,
 ) -> Callable[[Sequence[str]], SolveResult]:
     """Build deterministic validator checking solvability, promises, and requirements."""
+    map_promises = [
+        promise for promise in binary_promises if promise.get("kind") not in METRIC_PROMISE_KINDS
+    ]
 
     def _validate_candidate(candidate_rows: Sequence[str]) -> SolveResult:
         cand_grid = parse_grid(candidate_rows)
         fp = cand_grid.fingerprint()
         if fp in excluded_set:
             raise ValueError("CANDIDATE_DUPLICATED")
+        if map_promises:
+            # Map-only promises (space, obstacles, corridor) fail before the solver runs.
+            check_promises(base_grid.rows, cand_grid.rows, map_promises)
         budget = step_budget(deadline, clock)
         solved = solve_min_steps(cand_grid, deadline_seconds=budget, clock=clock)
         if binary_promises:

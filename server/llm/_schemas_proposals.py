@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
+    AliasChoices,
     Field,
     PrivateAttr,
     ValidationError,
@@ -73,7 +74,14 @@ class FocusAreaPayload(StrictSchema):
 
 
 class MetricGoalPayload(StrictSchema):
-    metric: Literal["solutionSteps", "solutionPushes", "minimumPushes", "searchedStates"]
+    metric: Literal[
+        "solutionSteps",
+        "solutionPushes",
+        "minimumPushes",
+        "searchedStates",
+        "openBlocks",
+        "corridorCells",
+    ]
     direction: Literal["increase", "decrease", "preserve"]
     minimum_delta: int = Field(default=1, alias="minimumDelta", ge=1, le=1000)
 
@@ -223,6 +231,8 @@ class RequirementItemPayload(StrictSchema):
         "solutionPushes",
         "boxAlternations",
         "longestPushRun",
+        "openBlocks",
+        "corridorCells",
         "timing",
         "dependency",
         "experience",
@@ -399,10 +409,13 @@ class ExactTransitionPayload(StrictSchema):
 
 
 class RequirementRecordPayload(StrictSchema):
-    # The model only classifies the difficulty wish; the platform derives the step goal from
-    # it (`server.domain.proposals.difficulty`) and strips this key before validation.
-    difficulty_direction: Literal["easier", "harder", "none"] = Field(
-        default="none", alias="difficultyDirection"
+    # The model only classifies the wish's direction; the platform derives the matching goal
+    # (`server.domain.proposals.difficulty.apply_direction`) and strips this key before
+    # validation. `difficultyDirection` is the phase-1 name and is still accepted.
+    direction: Literal["easier", "harder", "roomier", "cramped", "none"] = Field(
+        default="none",
+        validation_alias=AliasChoices("direction", "difficultyDirection"),
+        serialization_alias="direction",
     )
     requirements: list[RequirementItemPayload] = Field(default_factory=list, max_length=48)
     automatic_bindings: list[AutomaticBindingPayload] = Field(
@@ -576,6 +589,30 @@ class LongerSolutionPromisePayload(StrictSchema):
     focus: None = None
 
 
+class RoomierPromisePayload(StrictSchema):
+    """More open space: removed walls/water create at least 2 more open 2x2 floor areas."""
+
+    kind: Literal["roomier"]
+    component: Literal["water", "internal_walls", "obstacles"]
+    focus: None = None
+
+
+class NarrowCorridorPromisePayload(StrictSchema):
+    """Tighter: a corridor cross-section (same geometry as widen_corridor) loses >= 1 cell."""
+
+    kind: Literal["narrow_corridor"]
+    component: Literal["water", "internal_walls", "obstacles"]
+    corridor: BinaryCorridorPayload
+
+
+class CrampedPromisePayload(StrictSchema):
+    """Tighter: added walls/water remove at least 2 open 2x2 floor areas."""
+
+    kind: Literal["cramped"]
+    component: Literal["water", "internal_walls", "obstacles"]
+    focus: None = None
+
+
 # Discriminated by `kind` so a malformed promise reports only the errors of its own kind
 # instead of one error per union member (L8).
 BinaryPromisePayload = Annotated[
@@ -583,7 +620,10 @@ BinaryPromisePayload = Annotated[
     | WidenCorridorPromisePayload
     | ReshapeWaterPromisePayload
     | ShorterSolutionPromisePayload
-    | LongerSolutionPromisePayload,
+    | LongerSolutionPromisePayload
+    | RoomierPromisePayload
+    | CrampedPromisePayload
+    | NarrowCorridorPromisePayload,
     Field(discriminator="kind"),
 ]
 
@@ -951,8 +991,11 @@ __all__ = [
     "RevisionPlanPayload",
     "RevisionStrategyPayload",
     "ShorterSolutionPromisePayload",
+    "CrampedPromisePayload",
     "LongerSolutionPromisePayload",
+    "NarrowCorridorPromisePayload",
     "PROMISE_PAYLOAD_BY_KIND",
+    "RoomierPromisePayload",
     "WidenCorridorPromisePayload",
     "select_binary_discovery_schema",
 ]

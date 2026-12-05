@@ -1,11 +1,13 @@
-"""Policy-2 A/B strategy table: one `StrategySpec` per promise kind.
+"""Policy-2 tactics: one `TacticSpec` per promise kind (the "how" under each direction).
 
-Everything the platform knows about a binary-discovery direction lives here: which components
-and operators it needs, how its promise is verified, which requirement a chosen button
-compiles to, which search goal its preflight uses, its deterministic fallback templates, its
-menu slot, and the wording shown to the model. Adding a direction means adding one record
-here, one `*PromisePayload` class in the LLM schema layer and its i18n labels; the module
-checks itself at import time and refuses to load an incomplete table.
+Directions (`directions.py`) say what the designer wants and judge candidates once; a tactic
+is one concrete way to edit the map and declares which directions it `serves` (the first is
+its main direction). Everything the platform knows about a tactic lives here: components and
+operators, how its own promise is verified, which requirement a chosen button compiles to,
+its preflight search goal and candidate-tile order, its fallback templates, its menu slot and
+the wording shown to the model. Adding a tactic means one record here, one `*PromisePayload`
+class in the LLM schema layer and its i18n labels; both tables check themselves at import
+time and refuse to load when incomplete.
 
 Kind names are the public promise `kind` values stored in topics and sent to the model, so
 they never change. Every string here is part of a prompt, a repair hint or an error message:
@@ -18,10 +20,25 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from server.core.space_features import open_block_count
 from server.i18n.messages import MESSAGES, get_message
 
-from ._binary_geometry import _corridor_span, _focus_cells, corridor_candidates
-from .difficulty import HARDER_MIN_STEP_DELTA
+from ._binary_geometry import (
+    _corridor_span,
+    _focus_cells,
+    corridor_candidates,
+    corridor_section_run,
+    narrowable_corridor_candidates,
+)
+from .difficulty import EASIER_MIN_STEP_DELTA, HARDER_MIN_STEP_DELTA
+from .directions import (
+    CORRIDOR_MIN_DELTA,
+    CORRIDOR_MIN_SECTIONS,
+    DIRECTION_BY_ID,
+    DIRECTION_IDS,
+    DIRECTIONS,
+    SPACE_MIN_DELTA,
+)
 from .models import BinaryError
 
 # (passed, before, after) for one promise on one candidate.
@@ -36,23 +53,24 @@ PreconditionFn = Callable[
 ]
 TemplatesFn = Callable[[Sequence[str], str | None], list[dict[str, Any]]]
 
-MENU_SLOT_CAPS: dict[str, int] = {"other": 4, "harder": 2}
+MENU_SLOT_CAPS: dict[str, int] = {"other": 4, "harder": 2, "roomier": 2, "cramped": 3}
 
 
 @dataclass(frozen=True)
-class StrategySpec:
+class TacticSpec:
     kind: str
-    group: str  # difficulty | space | element
-    direction: str  # easier | harder | neutral
+    # Directions this tactic serves (first = main direction). A tactic still has to pass the
+    # direction's own check to be offered for it.
+    serves: tuple[str, ...]
     components: tuple[str, ...]
     accepts_focus: bool
     needs_corridor: bool
     effect: str
     operator_issue: OperatorIssueFn
     check: CheckFn
-    # Requirement a chosen button compiles to: promise component -> (component, property,
-    # relation).
-    requirement: Callable[[str], tuple[str, str, str]]
+    # Requirements a chosen button compiles to: promise component -> [(component, property,
+    # relation, strength), ...].
+    requirement: Callable[[str], list[tuple[str, str, str, str]]]
     # metricGoal the branch preflight searches with (None: the promise check alone decides).
     search_goal: Mapping[str, Any] | None
     templates: TemplatesFn
@@ -61,11 +79,21 @@ class StrategySpec:
     menu_slot: str
     alt_hint: str
     prompt_rule: str
+    # True when the promise check needs solver metrics (otherwise it is read off the map and
+    # can reject a candidate before the solver runs).
+    needs_solver_metrics: bool = False
+    # Where the search takes candidate tiles from first (None: off the current solution route,
+    # which keeps the level solvable). See `_search_primitives.CANDIDATE_ORDERS`.
+    candidate_order: str | None = None
     precondition: PreconditionFn | None = None
 
     @property
     def menu_cap(self) -> int:
         return MENU_SLOT_CAPS[self.menu_slot]
+
+
+# Phase-2 name of the same record.
+StrategySpec = TacticSpec
 
 
 # --- checks ---------------------------------------------------------------------------------
@@ -163,7 +191,7 @@ def _check_shorter_solution(
     validation: Any,
 ) -> CheckResult:
     before, after = _solution_steps("shorter_solution", baseline, validation)
-    return after < before, before, after
+    return before - after >= EASIER_MIN_STEP_DELTA, before, after
 
 
 def _check_longer_solution(
@@ -175,6 +203,60 @@ def _check_longer_solution(
 ) -> CheckResult:
     before, after = _solution_steps("longer_solution", baseline, validation)
     return after - before >= HARDER_MIN_STEP_DELTA, before, after
+
+
+def _check_roomier(
+    base: Sequence[str],
+    candidate: Sequence[str],
+    promise: Mapping[str, Any],
+    baseline: Any,
+    validation: Any,
+) -> CheckResult:
+    before, after = open_block_count(base), open_block_count(candidate)
+    return after - before >= SPACE_MIN_DELTA, before, after
+
+
+def _check_cramped(
+    base: Sequence[str],
+    candidate: Sequence[str],
+    promise: Mapping[str, Any],
+    baseline: Any,
+    validation: Any,
+) -> CheckResult:
+    before, after = open_block_count(base), open_block_count(candidate)
+    return before - after >= SPACE_MIN_DELTA, before, after
+
+
+def _check_narrow_corridor(
+    base: Sequence[str],
+    candidate: Sequence[str],
+    promise: Mapping[str, Any],
+    baseline: Any,
+    validation: Any,
+) -> CheckResult:
+    """The promised corridor is at least 1 cell narrower on CORRIDOR_MIN_SECTIONS consecutive
+    cross-sections (through the promised one) and still walkable there."""
+    c = promise["corridor"]
+    before = _corridor_span(base, c["row"], c["column"], c["axis"])
+    after = _corridor_span(candidate, c["row"], c["column"], c["axis"])
+    along = _corridor_span(
+        base,
+        c["row"],
+        c["column"],
+        "vertical" if c["axis"] == "horizontal" else "horizontal",
+    )
+    passed = (
+        before >= 2
+        and along >= 3
+        and before < along
+        and 0 < after
+        and before - after >= CORRIDOR_MIN_DELTA
+        and corridor_section_run(
+            base, candidate, c["row"], c["column"], c["axis"], widen=False
+        )
+        >= CORRIDOR_MIN_SECTIONS
+    )
+    return passed, before, after
 
 
 # --- operator requirements (schema-level, per model branch) ---------------------------------
@@ -216,22 +298,23 @@ def _reshape_water_issue(component: str, usable: frozenset[str], edit_budget: in
     return None
 
 
-def _longer_solution_issue(
-    component: str, usable: frozenset[str], edit_budget: int
-) -> str | None:
-    needed = (
-        {"add_wall"}
-        if component == "internal_walls"
-        else {"add_water"}
-        if component == "water"
-        else {"add_wall", "add_water"}
-    )
-    if not (usable & needed):
-        return (
-            f"promise longer_solution/{component} requires one of {sorted(needed)} in usable "
-            f"strategy.operators (got usable={sorted(usable)})."
+def _addition_issue(kind: str) -> OperatorIssueFn:
+    def issue(component: str, usable: frozenset[str], edit_budget: int) -> str | None:
+        needed = (
+            {"add_wall"}
+            if component == "internal_walls"
+            else {"add_water"}
+            if component == "water"
+            else {"add_wall", "add_water"}
         )
-    return None
+        if not (usable & needed):
+            return (
+                f"promise {kind}/{component} requires one of {sorted(needed)} in usable "
+                f"strategy.operators (got usable={sorted(usable)})."
+            )
+        return None
+
+    return issue
 
 
 def _no_operator_issue(component: str, usable: frozenset[str], edit_budget: int) -> str | None:
@@ -461,12 +544,87 @@ def _widen_corridor_templates(rows: Sequence[str], language: str | None) -> list
     ]
 
 
+def _space_templates(kind: str, effect: str, verb: str) -> TemplatesFn:
+    def templates(rows: Sequence[str], language: str | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "label": get_message(f"binary.fallback.{kind}_walls", language),
+                "strategy": {
+                    "effect": effect,
+                    "focus": None,
+                    "operators": [f"{verb}_wall"],
+                    "preserve": ["water"],
+                    "editBudget": 2,
+                },
+                "promise": {"kind": kind, "component": "internal_walls", "focus": None},
+            },
+            {
+                "label": get_message(f"binary.fallback.{kind}_water", language),
+                "strategy": {
+                    "effect": effect,
+                    "focus": None,
+                    "operators": [f"{verb}_water"],
+                    "preserve": ["walls"],
+                    "editBudget": 2,
+                },
+                "promise": {"kind": kind, "component": "water", "focus": None},
+            },
+        ]
+
+    return templates
+
+
 def _no_templates(rows: Sequence[str], language: str | None) -> list[dict[str, Any]]:
     return []
 
 
-def _count_decrease(component: str) -> tuple[str, str, str]:
-    return ("water" if component == "water" else "wall", "count", "decrease")
+def _count_decrease(component: str) -> list[tuple[str, str, str, str]]:
+    return [("water" if component == "water" else "wall", "count", "decrease", "goal")]
+
+
+def _narrow_corridor_precondition(
+    rows: Sequence[str],
+    outer_shell: set[tuple[int, int]],
+    branch_index: int,
+    promise: Mapping[str, Any],
+    strategy: Mapping[str, Any] | None,
+) -> str | None:
+    corridor = promise.get("corridor")
+    if not isinstance(corridor, Mapping):
+        return None
+    row, col, axis = int(corridor["row"]), int(corridor["column"]), str(corridor["axis"])
+    width = _corridor_span(rows, row, col, axis)
+    along = _corridor_span(rows, row, col, "vertical" if axis == "horizontal" else "horizontal")
+    if width < 2 or along < 3 or width >= along:
+        return (
+            f"Branch {branch_index} narrow_corridor at ({row},{col}) axis='{axis}' needs a "
+            f"corridor at least 2 cells wide on the current Stage (width={width}, orthogonal "
+            f"length={along}; requires 2 <= width < length and length >= 3). Pick a wider "
+            "cross-section, or switch promise.kind to 'cramped'."
+        )
+    return None
+
+
+def _narrow_corridor_templates(rows: Sequence[str], language: str | None) -> list[dict[str, Any]]:
+    return [
+        {
+            "label": get_message("binary.fallback.narrow_corridor", language, row=row, column=col),
+            "strategy": {
+                "effect": "narrow_route",
+                "focus": {"row": row, "column": col, "radius": 1},
+                "operators": ["add_wall", "add_water"],
+                "preserve": [],
+                "editBudget": 2,
+            },
+            "promise": {
+                "kind": "narrow_corridor",
+                "component": "obstacles",
+                "focus": None,
+                "corridor": {"row": row, "column": col, "axis": axis},
+            },
+        }
+        for row, col, axis in narrowable_corridor_candidates(rows, limit=1)
+    ]
 
 
 # --- the table (declaration order = order of the promise kinds in the model prompt) ---------
@@ -474,8 +632,7 @@ def _count_decrease(component: str) -> tuple[str, str, str]:
 STRATEGIES: tuple[StrategySpec, ...] = (
     StrategySpec(
         kind="reduce_obstacles",
-        group="element",
-        direction="easier",
+        serves=("other",),
         components=("water", "internal_walls", "obstacles"),
         accepts_focus=True,
         needs_corridor=False,
@@ -498,8 +655,7 @@ STRATEGIES: tuple[StrategySpec, ...] = (
     ),
     StrategySpec(
         kind="widen_corridor",
-        group="space",
-        direction="easier",
+        serves=("roomier", "easier"),
         components=("water", "internal_walls", "obstacles"),
         accepts_focus=False,
         needs_corridor=True,
@@ -526,15 +682,14 @@ STRATEGIES: tuple[StrategySpec, ...] = (
     ),
     StrategySpec(
         kind="reshape_water",
-        group="element",
-        direction="neutral",
+        serves=("other",),
         components=("water",),
         accepts_focus=True,
         needs_corridor=False,
         effect="reshape_water",
         operator_issue=_reshape_water_issue,
         check=_check_reshape_water,
-        requirement=lambda component: ("water", "positions", "relocate"),
+        requirement=lambda component: [("water", "positions", "relocate", "goal")],
         search_goal=None,
         templates=_no_templates,
         template_rank=4,
@@ -550,15 +705,15 @@ STRATEGIES: tuple[StrategySpec, ...] = (
     ),
     StrategySpec(
         kind="shorter_solution",
-        group="difficulty",
-        direction="easier",
+        serves=("easier",),
+        needs_solver_metrics=True,
         components=("obstacles",),
         accepts_focus=False,
         needs_corridor=False,
         effect="open_route",
         operator_issue=_no_operator_issue,
         check=_check_shorter_solution,
-        requirement=lambda component: ("gameplay", "solutionSteps", "decrease"),
+        requirement=lambda component: [("gameplay", "solutionSteps", "decrease", "goal")],
         search_goal=None,
         templates=_shorter_solution_templates,
         template_rank=1,
@@ -566,18 +721,19 @@ STRATEGIES: tuple[StrategySpec, ...] = (
         menu_slot="other",
         alt_hint="switching to 'reduce_obstacles' or 'reshape_water'",
         prompt_rule="shorter_solution (component='obstacles')",
+        candidate_order="near_trace",
     ),
     StrategySpec(
         kind="longer_solution",
-        group="difficulty",
-        direction="harder",
+        serves=("harder",),
+        needs_solver_metrics=True,
         components=("water", "internal_walls", "obstacles"),
         accepts_focus=False,
         needs_corridor=False,
         effect="narrow_route",
-        operator_issue=_longer_solution_issue,
+        operator_issue=_addition_issue("longer_solution"),
         check=_check_longer_solution,
-        requirement=lambda component: ("gameplay", "solutionSteps", "increase"),
+        requirement=lambda component: [("gameplay", "solutionSteps", "increase", "goal")],
         # Preflight searches for "more steps" so added tiles on the current route come first.
         search_goal={
             "metric": "solutionSteps",
@@ -589,11 +745,94 @@ STRATEGIES: tuple[StrategySpec, ...] = (
         label_keys=("binary.fallback.longer_walls", "binary.fallback.longer_water"),
         menu_slot="harder",
         alt_hint="switching component (internal_walls <-> water) or using a verified entry",
+        candidate_order="on_trace",
         prompt_rule=(
             "longer_solution (harder: component in water/internal_walls/obstacles; requires "
             "matching add_water/add_wall in usable operators, effect='narrow_route'; focus "
             "null)"
         ),
+    ),
+    StrategySpec(
+        kind="roomier",
+        serves=("roomier",),
+        components=("water", "internal_walls", "obstacles"),
+        accepts_focus=False,
+        needs_corridor=False,
+        effect="open_route",
+        operator_issue=_removal_issue("roomier"),
+        check=_check_roomier,
+        requirement=lambda component: [("gameplay", "openBlocks", "increase", "goal")],
+        search_goal={
+            "metric": "openBlocks",
+            "direction": "increase",
+            "minimumDelta": SPACE_MIN_DELTA,
+        },
+        templates=_space_templates("roomier", "open_route", "remove"),
+        template_rank=5,
+        label_keys=("binary.fallback.roomier_walls", "binary.fallback.roomier_water"),
+        menu_slot="roomier",
+        alt_hint="switching component (internal_walls <-> water) or using a verified entry",
+        prompt_rule=(
+            "roomier (more open space: component in water/internal_walls/obstacles; requires "
+            "matching remove_wall/remove_water in usable operators; creates at least "
+            f"{SPACE_MIN_DELTA} more "
+            "open 2x2 floor areas; focus null)"
+        ),
+        candidate_order="open_block_seed",
+    ),
+    StrategySpec(
+        kind="cramped",
+        serves=("cramped",),
+        components=("water", "internal_walls", "obstacles"),
+        accepts_focus=False,
+        needs_corridor=False,
+        effect="narrow_route",
+        operator_issue=_addition_issue("cramped"),
+        check=_check_cramped,
+        requirement=lambda component: [("gameplay", "openBlocks", "decrease", "goal")],
+        search_goal={
+            "metric": "openBlocks",
+            "direction": "decrease",
+            "minimumDelta": SPACE_MIN_DELTA,
+        },
+        templates=_space_templates("cramped", "narrow_route", "add"),
+        template_rank=7,
+        label_keys=("binary.fallback.cramped_walls", "binary.fallback.cramped_water"),
+        menu_slot="cramped",
+        alt_hint="switching component (internal_walls <-> water) or using a verified entry",
+        prompt_rule=(
+            "cramped (tighter layout: component in water/internal_walls/obstacles; requires "
+            "matching add_wall/add_water in usable operators, effect='narrow_route'; removes "
+            f"at least {SPACE_MIN_DELTA} open 2x2 floor areas; focus null)"
+        ),
+        candidate_order="open_block_interior",
+    ),
+    StrategySpec(
+        kind="narrow_corridor",
+        # Mirror of widen_corridor (roomier, easier): a narrower corridor serves harder only
+        # when the direction check measures at least 2 more minimum moves.
+        serves=("cramped", "harder"),
+        components=("water", "internal_walls", "obstacles"),
+        accepts_focus=False,
+        needs_corridor=True,
+        effect="narrow_route",
+        operator_issue=_addition_issue("narrow_corridor"),
+        check=_check_narrow_corridor,
+        requirement=lambda component: [],
+        search_goal=None,
+        templates=_narrow_corridor_templates,
+        template_rank=6,
+        label_keys=("binary.fallback.narrow_corridor",),
+        menu_slot="cramped",
+        alt_hint="switching to 'cramped' or picking a wider corridor cross-section",
+        prompt_rule=(
+            "narrow_corridor (tighter: component in water/internal_walls/obstacles; requires "
+            "matching add_wall/add_water in usable operators, effect='narrow_route'; REQUIRED "
+            "corridor exactly like widen_corridor whose current width is at least 2; the width "
+            f"shrinks by at least 1 on {CORRIDOR_MIN_SECTIONS} consecutive cross-sections "
+            "through that cell, which stays walkable)"
+        ),
+        precondition=_narrow_corridor_precondition,
     ),
 )
 
@@ -601,34 +840,32 @@ STRATEGY_BY_KIND: dict[str, StrategySpec] = {spec.kind: spec for spec in STRATEG
 STRATEGY_KINDS: frozenset[str] = frozenset(STRATEGY_BY_KIND)
 # Branch promises measured by the verified minimum moves (before -> after).
 METRIC_PROMISE_KINDS: frozenset[str] = frozenset(
-    spec.kind for spec in STRATEGIES if spec.group == "difficulty"
+    spec.kind for spec in STRATEGIES if spec.needs_solver_metrics
 )
+TACTICS = STRATEGIES
+TACTIC_BY_KIND = STRATEGY_BY_KIND
 # Kinds that carry a `corridor` object (all others must send corridor=null).
 CORRIDOR_KINDS: tuple[str, ...] = tuple(spec.kind for spec in STRATEGIES if spec.needs_corridor)
-
-# Why a verified branch was rejected for a difficulty goal, keyed by the goal's direction.
-GOAL_MISS_REASONS: dict[str, str] = {
-    "harder": (
-        f"does not lengthen the solution by at least {HARDER_MIN_STEP_DELTA} moves; the "
-        "designer asked for a harder/longer level, so offer directions that block the "
-        "current route (longer_solution)"
-    ),
-    "easier": (
-        "does not shorten the solution; the designer asked for an easier/shorter level, so "
-        "offer directions that open the solution route"
-    ),
-}
-
 
 def strategy_for(promise: Mapping[str, Any]) -> StrategySpec | None:
     return STRATEGY_BY_KIND.get(str(promise.get("kind") or ""))
 
 
 def fallback_templates(rows: Sequence[str], language: str | None) -> list[dict[str, Any]]:
-    """All deterministic templates in menu order (the order bounds the verified menu)."""
+    """All deterministic templates in menu order (the order bounds the verified menu).
+
+    Round-robin by tactic (2026-12-04): first one template of every tactic in `template_rank`
+    order, then each tactic's second variant, and so on. Every tactic, and so every
+    direction, is verified early within the menu budget, and the verified list (and an A/B
+    built from it) prefers two different tactics over two variants of one.
+    """
+    per_kind = [
+        spec.templates(rows, language)
+        for spec in sorted(STRATEGIES, key=lambda item: item.template_rank)
+    ]
     templates: list[dict[str, Any]] = []
-    for spec in sorted(STRATEGIES, key=lambda item: item.template_rank):
-        templates.extend(spec.templates(rows, language))
+    for round_index in range(max((len(items) for items in per_kind), default=0)):
+        templates.extend(items[round_index] for items in per_kind if round_index < len(items))
     return templates
 
 
@@ -643,6 +880,49 @@ def promise_kinds_prompt() -> str:
         else:
             parts.append(", or " if index >= 2 else ", ")
     return "".join(parts)
+
+
+CANDIDATE_ORDERS: frozenset[str] = frozenset(
+    {"on_trace", "off_trace", "open_block_seed", "open_block_interior", "near_trace"}
+)
+# Order of the direction guidance in the prompt.
+_GUIDANCE_ORDER: tuple[str, ...] = ("harder", "easier", "roomier", "cramped")
+
+
+def tactics_serving(direction: str) -> list[TacticSpec]:
+    return [spec for spec in STRATEGIES if direction in spec.serves]
+
+
+def direction_guidance_prompt() -> str:
+    """The binary prompt's guidance: which tactics serve each direction (from the tables)."""
+    clauses: list[str] = []
+    for direction in _GUIDANCE_ORDER:
+        guidance = DIRECTION_BY_ID[direction].guidance
+        kinds = [spec.kind for spec in tactics_serving(direction)]
+        if guidance is None or not kinds:
+            continue
+        phrase, verb = guidance
+        listed = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " or " + kinds[-1]
+        clauses.append(f"for {phrase} {verb} {listed} branches")
+    return (
+        "Match the branches to the designer's wish: "
+        + "; ".join(clauses)
+        + ". Never remove obstacles or shorten the route for a harder request; otherwise "
+        "prefer removing obstacles when compatible. "
+    )
+
+
+# Phase-3 draft name.
+wish_guidance_prompt = direction_guidance_prompt
+
+
+def candidate_order_for(promises: Sequence[Mapping[str, Any]]) -> str | None:
+    """Candidate-tile order the search should use for these promises (first one declared)."""
+    for promise in promises:
+        spec = strategy_for(promise)
+        if spec is not None and spec.candidate_order is not None:
+            return spec.candidate_order
+    return None
 
 
 def search_goals_for(promises: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -667,10 +947,10 @@ def _self_check() -> None:
     if len(ranks) != len(set(ranks)):
         problems.append(f"duplicate template ranks {ranks}")
     for spec in STRATEGIES:
-        if spec.group not in {"difficulty", "space", "element"}:
-            problems.append(f"{spec.kind}: unknown group {spec.group!r}")
-        if spec.direction not in {"easier", "harder", "neutral"}:
-            problems.append(f"{spec.kind}: unknown direction {spec.direction!r}")
+        if not spec.serves or any(item not in DIRECTION_IDS for item in spec.serves):
+            problems.append(f"{spec.kind}: serves {spec.serves!r} must name known directions")
+        if spec.candidate_order is not None and spec.candidate_order not in CANDIDATE_ORDERS:
+            problems.append(f"{spec.kind}: unknown candidate order {spec.candidate_order!r}")
         if spec.menu_slot not in MENU_SLOT_CAPS:
             problems.append(f"{spec.kind}: unknown menu slot {spec.menu_slot!r}")
         if not spec.components:
@@ -684,6 +964,9 @@ def _self_check() -> None:
             entry = MESSAGES.get(key) or {}
             if not entry.get("en") or not entry.get("zh-CN"):
                 problems.append(f"{spec.kind}: i18n key {key!r} needs en and zh-CN text")
+    for direction in DIRECTIONS:
+        if not tactics_serving(direction.id):
+            problems.append(f"direction {direction.id!r} has no tactic serving it")
     if problems:
         raise RuntimeError("Invalid Policy-2 strategy table: " + "; ".join(problems))
 
@@ -692,16 +975,24 @@ _self_check()
 
 
 __all__ = [
+    "CANDIDATE_ORDERS",
     "CORRIDOR_KINDS",
-    "GOAL_MISS_REASONS",
     "MENU_SLOT_CAPS",
     "METRIC_PROMISE_KINDS",
+    "SPACE_MIN_DELTA",
     "STRATEGIES",
     "STRATEGY_BY_KIND",
     "STRATEGY_KINDS",
     "StrategySpec",
+    "TACTICS",
+    "TACTIC_BY_KIND",
+    "TacticSpec",
+    "direction_guidance_prompt",
+    "candidate_order_for",
     "fallback_templates",
     "promise_kinds_prompt",
     "search_goals_for",
     "strategy_for",
+    "tactics_serving",
+    "wish_guidance_prompt",
 ]

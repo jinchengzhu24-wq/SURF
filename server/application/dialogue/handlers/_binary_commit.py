@@ -332,6 +332,9 @@ async def commit_binary_step_impl(
     clean_choices = _sanitize_choices_for_state(prior_choices)
     initial_turn_id = str(initial_turns[0]["id"]) if initial_turns else ""
     search_exhausted = False
+    # Direction the step was judged against; stored on the topic so later steps and the final
+    # proposal use the same one (phase-4 buttons will set it directly).
+    topic_direction = str(getattr(step_res, "direction", "") or "other")
 
     def _retry_pending_outcome() -> tuple[dict[str, Any], dict[str, Any]]:
         """Readable proposal_search_exhausted reply that keeps the topic retryable."""
@@ -372,6 +375,7 @@ async def commit_binary_step_impl(
             "initialTurns": initial_turns,
             "userTurns": initial_turns,
             "initialRequirements": verified_initial_req,
+            "direction": topic_direction,
             "choices": clean_choices,
             "pendingQuestion": None,
             "retryAction": retry_action,
@@ -441,6 +445,7 @@ async def commit_binary_step_impl(
             "initialTurns": initial_turns,
             "userTurns": initial_turns,
             "initialRequirements": verified_initial_req,
+            "direction": topic_direction,
             "initialMessageKey": idempotency_key,
             "choices": clean_choices,
             "pendingQuestion": card,
@@ -471,6 +476,7 @@ async def commit_binary_step_impl(
             "choices": clean_choices,
             "pendingQuestion": None,
             "retryAction": None,
+            "direction": topic_direction,
             "failureCode": "BINARY_DIRECTIONS_UNAVAILABLE",
             "initialMessageKey": idempotency_key,
             "updatedAt": now_iso,
@@ -509,7 +515,11 @@ async def commit_binary_step_impl(
         precompiled = (
             plan_strategies if plan_strategies else _merge_choice_strategies(clean_choices)
         )
-        promises = [c["promise"] for c in clean_choices if c.get("promise")]
+        promises = [
+            *(c["promise"] for c in clean_choices if c.get("promise")),
+            # A planned step keeps the promise of the verified option it copied.
+            *(dict(p) for p in (getattr(step_res, "plan_promises", ()) or ())),
+        ]
         excluded_fps = _collect_excluded_fingerprints(read_model, current_ver)
         assert proposal_pipeline is not None
         try:
@@ -526,6 +536,17 @@ async def commit_binary_step_impl(
                 language=session.language,
                 deadline=deadline,
                 request_id=request_id or idempotency_key,
+                direction=topic_direction,
+                # Maps the A/B step already verified: the chosen option's (latest first) and
+                # the one backing a planned step.
+                seed_candidates=[
+                    *(
+                        tuple(choice["cachedRows"])
+                        for choice in reversed(clean_choices)
+                        if choice.get("cachedRows")
+                    ),
+                    *(getattr(step_res, "seed_rows", ()) or ()),
+                ],
             )
         except ProposalSearchExhausted as exc:
             search_exhausted = True
@@ -583,6 +604,7 @@ async def commit_binary_step_impl(
                 "initialTurns": initial_turns,
                 "userTurns": initial_turns,
                 "initialRequirements": verified_initial_req,
+                "direction": topic_direction,
                 "choices": clean_choices,
                 "pendingQuestion": None,
                 "retryAction": None,

@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from server.domain.proposals.strategies import promise_kinds_prompt
+from server.domain.proposals.strategies import promise_kinds_prompt, wish_guidance_prompt
 from server.i18n.messages import normalize_language
 
 
@@ -57,9 +57,8 @@ def _build_binary_discovery_system(
             "Each branch has label (short natural action without letter prefixes), strategy, and "
             "tagged promise: "
             + promise_kinds_prompt()
-            + "Prefer removing obstacles when compatible, EXCEPT when the designer wants a harder "
-            "or longer level: then use ONLY longer_solution branches (never remove obstacles "
-            "or shorten the route for a harder request). When selectedChoices is non-empty, each "
+            + wish_guidance_prompt()
+            + "When selectedChoices is non-empty, each "
             "branch strategy MUST satisfy ALL prior promises plus its new promise on the ORIGINAL "
             "Stage."
         )
@@ -67,14 +66,18 @@ def _build_binary_discovery_system(
             lines.append(
                 "verifiedFeasibleOptions lists strategy+promise pairs the platform has ALREADY "
                 "realized by deterministic search on this Stage. For action='ask', build each "
-                "branch from a DIFFERENT entry that fits the designer's request, copying its "
+                "branch from a DIFFERENT entry that fits the designer's request (preferably two "
+                "different promise kinds, i.e. two different tactics), copying its "
                 "strategy and promise exactly; write your own short natural labels and question "
                 "in responseLanguage, tied to the designer's words (do not echo the entry). Use a "
                 "branch outside the list ONLY when no listed entry fits the request; such a "
                 "branch must still satisfy every rule above and may be rejected. Each entry's "
-                "measuredEffect is the verified minimum moves/pushes before -> after (never copy "
-                "it into a branch). When the request is to make the level easier/simpler or the "
-                "route shorter, build branches ONLY from entries with "
+                "measuredEffect is the verified minimum moves/pushes and open 2x2 floor areas "
+                "(openBlocks) before -> after (never copy it into a branch). For more open "
+                "space build branches ONLY from entries with measuredEffect.opensSpace=true; "
+                "for a tighter layout ONLY from entries with measuredEffect.tightensSpace=true. "
+                "When the request is to make the level "
+                "easier/simpler or the route shorter, build branches ONLY from entries with "
                 "measuredEffect.shortensSolution=true; when it is to make the level harder or "
                 "the route longer, build them ONLY from entries with "
                 "measuredEffect.lengthensSolution=true. Branches that move the solution length "
@@ -117,12 +120,14 @@ def _build_binary_discovery_system(
             "experience/dependency -> seek|avoid (use component='gameplay', "
             "property='experience', relation='seek', value=null, unit='none' for qualitative "
             "corridor/route/feel wishes); timing -> early|later|seek|avoid. "
-            "Set initialRequirements.difficultyDirection: 'harder' when the designer wants "
-            "this level harder/more challenging or the route longer, 'easier' when they want "
-            "it easier/simpler or the route shorter, otherwise 'none'. The platform derives "
-            "the step goal from it (harder -> solutionSteps increase, easier -> solutionSteps "
-            "decrease); any solutionSteps/solutionPushes goal you write MUST point the same "
-            "way (harder is NEVER 'decrease'). "
+            "Set initialRequirements.direction: 'harder' when the designer wants this level "
+            "harder/more challenging or the route longer, 'easier' when they want it easier/"
+            "simpler or the route shorter, 'roomier' for more open space, 'cramped' for a "
+            "tighter, more cramped layout, otherwise 'none'. The platform derives the matching "
+            "goal from it (harder -> solutionSteps increase, easier -> solutionSteps decrease, "
+            "roomier/cramped -> more/fewer open 2x2 floor areas); any solutionSteps/"
+            "solutionPushes goal you write MUST point the same way (harder is NEVER "
+            "'decrease'). "
             "Write each requirement statement as a short goal phrase in the designer's "
             "language, never mentioning 'the designer', 'the user' or the platform; write "
             "question and note to the player in the second person. "

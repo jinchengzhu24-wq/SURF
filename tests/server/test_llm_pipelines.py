@@ -1350,6 +1350,45 @@ async def test_binary_discovery_merges_strategies_normalizes_reqs_checks_lang_an
                 ],
                 "planStrategies": [],
                 "protectedEntities": [],
+            },
+            {
+                "action": "ask",
+                "question": "Also adjust water or adjust bottom?",
+                "note": "Second step.",
+                "branches": [
+                    {
+                        "label": "Also clear water",
+                        "strategy": {
+                            "effect": "open_route",
+                            "focus": {"row": 5, "column": 6, "radius": 1},
+                            "operators": ["remove_water"],
+                            "preserve": ["walls"],
+                            "editBudget": 1,
+                        },
+                        "promise": {
+                            "kind": "reduce_obstacles",
+                            "component": "water",
+                            "focus": {"row": 5, "column": 6, "radius": 1},
+                        },
+                    },
+                    {
+                        "label": "Clear water widely",
+                        "strategy": {
+                            "effect": "open_route",
+                            "focus": None,
+                            "operators": ["remove_water"],
+                            "preserve": ["walls"],
+                            "editBudget": 2,
+                        },
+                        "promise": {
+                            "kind": "reduce_obstacles",
+                            "component": "water",
+                            "focus": None,
+                        },
+                    },
+                ],
+                "planStrategies": [],
+                "protectedEntities": [],
             }
         ]
     )
@@ -1364,7 +1403,11 @@ async def test_binary_discovery_merges_strategies_normalizes_reqs_checks_lang_an
         language="en",
         deadline=10.0 + 50.0,
     )
-    assert len(res2.branch_candidates) == 2
+    # 2026-12-04: both branches would realize the same map (the Stage has one water tile), so
+    # the second is retried and never offered as a duplicate: two different maps or one plan.
+    rows = [candidate.rows for candidate in res2.branch_candidates]
+    assert len(set(rows)) == len(rows)
+    assert len(rows) == 2 or res2.step["action"] == "plan" or res2.directions_exhausted
     # model_deadline = deadline - 20.0 = 40.0; timeout = min(70, 40 - 10) = 30.0
     assert t2.calls[0]["timeout_seconds"] == pytest.approx(30.0)
 

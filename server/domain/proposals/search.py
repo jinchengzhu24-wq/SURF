@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from server.core.space_features import space_features
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
 
 from ._search_primitives import (
@@ -20,6 +21,7 @@ from .models import (
     MAX_CONSTRUCTED_CANDIDATES,
     MAX_VALID_CANDIDATES,
     PRIMITIVE_LIMIT,
+    SPACE_GOAL_METRICS,
     MetricGoal,
     Primitive,
     ProposalSearchExhausted,
@@ -80,6 +82,14 @@ def _evaluate_state(
         _count_failure(diagnostics, "static_structure")
         return
 
+    space_goals = [goal for goal in strategy.metric_goals if goal.metric in SPACE_GOAL_METRICS]
+    if space_goals and _metric_matches(
+        space_goals, baseline_metrics, None, base_rows=base_rows, candidate_rows=state.rows
+    ) != len(space_goals):
+        # Space goals are read off the rows: reject before paying for a solve.
+        _count_failure(diagnostics, "metric_goal_not_met")
+        return
+
     try:
         validation = proposal_validator(list(state.rows))
         diagnostics["solvedCandidates"] += 1
@@ -95,7 +105,12 @@ def _evaluate_state(
         return
 
     metric_matches = _metric_matches(
-        strategy.metric_goals, baseline_metrics, validation, min_pushes_fn=min_pushes_fn
+        strategy.metric_goals,
+        baseline_metrics,
+        validation,
+        min_pushes_fn=min_pushes_fn,
+        base_rows=base_rows,
+        candidate_rows=state.rows,
     )
     if metric_matches != len(strategy.metric_goals):
         _count_failure(diagnostics, "metric_goal_not_met")
@@ -125,8 +140,18 @@ def _metric_matches(
     validation: Any,
     *,
     min_pushes_fn: Callable[[Any], int | None] | None = None,
+    base_rows: Sequence[str] | None = None,
+    candidate_rows: Sequence[str] | None = None,
 ) -> int:
     matches = 0
+    space_before: dict[str, int] = {}
+    space_after: dict[str, int] = {}
+    if base_rows is not None and candidate_rows is not None and any(
+        goal.metric in SPACE_GOAL_METRICS for goal in goals
+    ):
+        # Space goals are measured on the rows, not taken from solver metrics.
+        space_before = space_features(base_rows)
+        space_after = space_features(candidate_rows)
     values = {
         "solutionSteps": getattr(validation, "solution_steps", None),
         "solutionPushes": getattr(validation, "solution_pushes", None),
@@ -134,10 +159,13 @@ def _metric_matches(
         "searchedStates": getattr(validation, "searched_states", None),
     }
     for goal in goals:
-        before = baseline.get(goal.metric)
-        if goal.metric == "minimumPushes" and min_pushes_fn is not None:
-            values["minimumPushes"] = min_pushes_fn(validation.rows)
-        after = values.get(goal.metric)
+        if goal.metric in SPACE_GOAL_METRICS:
+            before, after = space_before.get(goal.metric), space_after.get(goal.metric)
+        else:
+            before = baseline.get(goal.metric)
+            if goal.metric == "minimumPushes" and min_pushes_fn is not None:
+                values["minimumPushes"] = min_pushes_fn(validation.rows)
+            after = values.get(goal.metric)
         if before is None or after is None:
             continue
         if (
@@ -154,6 +182,18 @@ def _count_failure(diagnostics: dict[str, Any], reason: str) -> None:
     reasons[reason] = reasons.get(reason, 0) + 1
 
 
+def _default_candidate_order(strategy: RevisionStrategy) -> str:
+    """Candidate order implied by a strategy's metric goals (explicit orders win)."""
+    goals = {(goal.metric, goal.direction) for goal in strategy.metric_goals}
+    if any(metric in _LENGTH_METRICS and direction == "increase" for metric, direction in goals):
+        return "on_trace"
+    if ("openBlocks", "increase") in goals:
+        return "open_block_seed"
+    if ("openBlocks", "decrease") in goals or ("corridorCells", "increase") in goals:
+        return "open_block_interior"
+    return "off_trace"
+
+
 def search_revision_plan(
     base_rows: Sequence[str],
     plan: RevisionPlan,
@@ -167,6 +207,7 @@ def search_revision_plan(
     maximum_valid_candidates: int = MAX_VALID_CANDIDATES,
     monotonic_fn: Callable[[], float] | None = None,
     min_pushes_fn: Callable[[Any], int | None] | None = None,
+    candidate_order: str | None = None,
 ) -> ProposalSearchResult:
     """Beam search over AI-editable wall/water operators with exact-transition short-circuiting."""
     now_fn = monotonic_fn or time.monotonic
@@ -246,12 +287,9 @@ def search_revision_plan(
             continue
 
         seen_maps = {rows}
-        lengthen = any(
-            goal.direction == "increase" and goal.metric in _LENGTH_METRICS
-            for goal in strategy.metric_goals
-        )
+        order = candidate_order or _default_candidate_order(strategy)
         primitives = _generate_primitives(
-            rows, strategy, baseline, preserved_components, lengthen=lengthen
+            rows, strategy, baseline, preserved_components, order=order
         )
         candidate_primitives: list[Primitive] = []
         seen_keys: set[tuple[str, tuple[tuple[int, int, str, str], ...]]] = set()
@@ -270,7 +308,7 @@ def search_revision_plan(
                 for p in candidate_primitives
                 if (s := _state_from_primitives(rows, (p,), strategy.edit_budget)) is not None
             ],
-            lengthen=lengthen,
+            order=order,
         )
 
         for depth in range(1, max_depth + 1):
@@ -322,7 +360,7 @@ def search_revision_plan(
                 or len(verified) >= maximum_valid_candidates
             ):
                 break
-            beam = _select_beam(next_states, lengthen=lengthen)
+            beam = _select_beam(next_states, order=order)
         if (
             diagnostics["constructedCandidates"] >= MAX_CONSTRUCTED_CANDIDATES
             or diagnostics["deadlineReached"]

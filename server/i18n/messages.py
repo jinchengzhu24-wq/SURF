@@ -191,6 +191,33 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Add water that blocks the current route",
         "zh-CN": "加一片水挡住现在的路线",
     },
+    "binary.fallback.roomier_walls": {
+        "en": "Remove walls to open up more space",
+        "zh-CN": "拆掉一些墙，腾出更多空地",
+    },
+    "binary.fallback.roomier_water": {
+        "en": "Remove water to open up more space",
+        "zh-CN": "移走一些水，腾出更多空地",
+    },
+    "binary.fallback.cramped_walls": {
+        "en": "Add walls to make the space tighter",
+        "zh-CN": "加一些墙，让空间更紧凑",
+    },
+    "binary.fallback.cramped_water": {
+        "en": "Add water to make the space tighter",
+        "zh-CN": "加一些水，让空间更紧凑",
+    },
+    "binary.fallback.narrow_corridor": {
+        "en": "Narrow the passage near row {row}, column {column}",
+        "zh-CN": "收窄第{row}行第{column}列附近的通道",
+    },
+    "direction.easier": {"en": "Make it easier", "zh-CN": "变简单"},
+    "direction.harder": {"en": "Make it harder", "zh-CN": "变难"},
+    "direction.roomier": {"en": "More open space", "zh-CN": "更开阔"},
+    "direction.cramped": {"en": "Tighter space", "zh-CN": "更逼仄"},
+    "direction.other": {"en": "Something else", "zh-CN": "其他想法"},
+    "requirements.space.roomier": {"en": "More open space", "zh-CN": "让空间更开阔"},
+    "requirements.space.cramped": {"en": "A tighter layout", "zh-CN": "让空间更紧凑"},
     "binary.fallback.widen_corridor": {
         "en": "Widen the passage near row {row}, column {column}",
         "zh-CN": "拓宽第{row}行第{column}列附近的通道",
@@ -320,6 +347,8 @@ MESSAGES: dict[str, dict[str, str]] = {
     "requirements.metric.wall_count": {"en": "walls", "zh-CN": "墙体"},
     "requirements.metric.solution_steps": {"en": "minimum moves", "zh-CN": "最少步数"},
     "requirements.metric.pushes": {"en": "box pushes", "zh-CN": "推箱次数"},
+    "requirements.metric.open_blocks": {"en": "open 2×2 areas", "zh-CN": "2×2 空地"},
+    "requirements.metric.corridor_cells": {"en": "one-tile passage cells", "zh-CN": "单格通道"},
     "requirements.tradeoff.locked": {
         "en": "Rechecked fixed requirements: {items}.",
         "zh-CN": "以下固定要求已经复验：{items}。",

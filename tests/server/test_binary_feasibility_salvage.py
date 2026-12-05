@@ -395,8 +395,12 @@ async def test_first_prompt_offers_verified_options_computed_once(
     kinds = {(o["promise"]["kind"], o["promise"]["component"]) for o in options}
     assert {("reduce_obstacles", "internal_walls"), ("reduce_obstacles", "water")} <= kinds
     assert "verifiedFeasibleOptions lists strategy+promise pairs" in system
-    # Same menu in the repair hint, searched only once for the whole request.
-    assert _menu_from_repair(transport) == options
+    # Same menu in the repair hint, searched only once for the whole request. The hint keeps
+    # the leading entries (same order) so it stays valid JSON within the 4000-character cap.
+    repair_options = _menu_from_repair(transport)
+    assert len(repair_options) >= 2
+    assert repair_options == options[: len(repair_options)]
+    assert len(transport.calls[1]["messages"][-1]["content"].split("\n", 1)[-1]) <= 4000
     assert calls == [1]
     assert result.attempts_used == 2
 
@@ -607,7 +611,10 @@ def test_requirement_metric_goals_are_carried_into_precompiled_strategies() -> N
     strategies = [{**_water_branch()["strategy"], "metricGoals": []}]
     merged = _with_requirement_metric_goals(strategies, record)
     assert merged is not None
-    assert merged[0]["metricGoals"] == [{"metric": "solutionSteps", "direction": "decrease"}]
+    # 2026-12-04: easier means at least 2 fewer minimum moves.
+    assert merged[0]["metricGoals"] == [
+        {"metric": "solutionSteps", "direction": "decrease", "minimumDelta": 2}
+    ]
     assert strategies[0]["metricGoals"] == []  # input untouched
     # Qualitative goals add nothing; no strategies stays None/empty.
     assert _with_requirement_metric_goals(strategies, _valid_initial_req())[0]["metricGoals"] == []

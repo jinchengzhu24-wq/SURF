@@ -202,6 +202,8 @@ class BinaryDiscoveryHandler:
             language=session.language,
             deadline=deadline,
             request_id=request_id or idempotency_key,
+            # Topics saved before directions existed carry none: read from the record.
+            direction=state.get("direction"),
         )
         return await self._commit_step(
             read_model=read_model,

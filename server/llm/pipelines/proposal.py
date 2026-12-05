@@ -49,10 +49,23 @@ from server.domain.proposals import (
     validate_revision_plan_against_map,
 )
 from server.domain.proposals.difficulty import (
+    EASIER_MIN_STEP_DELTA,
     HARDER_MIN_STEP_DELTA,
     DifficultyDirectionError,
-    apply_difficulty_direction,
+    apply_direction,
 )
+from server.domain.proposals.directions import (
+    DIRECTION_BY_ID,
+    SPACE_DIRECTION_IDS,
+    SPACE_MIN_DELTA,
+    DirectionContext,
+    difficulty_goals,
+    direction_candidate_order,
+    direction_from_record,
+    direction_search_goals,
+    meets_direction,
+)
+from server.domain.proposals.strategies import candidate_order_for
 from server.i18n.messages import normalize_language
 from server.llm._schemas_proposals import (
     MapOperationsPayload,
@@ -271,7 +284,9 @@ def _minimum_pushes_or_none(rows: Sequence[str], *, deadline: float, clock: Cloc
         return None
 
 
-_SEARCHABLE_GOAL_METRICS = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
+_SEARCHABLE_GOAL_METRICS = frozenset(
+    {"solutionSteps", "solutionPushes", "minimumPushes", "openBlocks", "corridorCells"}
+)
 
 
 def derive_difficulty_goals(
@@ -285,9 +300,10 @@ def derive_difficulty_goals(
     direction is a retryable validation failure (`REQUIREMENT_DIRECTION_CONFLICT`).
     """
     payload = dict(raw_record)
-    direction = str(payload.pop("difficultyDirection", None) or "none")
+    legacy = payload.pop("difficultyDirection", None)
+    direction = str(payload.pop("direction", None) or legacy or "none")
     try:
-        return apply_difficulty_direction(payload, direction, designer_turns, language=language)
+        return apply_direction(payload, direction, designer_turns, language=language)
     except DifficultyDirectionError as exc:
         raise LLMValidationError("REQUIREMENT_DIRECTION_CONFLICT", str(exc)) from exc
 
@@ -315,27 +331,43 @@ def _meets_goal_properties(
     )
 
 
-def _requires_harder_steps(record: Mapping[str, Any] | None) -> bool:
-    return any(
-        isinstance(item, Mapping)
-        and item.get("property") == "solutionSteps"
-        and item.get("relation") == "increase"
-        and item.get("strength") == "goal"
-        for item in (record or {}).get("requirements") or ()
-    )
+_STEP_GOAL_MINIMUM = {"increase": HARDER_MIN_STEP_DELTA, "decrease": EASIER_MIN_STEP_DELTA}
 
 
-def _meets_harder_minimum(
-    record: Mapping[str, Any] | None, baseline: SolveResult, candidate: SolveResult
+def _goal_minimum_delta(metric: str, direction: str) -> int | None:
+    """Smallest change that counts for a goal (None: any change in that direction)."""
+    if metric == "solutionSteps":
+        return _STEP_GOAL_MINIMUM.get(direction)
+    if metric in {"openBlocks", "corridorCells"} and direction in {"increase", "decrease"}:
+        return SPACE_MIN_DELTA
+    return None
+
+
+def _meets_topic_direction(
+    direction: str | None,
+    record: Mapping[str, Any] | None,
+    base_rows: Sequence[str],
+    baseline: SolveResult,
+    candidate_rows: Sequence[str],
+    candidate: SolveResult,
+    promises: Sequence[Mapping[str, Any]],
 ) -> bool:
-    """A harder (more steps) goal counts only with at least HARDER_MIN_STEP_DELTA more moves.
+    """Delivery guard: the candidate achieves the topic direction (judged by the direction
+    layer, every step/push goal of the record included: easier/harder need at least 2 moves).
 
-    The requirement evaluation marks any increase as fulfilled; a level 27 -> 28 is not
-    delivered as "harder".
+    The requirement evaluation marks any change in the right direction as fulfilled; a level
+    27 -> 28 (or 27 -> 26) is not delivered as harder (or easier).
     """
-    return not _requires_harder_steps(record) or (
-        candidate.solution_steps - baseline.solution_steps >= HARDER_MIN_STEP_DELTA
+    resolved = direction if direction in DIRECTION_BY_ID else direction_from_record(record)
+    ctx = DirectionContext(
+        base_rows=tuple(base_rows),
+        candidate_rows=tuple(candidate_rows),
+        base_solve=baseline,
+        candidate_solve=candidate,
+        promises=tuple(promises),
+        goals=difficulty_goals(record),
     )
+    return meets_direction(resolved, ctx, require_all=True)
 
 
 def _with_requirement_metric_goals(
@@ -362,8 +394,8 @@ def _with_requirement_metric_goals(
             "metric": metric,
             "direction": direction,
             **(
-                {"minimumDelta": HARDER_MIN_STEP_DELTA}
-                if metric == "solutionSteps" and direction == "increase"
+                {"minimumDelta": minimum}
+                if (minimum := _goal_minimum_delta(metric, direction)) is not None
                 else {}
             ),
         }
@@ -591,8 +623,16 @@ class ProposalPipeline:
         language: str = "en",
         deadline: float | None = None,
         request_id: str = "",
+        direction: str | None = None,
+        seed_candidates: Sequence[Sequence[str]] = (),
     ) -> ProposalResult:
-        """Run full proposal pipeline with lazy min-push solving and beam-search fallback."""
+        """Run full proposal pipeline with lazy min-push solving and beam-search fallback.
+
+        `direction` is the topic direction; every delivered candidate must achieve it
+        (absent: read from the requirement record). `seed_candidates` are maps the A/B step
+        already verified for this choice; one that still passes every check is delivered
+        before a new beam search.
+        """
         started = self.clock.perf_counter()
         locale = normalize_language(language)
         base_grid = parse_grid(grid_or_rows)
@@ -651,6 +691,25 @@ class ProposalPipeline:
             except ValueError:
                 pass
 
+        topic_direction = (
+            direction if direction in DIRECTION_BY_ID else direction_from_record(resolved_record)
+        )
+        space_goals = direction_search_goals(topic_direction, binary_promises)
+        if space_goals:
+            # Space directions steer the search toward candidates that achieve them (the
+            # delivery guard below would otherwise reject a merely "fewer obstacles" result).
+            strategies = []
+            for item in plan.as_dict()["strategies"]:
+                covered = {goal["metric"] for goal in item.get("metricGoals") or ()}
+                extra = [goal for goal in space_goals if goal["metric"] not in covered]
+                strategies.append(
+                    {**item, "metricGoals": [*(item.get("metricGoals") or ()), *extra][:3]}
+                )
+            try:
+                plan = parse_revision_plan({"strategies": strategies})
+            except ValueError:
+                pass
+
         need_pushes = requirements_mention_pushes(resolved_record, plan)
         budget = step_budget(deadline, self.clock)
 
@@ -683,6 +742,24 @@ class ProposalPipeline:
             outcomes_by_fp=outcomes_by_fp,
             entity_bindings=entity_bindings,
         )
+        if topic_direction in SPACE_DIRECTION_IDS:
+            # Space directions: candidates must achieve the direction during the search, not
+            # only at the delivery guard (a one-tile corridor change passes the promise only).
+            promise_validator = validate_candidate
+
+            def validate_candidate(candidate_rows: Sequence[str]) -> SolveResult:
+                solved = promise_validator(candidate_rows)
+                if not _meets_topic_direction(
+                    topic_direction,
+                    resolved_record,
+                    base_grid.rows,
+                    baseline_solve,
+                    candidate_rows,
+                    solved,
+                    binary_promises,
+                ):
+                    raise ValueError("DIRECTION_NOT_MET")
+                return solved
 
         verified: list[tuple[Grid, SolveResult, int]] = []
         op_messages = build_map_operations_messages(
@@ -802,8 +879,20 @@ class ProposalPipeline:
                 if _meets_goal_properties(
                     outcomes_by_fp.get(item[0].fingerprint(), []), goal_properties
                 )
-                and _meets_harder_minimum(resolved_record, baseline_solve, item[1])
             ]
+        verified = [
+            item
+            for item in verified
+            if _meets_topic_direction(
+                direction,
+                resolved_record,
+                base_grid.rows,
+                baseline_solve,
+                item[0].rows,
+                item[1],
+                binary_promises,
+            )
+        ]
 
         if verified:
             return select_best_llm_candidate(
@@ -817,6 +906,55 @@ class ProposalPipeline:
                 request_id=request_id,
                 latency_ms=round((self.clock.perf_counter() - started) * 1000),
                 need_pushes=need_pushes,
+                attempt_failures=tuple(failures),
+            )
+
+        # Maps the A/B step already verified for this choice (the chosen option, or the only
+        # verified direction it planned) are re-validated before searching again: the beam
+        # search is width-limited and can miss a map the step found (2026-12-04, real map
+        # where a verified 31 -> 29 option came back "not found").
+        def _accept_seed(seed: Sequence[str]) -> tuple[Grid, SolveResult] | None:
+            try:
+                seed_grid = parse_grid(seed)
+                solved = validate_candidate(seed_grid.rows)
+            except (GridValidationError, SolverError, ValueError):
+                return None
+            seed_fp = map_fingerprint(seed_grid.rows)
+            goals_ok = not goal_properties or _meets_goal_properties(
+                outcomes_by_fp.get(seed_fp, []), goal_properties
+            )
+            if not goals_ok or not _meets_topic_direction(
+                direction,
+                resolved_record,
+                base_grid.rows,
+                baseline_solve,
+                seed_grid.rows,
+                solved,
+                binary_promises,
+            ):
+                return None
+            return seed_grid, solved
+
+        for seed in seed_candidates:
+            accepted = await asyncio.to_thread(_accept_seed, seed)
+            if accepted is None:
+                continue
+            seed_grid, seed_solve = accepted
+            seed_fp = map_fingerprint(seed_grid.rows)
+            return ProposalResult(
+                candidate_grid=seed_grid,
+                solve_result=seed_solve,
+                changes=tuple(diff_grids(base_grid, seed_grid)),
+                requirement_record=resolved_record,
+                revision_plan=plan.as_dict(),
+                tradeoff_notice=build_tradeoff_notice(
+                    resolved_record, outcomes_by_fp.get(seed_fp, []), locale
+                ),
+                source="verified_choice_candidate",
+                attempts_used=attempts_total,
+                request_id=request_id,
+                latency_ms=round((self.clock.perf_counter() - started) * 1000),
+                diagnostics={"lazyMinPushes": need_pushes, "seedCandidates": len(seed_candidates)},
                 attempt_failures=tuple(failures),
             )
 
@@ -840,6 +978,8 @@ class ProposalPipeline:
                 excluded_map_fingerprints=excluded_set,
                 monotonic_fn=self.clock.monotonic,
                 min_pushes_fn=min_pushes_fn,
+                candidate_order=candidate_order_for(binary_promises)
+                or direction_candidate_order(topic_direction),
             )
         except ProposalSearchExhausted as exc:
             # Handlers audit these; the search itself makes no model calls.
@@ -848,9 +988,20 @@ class ProposalPipeline:
             raise
         cand_grid = parse_grid(search_res.rows)
         fp = map_fingerprint(cand_grid.rows)
-        if goal_properties and not (
-            _meets_goal_properties(outcomes_by_fp.get(fp, []), goal_properties)
-            and _meets_harder_minimum(resolved_record, baseline_solve, search_res.validation)
+        if not (
+            (
+                not goal_properties
+                or _meets_goal_properties(outcomes_by_fp.get(fp, []), goal_properties)
+            )
+            and _meets_topic_direction(
+                direction,
+                resolved_record,
+                base_grid.rows,
+                baseline_solve,
+                cand_grid.rows,
+                search_res.validation,
+                binary_promises,
+            )
         ):
             # Last line of defence: a candidate that misses the verified step/push direction
             # (e.g. fewer steps for a harder request) is never delivered.

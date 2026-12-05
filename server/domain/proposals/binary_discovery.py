@@ -59,6 +59,9 @@ class BinaryPromise(BaseModel):
         "shorter_solution",
         "reshape_water",
         "longer_solution",
+        "roomier",
+        "cramped",
+        "narrow_corridor",
     ]
     component: Literal["water", "internal_walls", "obstacles"]
     focus: FocusModel | None = None
@@ -169,6 +172,9 @@ class BinaryDiscoveryState(BaseModel):
     failure_code: str | None = Field(default=None, alias="failureCode")
     initial_message_key: str | None = Field(default=None, alias="initialMessageKey")
     lease_until: float = Field(default=0.0, alias="leaseUntil")
+    # Topic direction (easier/harder/roomier/cramped/other); absent on topics saved before
+    # 2026-12-04, which read it from their requirement record.
+    direction: str | None = None
 
     def public_question(self) -> dict[str, Any] | None:
         question = self.pending_question
@@ -605,26 +611,26 @@ def compile_choice_requirements_deterministic(
         turn_id = choice["sourceTurnId"]
         span = sources.get(turn_id) or str(choice.get("label") or "")
         promise = choice["promise"]
-        req_component, req_property, req_relation = STRATEGY_BY_KIND[promise["kind"]].requirement(
-            promise["component"]
-        )
-        compiled.append(
-            {
-                "component": req_component,
-                "property": req_property,
-                "relation": req_relation,
-                "strength": "goal",
-                "entities": [],
-                "value": None,
-                "unit": "none",
-                "priorityEvidenceSpan": "",
-                "focused": True,
-                "sourceTurnId": turn_id,
-                "evidenceSpan": span,
-                "statement": str(choice.get("label") or span).strip()[:400],
-                "scope": "all",
-            }
-        )
+        for req_component, req_property, req_relation, req_strength in STRATEGY_BY_KIND[
+            promise["kind"]
+        ].requirement(promise["component"]):
+            compiled.append(
+                {
+                    "component": req_component,
+                    "property": req_property,
+                    "relation": req_relation,
+                    "strength": req_strength,
+                    "entities": [],
+                    "value": None,
+                    "unit": "none",
+                    "priorityEvidenceSpan": "",
+                    "focused": True,
+                    "sourceTurnId": turn_id,
+                    "evidenceSpan": span,
+                    "statement": str(choice.get("label") or span).strip()[:400],
+                    "scope": "all",
+                }
+            )
     return compiled
 
 

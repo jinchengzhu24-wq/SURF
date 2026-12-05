@@ -202,7 +202,7 @@ async def test_binary_step_retries_inverted_harder_record_and_keeps_increase_goa
     base = solve_min_steps(rows).solution_steps
     assert result.step["action"] == "ask"
     assert len(result.branch_candidates) == 2
-    assert all(c.solve_result.solution_steps - base >= 3 for c in result.branch_candidates)
+    assert all(c.solve_result.solution_steps - base >= 2 for c in result.branch_candidates)
 
 
 # 2. A/B discovery filters by direction and can offer harder branches ------------------------
@@ -224,9 +224,10 @@ async def test_harder_request_never_offers_easing_branches() -> None:
     assert "does not lengthen the solution" in transport.calls[1]["messages"][-1]["content"]
     assert result.step["action"] in {"ask", "plan"}
     for candidate in result.branch_candidates:
-        assert candidate.solve_result.solution_steps - base >= 3
+        assert candidate.solve_result.solution_steps - base >= 2
     kinds = {branch["promise"]["kind"] for branch in result.step.get("branches") or ()}
-    assert kinds <= {"longer_solution"}
+    # Harder tactics only (2026-12-04: narrow_corridor also serves harder, judged by +2 steps).
+    assert kinds <= {"longer_solution", "narrow_corridor"}
 
 
 @pytest.mark.asyncio
@@ -263,7 +264,7 @@ def test_search_finds_a_longer_solution_on_generated_maps(operators: list[str]) 
                     "preserve": [],
                     "editBudget": 3 if len(operators) == 2 else 2,
                     "metricGoals": [
-                        {"metric": "solutionSteps", "direction": "increase", "minimumDelta": 3}
+                        {"metric": "solutionSteps", "direction": "increase", "minimumDelta": 2}
                     ],
                 }
             ]
@@ -282,11 +283,11 @@ def test_search_finds_a_longer_solution_on_generated_maps(operators: list[str]) 
             )
         except ProposalSearchExhausted:
             continue
-        assert result.validation.solution_steps - level.validation.solution_steps >= 3
+        assert result.validation.solution_steps - level.validation.solution_steps >= 2
         lengthened += 1
-    # With the +3 floor: 7/7/8 of these 8 maps lengthen; before the fix (off-route tiles
-    # first) 3/3/0 did.
-    assert lengthened >= 7
+    # With the +2 floor (2026-12-04): every one of these 8 maps lengthens; before the fix
+    # (off-route tiles first) 3/3/0 did.
+    assert lengthened == 8
 
 
 # 4. Delivery guard and per-goal card text ---------------------------------------------------
@@ -305,7 +306,7 @@ def test_requirement_direction_overrides_a_conflicting_strategy_goal() -> None:
         record,
     )
     assert merged[0]["metricGoals"] == [
-        {"metric": "solutionSteps", "direction": "increase", "minimumDelta": 3}
+        {"metric": "solutionSteps", "direction": "increase", "minimumDelta": 2}
     ]
 
 
@@ -328,7 +329,7 @@ def test_card_states_step_goal_next_to_the_verified_result() -> None:
     assert "(goal: more)" in build_tradeoff_notice(record, outcomes, "en")
 
 
-def test_harder_needs_at_least_three_more_moves_while_easier_needs_one() -> None:
+def test_harder_and_easier_both_need_at_least_two_moves() -> None:
     from server.core.solver import SolveResult
     from server.domain.proposals import check_promises
     from server.domain.proposals.binary_discovery import BinaryError
@@ -339,12 +340,17 @@ def test_harder_needs_at_least_three_more_moves_while_easier_needs_one() -> None
 
     rows = _demo_rows(0)
     longer = {"kind": "longer_solution", "component": "internal_walls", "focus": None}
+    shorter = {"kind": "shorter_solution", "component": "obstacles", "focus": None}
     with pytest.raises(BinaryError):
-        check_promises(rows, rows, [longer], {"solutionSteps": 27}, {"solutionSteps": 29})
-    assert check_promises(rows, rows, [longer], {"solutionSteps": 27}, {"solutionSteps": 30})
+        check_promises(rows, rows, [longer], {"solutionSteps": 27}, {"solutionSteps": 28})
+    assert check_promises(rows, rows, [longer], {"solutionSteps": 27}, {"solutionSteps": 29})
+    with pytest.raises(BinaryError):
+        check_promises(rows, rows, [shorter], {"solutionSteps": 27}, {"solutionSteps": 26})
+    assert check_promises(rows, rows, [shorter], {"solutionSteps": 27}, {"solutionSteps": 25})
 
     harder = frozenset({("solutionSteps", "increase")})
     easier = frozenset({("solutionSteps", "decrease")})
-    assert not binary_mod._meets_difficulty_goals(_solve(29), _solve(27), harder)
-    assert binary_mod._meets_difficulty_goals(_solve(30), _solve(27), harder)
-    assert binary_mod._meets_difficulty_goals(_solve(26), _solve(27), easier)
+    assert not binary_mod._meets_difficulty_goals(_solve(28), _solve(27), harder)
+    assert binary_mod._meets_difficulty_goals(_solve(29), _solve(27), harder)
+    assert not binary_mod._meets_difficulty_goals(_solve(26), _solve(27), easier)
+    assert binary_mod._meets_difficulty_goals(_solve(25), _solve(27), easier)

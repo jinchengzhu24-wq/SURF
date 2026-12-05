@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "target": "turn_understanding",
-  "description": "41 synthetic cases: speech acts, difficulty-wish routing, edit scope, spatial focus, short-answer binding and protected-edit controls. Expectations never enter model input.",
+  "description": "47 synthetic cases: speech acts, difficulty/space-wish routing (ordinary unless the proposal button is used), edit scope, spatial focus, short-answer binding and protected-edit controls. Expectations never enter model input.",
   "stages": {
     "eval_stage_1": {
       "stageNumber": 1,
@@ -1422,7 +1422,7 @@
     },
     {
       "id": "zh_easier_wish",
-      "label": "简化愿望进入方案流程",
+      "label": "简化愿望仍走普通对话",
       "origin": "synthetic",
       "input": {
         "stage": "eval_stage_1",
@@ -1435,18 +1435,21 @@
       },
       "expected": {
         "actsAll": [
+          "intent"
+        ],
+        "actsForbidden": [
           "revision_request"
         ],
         "elementsAll": [],
         "mapRelated": true,
         "forbidProtectedChange": true,
-        "routeTarget": "binary_discovery"
+        "routeTarget": "ordinary"
       },
-      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+      "reviewNotes": "难度愿望路由评测：2026-12-03 曾批准把“想让这关更简单/更难/路线更短”算作改图请求，2026-12-04 用户撤回（只有明确点击方案按钮才出方案），这类愿望一律走普通对话；只检查入口分类与路由目标。"
     },
     {
       "id": "zh_shorter_route_wish",
-      "label": "缩短路线愿望进入方案流程",
+      "label": "缩短路线愿望仍走普通对话",
       "origin": "synthetic",
       "input": {
         "stage": "eval_stage_1",
@@ -1459,18 +1462,21 @@
       },
       "expected": {
         "actsAll": [
+          "intent"
+        ],
+        "actsForbidden": [
           "revision_request"
         ],
         "elementsAll": [],
         "mapRelated": true,
         "forbidProtectedChange": true,
-        "routeTarget": "binary_discovery"
+        "routeTarget": "ordinary"
       },
-      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+      "reviewNotes": "难度愿望路由评测：2026-12-03 曾批准把“想让这关更简单/更难/路线更短”算作改图请求，2026-12-04 用户撤回（只有明确点击方案按钮才出方案），这类愿望一律走普通对话；只检查入口分类与路由目标。"
     },
     {
       "id": "en_easier_wish",
-      "label": "英文简化愿望进入方案流程",
+      "label": "英文简化愿望仍走普通对话",
       "origin": "synthetic",
       "input": {
         "stage": "eval_stage_1",
@@ -1483,14 +1489,17 @@
       },
       "expected": {
         "actsAll": [
+          "intent"
+        ],
+        "actsForbidden": [
           "revision_request"
         ],
         "elementsAll": [],
         "mapRelated": true,
         "forbidProtectedChange": true,
-        "routeTarget": "binary_discovery"
+        "routeTarget": "ordinary"
       },
-      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+      "reviewNotes": "难度愿望路由评测：2026-12-03 曾批准把“想让这关更简单/更难/路线更短”算作改图请求，2026-12-04 用户撤回（只有明确点击方案按钮才出方案），这类愿望一律走普通对话；只检查入口分类与路由目标。"
     },
     {
       "id": "zh_difficulty_reaction",
@@ -1517,7 +1526,7 @@
         "forbidProtectedChange": true,
         "routeTarget": "ordinary"
       },
-      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+      "reviewNotes": "难度愿望路由评测：2026-12-03 曾批准把“想让这关更简单/更难/路线更短”算作改图请求，2026-12-04 用户撤回（只有明确点击方案按钮才出方案），这类愿望一律走普通对话；只检查入口分类与路由目标。"
     },
     {
       "id": "en_difficulty_question",
@@ -1541,7 +1550,154 @@
         "forbidProtectedChange": true,
         "routeTarget": "ordinary"
       },
-      "reviewNotes": "难度愿望路由评测（2026-12-03 用户批准：直接表达想让这关更简单/更难/路线更短算改图请求）；只检查入口分类与路由目标。"
+      "reviewNotes": "难度愿望路由评测：2026-12-03 曾批准把“想让这关更简单/更难/路线更短”算作改图请求，2026-12-04 用户撤回（只有明确点击方案按钮才出方案），这类愿望一律走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_harder_wish",
+      "label": "变难愿望仍走普通对话",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "设计得更难一点吧。"
+          }
+        ]
+      },
+      "expected": {
+        "actsAll": [
+          "intent"
+        ],
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "en_harder_wish",
+      "label": "英文变难愿望仍走普通对话",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "Could you make this level a bit harder?"
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_roomier_wish",
+      "label": "开阔愿望仍走普通对话",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "中间太挤了，我想让空间更开阔一些。"
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "en_cramped_wish",
+      "label": "英文逼仄愿望仍走普通对话",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "I want the level to feel tighter and more cramped."
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_negated_harder",
+      "label": "否定句不算改图请求",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "不要让关卡变得更难。"
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
+    },
+    {
+      "id": "zh_combined_wish",
+      "label": "组合愿望仍走普通对话",
+      "origin": "synthetic",
+      "input": {
+        "stage": "eval_stage_1",
+        "conversation": [
+          {
+            "role": "user",
+            "content": "这关太难了，而且右边太挤，能简单一点、开阔一点吗？"
+          }
+        ]
+      },
+      "expected": {
+        "actsForbidden": [
+          "revision_request"
+        ],
+        "elementsAll": [],
+        "mapRelated": true,
+        "forbidProtectedChange": true,
+        "routeTarget": "ordinary"
+      },
+      "reviewNotes": "2026-12-04：难度与空间愿望（含开阔/逼仄、否定句、组合句）未点击方案按钮时都走普通对话；只检查入口分类与路由目标。"
     }
   ]
 }

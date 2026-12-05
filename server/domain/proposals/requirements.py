@@ -729,7 +729,7 @@ def goal_rank(results: Sequence[Mapping[str, Any]]) -> tuple[int, ...]:
 
 
 _GOAL_METRIC_PROPERTIES: frozenset[str] = frozenset(
-    {"solutionSteps", "solutionPushes", "minimumPushes"}
+    {"solutionSteps", "solutionPushes", "minimumPushes", "openBlocks", "corridorCells"}
 )
 _MEASURED_LABEL_KEYS: dict[tuple[str, str], str] = {
     ("water", "count"): "requirements.metric.water_count",
@@ -737,6 +737,8 @@ _MEASURED_LABEL_KEYS: dict[tuple[str, str], str] = {
     ("gameplay", "solutionSteps"): "requirements.metric.solution_steps",
     ("gameplay", "solutionPushes"): "requirements.metric.pushes",
     ("gameplay", "minimumPushes"): "requirements.metric.pushes",
+    ("gameplay", "openBlocks"): "requirements.metric.open_blocks",
+    ("gameplay", "corridorCells"): "requirements.metric.corridor_cells",
 }
 
 

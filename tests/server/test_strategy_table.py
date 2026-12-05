@@ -1,8 +1,10 @@
-"""Policy-2 strategy table (phase 2): one record per A/B direction, behaviour unchanged.
+"""Policy-2 strategy table: one record per A/B direction.
 
-The expected hashes below were captured on 137d611, before the table existed: the binary
-system prompt for every parameter combination and the fallback templates (content and order)
-must stay byte-identical, because both shape the verified menu and the model's input.
+Phase 2 (a58c26b) moved the existing five directions into the table without changing
+behaviour; the template hashes below were captured on 137d611. Phase 3 (2026-12-04) appends
+roomier/cramped and generates the direction guidance from the table, so the prompt changes on
+purpose, but the five original directions keep their templates (content and order) and their
+prompt sentences verbatim.
 """
 
 from __future__ import annotations
@@ -36,22 +38,33 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def test_prompt_is_byte_identical_to_pre_table_version() -> None:
-    hashes = [
-        _sha(
-            _build_binary_discovery_system(
-                needs_initial_requirements=needs,
-                can_ask=ask,
-                has_verified_options=options,
-                question_limit=limit,
-            )
-        )
-        for needs in (True, False)
-        for ask in (True, False)
-        for options in (True, False)
-        for limit in (1, 3)
-    ]
-    assert _sha("".join(hashes)) == "236667faf8e9c054"
+# Prompt sentences of the five pre-table directions (137d611), kept verbatim.
+_ORIGINAL_RULES = (
+    "reduce_obstacles (component in water/internal_walls/obstacles; requires matching "
+    "remove_wall/remove_water in usable operators; optional focus containing matching "
+    "editable tiles on the current Stage or null)",
+    "shorter_solution (component='obstacles')",
+    "longer_solution (harder: component in water/internal_walls/obstacles; requires "
+    "matching add_water/add_wall in usable operators, effect='narrow_route'; focus null)",
+)
+
+
+def test_prompt_keeps_original_rules_and_adds_table_guidance() -> None:
+    system = _build_binary_discovery_system(
+        needs_initial_requirements=True, can_ask=True, has_verified_options=True
+    )
+    for rule in _ORIGINAL_RULES:
+        assert rule in system
+    for spec in STRATEGIES:
+        assert spec.prompt_rule in system
+    assert (
+        "for a harder or longer level use ONLY longer_solution or narrow_corridor branches"
+        in system
+    )
+    assert "for more open space use widen_corridor or roomier branches" in system
+    assert "for a tighter, more cramped layout use cramped or narrow_corridor branches" in system
+    # The old hard-coded guidance that named longer_solution is gone.
+    assert "Prefer removing obstacles when compatible, EXCEPT" not in system
 
 
 @pytest.mark.parametrize(
@@ -63,17 +76,29 @@ def test_prompt_is_byte_identical_to_pre_table_version() -> None:
         (7, "en", "13c6e9e301dd2b62"),
     ],
 )
-def test_fallback_templates_keep_content_and_order(
+def test_fallback_templates_keep_content_and_go_round_robin_by_tactic(
     seed: int, language: str, expected: str
 ) -> None:
     templates = fallback_branch_templates(generate_demo_level(seed=seed).rows, language)
-    assert _sha(json.dumps(templates, ensure_ascii=False, sort_keys=True)) == expected
-    assert [(t["promise"]["kind"], t["promise"]["component"]) for t in templates][:5] == [
-        ("reduce_obstacles", "internal_walls"),
-        ("reduce_obstacles", "water"),
-        ("shorter_solution", "obstacles"),
-        ("longer_solution", "internal_walls"),
-        ("longer_solution", "water"),
+    new_kinds = {"roomier", "cramped", "narrow_corridor"}
+    original = [t for t in templates if t["promise"]["kind"] not in new_kinds]
+    # Same original templates as 137d611 (content), now ordered round-robin by tactic.
+    rank = {
+        spec.kind: spec.template_rank for spec in STRATEGIES if spec.kind not in new_kinds
+    }
+    by_old_order = sorted(
+        original,
+        key=lambda t: (rank[t["promise"]["kind"]], original.index(t)),
+    )
+    assert _sha(json.dumps(by_old_order, ensure_ascii=False, sort_keys=True)) == expected
+    # 2026-12-04: every tactic's first template comes before any tactic's second variant.
+    kinds = [t["promise"]["kind"] for t in templates]
+    first_round = list(dict.fromkeys(kinds))
+    assert kinds[: len(first_round)] == first_round
+    assert first_round == [
+        spec.kind
+        for spec in sorted(STRATEGIES, key=lambda spec: spec.template_rank)
+        if spec.kind in first_round
     ]
 
 

@@ -19,6 +19,7 @@ from server.core.llm_client import (
     call_structured,
 )
 from server.core.solver import SolverError, SolveResult, solve_min_steps
+from server.core.space_features import space_features
 from server.domain.proposals import (
     BinaryError,
     BinaryPromise,
@@ -37,11 +38,28 @@ from server.domain.proposals import (
     validate_requirement_record,
 )
 from server.domain.proposals.binary_discovery import DEFAULT_BINARY_QUESTION_LIMIT
-from server.domain.proposals.difficulty import HARDER_MIN_STEP_DELTA
+from server.domain.proposals.difficulty import EASIER_MIN_STEP_DELTA, HARDER_MIN_STEP_DELTA
+from server.domain.proposals.directions import (
+    CONCRETE_DIRECTIONS,
+    DIRECTION_BY_ID,
+    SPACE_DIRECTION_IDS,
+    DirectionContext,
+    difficulty_goals,
+    direction_candidate_order,
+    direction_from_record,
+    direction_search_goals,
+    meets_direction,
+    meets_step_goals,
+    miss_reason,
+    tactic_serves,
+)
+from server.domain.proposals.plan_parser import _map_fingerprint
 from server.domain.proposals.strategies import (
-    GOAL_MISS_REASONS,
     MENU_SLOT_CAPS,
+    METRIC_PROMISE_KINDS,
+    STRATEGIES,
     STRATEGY_BY_KIND,
+    candidate_order_for,
     search_goals_for,
     strategy_for,
 )
@@ -76,6 +94,8 @@ _MENU_TEMPLATE_SECONDS = 1.5
 # harder ones are capped separately so a Stage with many opening directions still offers the
 # route-blocking ones.
 _MENU_MAX_OPTIONS = MENU_SLOT_CAPS["other"]
+# call_structured keeps 4000 characters of a repair hint; leave room for the joining newline.
+_REPAIR_HINT_BUDGET = 3900
 
 # Failure codes after which the last attempt may be completed from the verified menu.
 _SALVAGEABLE_CODES = frozenset({"BINARY_PREFLIGHT_NOT_FOUND", "BINARY_BRANCH_INVALID"})
@@ -191,9 +211,15 @@ def _prompt_promise(promise: Mapping[str, Any]) -> dict[str, Any]:
     return payload_cls.model_validate(shaped).model_dump(by_alias=True)
 
 
-def _measured_effect(candidate_solve: SolveResult, base: SolveResult) -> dict[str, Any]:
-    """Verified route change of one menu option (before -> after on this Stage)."""
-    return {
+def _measured_effect(
+    candidate_solve: SolveResult,
+    base: SolveResult,
+    base_rows: Sequence[str] | None = None,
+    candidate_rows: Sequence[str] | None = None,
+    promises: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Verified route and space change of one menu option (before -> after on this Stage)."""
+    effect: dict[str, Any] = {
         "solutionSteps": {
             "before": base.solution_steps,
             "after": candidate_solve.solution_steps,
@@ -202,11 +228,36 @@ def _measured_effect(candidate_solve: SolveResult, base: SolveResult) -> dict[st
             "before": base.solution_pushes,
             "after": candidate_solve.solution_pushes,
         },
-        "shortensSolution": candidate_solve.solution_steps < base.solution_steps,
+        "shortensSolution": (
+            base.solution_steps - candidate_solve.solution_steps >= EASIER_MIN_STEP_DELTA
+        ),
         "lengthensSolution": (
             candidate_solve.solution_steps - base.solution_steps >= HARDER_MIN_STEP_DELTA
         ),
     }
+    if base_rows is not None and candidate_rows is not None:
+        before, after = space_features(base_rows), space_features(candidate_rows)
+        effect["openBlocks"] = {"before": before["openBlocks"], "after": after["openBlocks"]}
+        ctx = DirectionContext(
+            base_rows=tuple(base_rows),
+            candidate_rows=tuple(candidate_rows),
+            base_solve=base,
+            candidate_solve=candidate_solve,
+            promises=tuple(promises),
+        )
+        for direction in ("roomier", "cramped"):
+            flag = DIRECTION_BY_ID[direction].measured_flag
+            if flag is not None:
+                effect[flag] = meets_direction(direction, ctx)
+    # A flag means "usable for that direction": the tactic must also be one the direction
+    # accepts (a roomier edit that happens to shorten the route is not an easier option).
+    spec = strategy_for(promises[0]) if promises else None
+    if spec is not None:
+        for direction_spec in DIRECTION_BY_ID.values():
+            flag = direction_spec.measured_flag
+            if flag in effect and not tactic_serves(direction_spec.id, spec.serves):
+                effect[flag] = False
+    return effect
 
 
 def _menu_options(
@@ -220,80 +271,152 @@ def _menu_options(
             "promise": _prompt_promise(item["branch"]["promise"]),
         }
         if base is not None:
-            option["measuredEffect"] = _measured_effect(item["candidate"].solve_result, base)
+            option["measuredEffect"] = _measured_effect(
+                item["candidate"].solve_result,
+                base,
+                item.get("baseRows"),
+                item["candidate"].rows,
+                [item["branch"]["promise"]],
+            )
         options.append(option)
     return options
 
 
-_DIFFICULTY_PROPERTIES = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
 DIFFICULTY_GOAL_QUESTION_LIMIT = 1
 # Kept for callers/tests written when only the easier direction existed.
 EASIER_GOAL_QUESTION_LIMIT = DIFFICULTY_GOAL_QUESTION_LIMIT
 
 DifficultyGoals = frozenset[tuple[str, str]]
-
-
-def _difficulty_goals(record: Mapping[str, Any] | None) -> DifficultyGoals:
-    """(property, relation) step/push goals of the verified initial requirements.
-
-    `decrease` is the easier/shorter wish, `increase` the harder/longer one.
-    """
-    if not isinstance(record, Mapping):
-        return frozenset()
-    return frozenset(
-        (str(item["property"]), str(item["relation"]))
-        for item in record.get("requirements") or ()
-        if isinstance(item, Mapping)
-        and item.get("property") in _DIFFICULTY_PROPERTIES
-        and item.get("relation") in {"increase", "decrease"}
-        and item.get("strength") != "invariant"
-    )
-
-
-def _question_limit(verified_initial_requirements: Mapping[str, Any] | None) -> int:
-    """Topic question cap: one answer suffices once the verified goal is easier or harder.
-
-    The first ask of such a topic only offers branches verified to move the solution length
-    the requested way, so after one answer such a direction exists and the next step plans it.
-    """
-    if _difficulty_goals(verified_initial_requirements):
-        return DIFFICULTY_GOAL_QUESTION_LIMIT
-    return DEFAULT_BINARY_QUESTION_LIMIT
+# Phase-1 names, now provided by the direction layer.
+_difficulty_goals = difficulty_goals
 
 
 def _meets_difficulty_goals(
     candidate: SolveResult, base: SolveResult, goals: DifficultyGoals
 ) -> bool:
     """True when no step/push goal exists or the candidate moves one of them the right way."""
-    if not goals:
-        return True
-    for prop, relation in goals:
-        if prop == "solutionSteps":
-            before, after = base.solution_steps, candidate.solution_steps
-            min_increase = HARDER_MIN_STEP_DELTA
-        else:
-            before, after = base.solution_pushes, candidate.solution_pushes
-            min_increase = 1
-        if (relation == "decrease" and after < before) or (
-            relation == "increase" and after - before >= min_increase
-        ):
-            return True
-    return False
+    return meets_step_goals(candidate, base, goals)
+
+
+def _resolve_direction(
+    direction: str | None, record: Mapping[str, Any] | None
+) -> str:
+    """Explicit topic direction (phase-4 buttons) or the one the verified record encodes."""
+    if direction in DIRECTION_BY_ID:
+        return str(direction)
+    return direction_from_record(record)
+
+
+def _question_limit(
+    verified_initial_requirements: Mapping[str, Any] | None, direction: str | None = None
+) -> int:
+    """Topic question cap: one answer suffices once the direction is concrete.
+
+    The first ask of such a topic only offers branches verified to achieve the direction, so
+    after one answer such a branch exists and the next step plans it.
+    """
+    if (
+        _resolve_direction(direction, verified_initial_requirements) in CONCRETE_DIRECTIONS
+        or _difficulty_goals(verified_initial_requirements)
+    ):
+        return DIFFICULTY_GOAL_QUESTION_LIMIT
+    return DEFAULT_BINARY_QUESTION_LIMIT
+
+
+def _direction_context(
+    base_rows: Sequence[str],
+    candidate: BranchPreflightCandidate,
+    base: SolveResult,
+    promises: Sequence[Mapping[str, Any]],
+    goals: DifficultyGoals,
+) -> DirectionContext:
+    return DirectionContext(
+        base_rows=tuple(base_rows),
+        candidate_rows=candidate.rows,
+        base_solve=base,
+        candidate_solve=candidate.solve_result,
+        promises=tuple(promises),
+        goals=goals,
+    )
 
 
 def _goal_menu(
-    menu: Sequence[Mapping[str, Any]], base: SolveResult, goals: DifficultyGoals
+    menu: Sequence[Mapping[str, Any]],
+    base: SolveResult,
+    goals: DifficultyGoals,
+    *,
+    direction: str = "other",
+    base_rows: Sequence[str] = (),
+    prior_promises: Sequence[Mapping[str, Any]] = (),
 ) -> list[Mapping[str, Any]]:
-    return [
+    """Verified options that achieve the direction (judged once, by the direction layer).
+
+    Tactics declared for the direction come before general ones (reduce/reshape), so a
+    repair hint or a filled-in A/B prefers e.g. longer_solution + narrow_corridor for harder.
+    """
+    accepted = [
         option
         for option in menu
-        if _meets_difficulty_goals(option["candidate"].solve_result, base, goals)
+        if _serves(direction, option["branch"]["promise"])
+        and meets_direction(
+            direction,
+            _direction_context(
+                option.get("baseRows") or base_rows,
+                option["candidate"],
+                base,
+                [*prior_promises, option["branch"]["promise"]],
+                goals,
+            ),
+        )
     ]
+    if direction not in CONCRETE_DIRECTIONS:
+        return accepted
+    return sorted(
+        accepted,
+        key=lambda option: direction
+        not in (strategy_for(option["branch"]["promise"]) or STRATEGIES[0]).serves,
+    )
 
 
-def _goal_miss_reason(goals: DifficultyGoals) -> str:
-    harder = any(relation == "increase" for _, relation in goals)
-    return GOAL_MISS_REASONS["harder" if harder else "easier"]
+def _strategy_key(strategy: Mapping[str, Any]) -> str:
+    return json.dumps(
+        {k: v for k, v in strategy.items() if k != "metricGoals"}, sort_keys=True, default=str
+    )
+
+
+def _menu_entries_for_plan(
+    plan_strategies: Sequence[Mapping[str, Any]], menu: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Verified menu entries whose strategy the plan copied (first match per strategy)."""
+    keys = {
+        _strategy_key(strategy) for strategy in plan_strategies if isinstance(strategy, Mapping)
+    }
+    matched: list[Mapping[str, Any]] = []
+    for item in menu:
+        key = _strategy_key(item["branch"]["strategy"])
+        if key in keys:
+            matched.append(item)
+            keys.discard(key)
+    return matched
+
+
+def _merge_goals(
+    tactic_goals: Sequence[Mapping[str, Any]], direction_goals: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Tactic goals first; a direction goal is added only for a metric not yet covered."""
+    merged = [dict(goal) for goal in tactic_goals]
+    covered = {goal["metric"] for goal in merged}
+    merged += [dict(goal) for goal in direction_goals if goal["metric"] not in covered]
+    return merged
+
+
+def _goal_miss_reason(goals: DifficultyGoals, direction: str = "other") -> str:
+    return miss_reason(direction, goals)
+
+
+def _serves(direction: str, promise: Mapping[str, Any]) -> bool:
+    spec = strategy_for(promise)
+    return spec is not None and tactic_serves(direction, spec.serves)
 
 
 def _menu_hint(menu: Sequence[Mapping[str, Any]], base: SolveResult | None = None) -> str:
@@ -304,12 +427,18 @@ def _menu_hint(menu: Sequence[Mapping[str, Any]], base: SolveResult | None = Non
             "action='blocked' if no safe editable change exists."
         )
     options = _menu_options(menu, base)
-    return (
+    prefix = (
         "verifiedFeasibleOptions (each realized by deterministic search on this Stage; build "
         "BOTH branches from two different entries, copying strategy and promise exactly, and "
         "write your own labels and question): "
-        + json.dumps(options, ensure_ascii=False, separators=(",", ":"))
     )
+    text = prefix + json.dumps(options, ensure_ascii=False, separators=(",", ":"))
+    # The retry prompt keeps only the first _MAX_REPAIR_HINT_CHARS characters of a hint; drop
+    # trailing entries rather than send the model a truncated, invalid JSON list.
+    while len(text) > _REPAIR_HINT_BUDGET and len(options) > 2:
+        options = options[:-1]
+        text = prefix + json.dumps(options, ensure_ascii=False, separators=(",", ":"))
+    return text
 
 
 def _normalize_binary_payload_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -383,6 +512,14 @@ class BinaryDiscoveryResult:
     # Only one verified direction survived: the step was turned into a plan with it instead
     # of replying that no two directions exist.
     single_direction_plan: bool = False
+    # Direction the step was judged against (topic direction or read from the record).
+    direction: str = "other"
+    # Verified-menu cost: templates, verified, skippedByBudget, elapsedMs (reports only).
+    menu_stats: dict[str, Any] = field(default_factory=dict)
+    # Verified maps backing a planned step (passed to the final proposal as seeds).
+    seed_rows: tuple[tuple[str, ...], ...] = ()
+    # Promises of the verified option(s) a planned step copied (final proposal promises).
+    plan_promises: tuple[dict[str, Any], ...] = ()
 
 
 class BinaryDiscoveryPipeline:
@@ -417,13 +554,18 @@ class BinaryDiscoveryPipeline:
         preflight_budget_seconds: float = 20.0,
         request_id: str = "",
         max_attempts: int = 2,
+        direction: str | None = None,
     ) -> BinaryDiscoveryResult:
-        """Execute Policy-2 single-slot binary discovery with bounded deterministic preflight."""
+        """Execute Policy-2 single-slot binary discovery with bounded deterministic preflight.
+
+        `direction` is the topic's direction (easier/harder/roomier/cramped/other); when absent
+        it is read from the verified requirement record.
+        """
         locale = normalize_language(language)
         grid = parse_grid(grid_or_rows)
         outer_shell = connected_outer_shell(grid.rows)
         snapshot = build_stage_facts(grid, entity_bindings).to_prompt_dict()
-        question_limit = _question_limit(verified_initial_requirements)
+        question_limit = _question_limit(verified_initial_requirements, direction)
         can_ask = question_count < question_limit
         messages = build_binary_discovery_messages(
             stage_snapshot=snapshot,
@@ -472,11 +614,19 @@ class BinaryDiscoveryPipeline:
                 else strategy
             )
 
+        def _preflight_direction() -> str:
+            """Topic direction once the record is verified (before that: explicit or other)."""
+            return str(
+                state_holder.get("direction")
+                or _resolve_direction(direction, verified_initial_requirements)
+            )
+
         async def _preflight_branch(
             idx: int,
             branch: Mapping[str, Any],
             base_solve: SolveResult,
             branch_deadline: float,
+            excluded: Sequence[str] = (),
         ) -> BranchPreflightCandidate:
             """Deterministically realize one branch (strategy + cumulative promises)."""
             cumulative_promises = [*prior_promises, branch["promise"]]
@@ -489,19 +639,48 @@ class BinaryDiscoveryPipeline:
                     "strategies": [
                         {
                             **_effective_strategy(branch["strategy"]),
-                            "metricGoals": search_goals_for(cumulative_promises),
+                            "metricGoals": _merge_goals(
+                                search_goals_for(cumulative_promises),
+                                direction_search_goals(
+                                    _preflight_direction(), cumulative_promises
+                                ),
+                            ),
                         }
                     ]
                 }
             )
             outcomes_holder: dict[str, list[dict[str, Any]]] = {}
 
+            map_promises = [
+                promise
+                for promise in cumulative_promises
+                if promise.get("kind") not in METRIC_PROMISE_KINDS
+            ]
+
             def _branch_validator(rows: list[str]) -> SolveResult:
+                if map_promises:
+                    # Promises read off the map (space, obstacles, corridor) fail fast, before
+                    # the solver runs; the full check below repeats them with the metrics.
+                    check_promises(grid.rows, rows, map_promises)
                 rem = remaining_seconds(branch_deadline, clock=self.clock)
                 solved = solve_min_steps(rows, deadline_seconds=min(2.0, rem), clock=self.clock)
                 outcomes_holder["outcomes"] = check_promises(
                     grid.rows, rows, cumulative_promises, base_solve, solved
                 )
+                space_direction = _preflight_direction()
+                if space_direction in SPACE_DIRECTION_IDS and not meets_direction(
+                    space_direction,
+                    DirectionContext(
+                        base_rows=tuple(grid.rows),
+                        candidate_rows=tuple(rows),
+                        base_solve=base_solve,
+                        candidate_solve=solved,
+                        promises=tuple(cumulative_promises),
+                    ),
+                ):
+                    # Keep searching for a candidate that achieves the space direction (a
+                    # one-tile corridor change passes the promise, not the direction).
+                    raise ValueError("DIRECTION_NOT_MET")
                 return solved
 
             try:
@@ -513,7 +692,11 @@ class BinaryDiscoveryPipeline:
                     baseline_metrics=base_solve.as_dict(),
                     deadline=branch_deadline,
                     maximum_valid_candidates=1,
+                    # A/B must show two different maps: skip maps already offered.
+                    excluded_map_fingerprints=set(excluded),
                     monotonic_fn=self.clock.monotonic,
+                    candidate_order=candidate_order_for(cumulative_promises)
+                    or direction_candidate_order(_preflight_direction()),
                 )
             except (ProposalSearchExhausted, BinaryError, TimeoutError, ValueError) as exc:
                 raise LLMValidationError(
@@ -542,8 +725,12 @@ class BinaryDiscoveryPipeline:
             if deadline is not None:
                 menu_deadline = min(menu_deadline, deadline)
             counts = dict.fromkeys(MENU_SLOT_CAPS, 0)
-            for template in fallback_branch_templates(grid.rows, locale):
+            started = self.clock.monotonic()
+            templates = fallback_branch_templates(grid.rows, locale)
+            stats = {"templates": len(templates), "verified": 0, "skippedByBudget": 0}
+            for position, template in enumerate(templates):
                 if self.clock.monotonic() >= menu_deadline:
+                    stats["skippedByBudget"] = len(templates) - position
                     break
                 spec = STRATEGY_BY_KIND[template["promise"]["kind"]]
                 slot = spec.menu_slot
@@ -566,11 +753,15 @@ class BinaryDiscoveryPipeline:
                         branch,
                         base_solve,
                         min(menu_deadline, self.clock.monotonic() + _MENU_TEMPLATE_SECONDS),
+                        [_map_fingerprint(item["candidate"].rows) for item in menu],
                     )
                 except LLMValidationError:
                     continue
-                menu.append({"branch": branch, "candidate": candidate})
+                menu.append({"branch": branch, "candidate": candidate, "baseRows": grid.rows})
                 counts[slot] += 1
+            stats["verified"] = len(menu)
+            stats["elapsedMs"] = round((self.clock.monotonic() - started) * 1000)
+            state_holder["menu_stats"] = stats
             state_holder["menu"] = menu
             return menu
 
@@ -713,10 +904,23 @@ class BinaryDiscoveryPipeline:
 
             candidates: list[BranchPreflightCandidate] = []
             difficulty_goals = _difficulty_goals(initial_req)
+            topic_direction = _resolve_direction(direction, initial_req)
+            state_holder["direction"] = topic_direction
             if step["action"] == "ask":
                 failures: list[str] = []
                 passing: list[tuple[int, Mapping[str, Any]]] = []
                 for idx, branch in zip(branch_positions, step["branches"], strict=True):
+                    if not _serves(topic_direction, branch["promise"]):
+                        eligible = [
+                            spec.kind
+                            for spec in STRATEGIES
+                            if tactic_serves(topic_direction, spec.serves)
+                        ]
+                        failures.append(
+                            f"Branch {idx} (promise={branch['promise']['kind']}) is not a "
+                            f"{topic_direction} tactic; use one of {eligible}."
+                        )
+                        continue
                     try:
                         _check_branch_promise_precondition(
                             grid.rows,
@@ -750,18 +954,30 @@ class BinaryDiscoveryPipeline:
                             )
                             try:
                                 candidate = await _preflight_branch(
-                                    idx, branch, base_solve, branch_deadline
+                                    idx,
+                                    branch,
+                                    base_solve,
+                                    branch_deadline,
+                                    [_map_fingerprint(c.rows) for c in candidates],
                                 )
                             except LLMValidationError as exc:
                                 failures.append(str(exc))
                                 continue
-                            if not _meets_difficulty_goals(
-                                candidate.solve_result, base_solve, difficulty_goals
+                            if not meets_direction(
+                                topic_direction,
+                                _direction_context(
+                                    grid.rows,
+                                    candidate,
+                                    base_solve,
+                                    [*prior_promises, branch["promise"]],
+                                    difficulty_goals,
+                                ),
                             ):
                                 failures.append(
                                     f"Branch {idx} (promise={branch['promise']['kind']}/"
                                     f"{branch['promise']['component']}) "
-                                    f"{_goal_miss_reason(difficulty_goals)} (steps "
+                                    f"{_goal_miss_reason(difficulty_goals, topic_direction)} "
+                                    "(steps "
                                     f"{base_solve.solution_steps}->"
                                     f"{candidate.solve_result.solution_steps}, pushes "
                                     f"{base_solve.solution_pushes}->"
@@ -789,7 +1005,12 @@ class BinaryDiscoveryPipeline:
                         "valid": tuple(candidates),
                     }
                     menu = _goal_menu(
-                        await _feasible_menu(base_solve), base_solve, difficulty_goals
+                        await _feasible_menu(base_solve),
+                        base_solve,
+                        difficulty_goals,
+                        direction=topic_direction,
+                        base_rows=grid.rows,
+                        prior_promises=prior_promises,
                     )
                     state_holder["goal_menu"] = menu
                     # Server-generated reasons only (branch kind, component, search detail).
@@ -812,6 +1033,16 @@ class BinaryDiscoveryPipeline:
             state_holder["step"] = step
             state_holder["initial_requirements"] = initial_req
             state_holder["candidates"] = tuple(candidates)
+            if step["action"] == "plan":
+                # A plan copied from a verified option carries that option's verified map, so
+                # the final proposal can deliver it instead of searching from scratch.
+                matched = _menu_entries_for_plan(
+                    step.get("planStrategies") or (), state_holder.get("menu") or ()
+                )
+                state_holder["seed_rows"] = tuple(tuple(m["candidate"].rows) for m in matched)
+                # The plan's tactic promise travels with it (e.g. which corridor to widen), so
+                # the final proposal is judged against the same promise as the verified option.
+                state_holder["plan_promises"] = tuple(dict(m["branch"]["promise"]) for m in matched)
             return parsed
 
         def _salvage(exc: LLMValidationError) -> BinaryDiscoveryResult | None:
@@ -826,15 +1057,25 @@ class BinaryDiscoveryPipeline:
                 for cand in partial["valid"]
             ][:2]
             kept = len(chosen)
-            for option in menu:
-                if len(chosen) >= 2:
-                    break
-                sigs = {binary_signature(branch["promise"]) for branch, _ in chosen}
-                labels = {branch["label"] for branch, _ in chosen}
-                branch = option["branch"]
-                if binary_signature(branch["promise"]) in sigs or branch["label"] in labels:
-                    continue
-                chosen.append((dict(branch), option["candidate"]))
+            # Fill with a different tactic first, then another variant of a chosen one; the
+            # two branches never share a map.
+            for same_kind_allowed in (False, True):
+                for option in menu:
+                    if len(chosen) >= 2:
+                        break
+                    sigs = {binary_signature(branch["promise"]) for branch, _ in chosen}
+                    labels = {branch["label"] for branch, _ in chosen}
+                    kinds = {branch["promise"]["kind"] for branch, _ in chosen}
+                    maps = {cand.rows for _, cand in chosen}
+                    branch = option["branch"]
+                    if (
+                        binary_signature(branch["promise"]) in sigs
+                        or branch["label"] in labels
+                        or option["candidate"].rows in maps
+                        or (not same_kind_allowed and branch["promise"]["kind"] in kinds)
+                    ):
+                        continue
+                    chosen.append((dict(branch), option["candidate"]))
             if len(chosen) == 1:
                 branch, _ = chosen[0]
                 # Same strategy the branch was verified with (earlier choices merged in);
@@ -870,12 +1111,16 @@ class BinaryDiscoveryPipeline:
                     return BinaryDiscoveryResult(
                         step=step,
                         initial_requirements=partial["initial_requirements"],
+                        direction=_resolve_direction(direction, partial["initial_requirements"]),
                         branch_candidates=(),
                         attempts_used=exc.attempts_used,
                         request_id=exc.request_id,
                         deterministic_branch_indices=() if kept else (1,),
                         attempt_failures=exc.attempt_failures,
+                        menu_stats=dict(state_holder.get("menu_stats") or {}),
                         single_direction_plan=True,
+                        seed_rows=(tuple(chosen[0][1].rows),),
+                        plan_promises=(dict(branch["promise"]),),
                     )
             if len(chosen) < 2:
                 logger.warning(
@@ -890,11 +1135,13 @@ class BinaryDiscoveryPipeline:
                 return BinaryDiscoveryResult(
                     step=model_step,
                     initial_requirements=partial["initial_requirements"],
+                    direction=_resolve_direction(direction, partial["initial_requirements"]),
                     branch_candidates=(),
                     attempts_used=exc.attempts_used,
                     request_id=exc.request_id,
                     directions_exhausted=True,
                     attempt_failures=exc.attempt_failures,
+                    menu_stats=dict(state_holder.get("menu_stats") or {}),
                 )
             raw_step = {
                 "action": "ask",
@@ -925,6 +1172,7 @@ class BinaryDiscoveryPipeline:
             return BinaryDiscoveryResult(
                 step=step,
                 initial_requirements=partial["initial_requirements"],
+                direction=_resolve_direction(direction, partial["initial_requirements"]),
                 branch_candidates=tuple(
                     dataclasses.replace(cand, branch_index=i, label=b["label"])
                     for i, (b, cand) in enumerate(chosen, start=1)
@@ -933,6 +1181,7 @@ class BinaryDiscoveryPipeline:
                 request_id=exc.request_id,
                 deterministic_branch_indices=filled,
                 attempt_failures=exc.attempt_failures,
+                menu_stats=dict(state_holder.get("menu_stats") or {}),
             )
 
         if can_ask and (
@@ -947,6 +1196,9 @@ class BinaryDiscoveryPipeline:
                     await _feasible_menu(upfront_base),
                     upfront_base,
                     _difficulty_goals(verified_initial_requirements),
+                    direction=_resolve_direction(direction, verified_initial_requirements),
+                    base_rows=grid.rows,
+                    prior_promises=prior_promises,
                 )
             except (SolverError, TimeoutError, ValueError):
                 upfront_menu = []
@@ -1009,6 +1261,7 @@ class BinaryDiscoveryPipeline:
         return BinaryDiscoveryResult(
             step=step,
             initial_requirements=state_holder.get("initial_requirements"),
+            direction=_resolve_direction(direction, state_holder.get("initial_requirements")),
             branch_candidates=state_holder.get("candidates", ()),
             refusal_message=refusal,
             attempts_used=result.attempts_used,
@@ -1016,4 +1269,7 @@ class BinaryDiscoveryPipeline:
             latency_ms=result.latency_ms,
             usage=result.usage,
             attempt_failures=result.attempt_failures,
+            menu_stats=dict(state_holder.get("menu_stats") or {}),
+            seed_rows=tuple(state_holder.get("seed_rows") or ()),
+            plan_promises=tuple(state_holder.get("plan_promises") or ()),
         )

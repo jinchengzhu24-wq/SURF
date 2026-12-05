@@ -19,9 +19,12 @@ DIFFICULTY_DIRECTIONS: frozenset[str] = frozenset({"easier", "harder", "none"})
 DIFFICULTY_METRICS: frozenset[str] = frozenset({"solutionSteps", "solutionPushes", "minimumPushes"})
 DIRECTION_RELATION: dict[str, str] = {"easier": "decrease", "harder": "increase"}
 RELATION_DIRECTION: dict[str, str] = {"decrease": "easier", "increase": "harder"}
-# "Harder" must add at least this many minimum moves (27 -> 28 is not a harder level). One
-# route-blocking tile adds a median +4 on generated and real maps. Easier keeps >= 1.
-HARDER_MIN_STEP_DELTA = 3
+# A difficulty change must move the minimum moves by at least this much (user decision
+# 2026-12-04: "变简单起码减 2，变难则是加 2"). On a grid, minimum move counts almost always
+# change by even numbers, so >= 2 is the smallest real change (>= 1 is equivalent, >= 3 would
+# behave like >= 4).
+HARDER_MIN_STEP_DELTA = 2
+EASIER_MIN_STEP_DELTA = 2
 
 # Deliberately narrow, unambiguous phrases. A clause containing a negation ("不要让关卡更难",
 # "别太简单", "don't make it harder") gives no signal, and mixed signals give none either, so
@@ -120,6 +123,63 @@ def _marker_hits(text: str, markers: Sequence[str]) -> int:
         for marker in markers:
             hits += clause.count(marker)
     return hits
+
+
+_ROOMIER_MARKERS: tuple[str, ...] = (
+    "更开阔",
+    "开阔一点",
+    "开阔一些",
+    "开阔些",
+    "宽敞",
+    "更宽",
+    "宽一点",
+    "空旷一点",
+    "太挤",
+    "太拥挤",
+    "太窄",
+    "太局促",
+    "roomier",
+    "more open",
+    "more space",
+    "spacious",
+    "too cramped",
+    "too crowded",
+    "too tight",
+    "too narrow",
+)
+_CRAMPED_MARKERS: tuple[str, ...] = (
+    "逼仄",
+    "更紧凑",
+    "紧凑一点",
+    "紧凑一些",
+    "更挤",
+    "挤一点",
+    "更窄",
+    "窄一点",
+    "狭窄一点",
+    "太空旷",
+    "太开阔",
+    "cramped",
+    "tighter",
+    "narrower",
+    "more crowded",
+    "too open",
+    "too empty",
+    "too spacious",
+)
+
+
+def detect_space_direction(text: str) -> str | None:
+    """'roomier' / 'cramped' when the text clearly asks for one; None when unclear or mixed."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    roomier = _marker_hits(text, _ROOMIER_MARKERS)
+    cramped = _marker_hits(text, _CRAMPED_MARKERS)
+    if roomier and not cramped:
+        return "roomier"
+    if cramped and not roomier:
+        return "cramped"
+    return None
 
 
 def detect_difficulty_direction(text: str) -> str | None:
@@ -275,13 +335,83 @@ def apply_difficulty_direction(
     return {**dict(payload), "requirements": requirements}
 
 
+SPACE_DIRECTIONS: dict[str, str] = {"roomier": "increase", "cramped": "decrease"}
+ALL_DIRECTIONS: frozenset[str] = DIFFICULTY_DIRECTIONS | frozenset(SPACE_DIRECTIONS)
+
+
+def apply_direction(
+    payload: Mapping[str, Any],
+    direction: str,
+    user_turns: Sequence[Mapping[str, Any]],
+    *,
+    language: str | None = None,
+) -> dict[str, Any]:
+    """Derive the record's direction requirement from the model's `direction` classification.
+
+    easier/harder/none: step goals as in `apply_difficulty_direction`. roomier/cramped: the
+    record keeps its own step goals (checked the same way) and gets one code-derived
+    `gameplay/openBlocks` preference (increase/decrease); the designer's words veto the
+    opposite space direction. Candidates are judged by the direction layer
+    (`directions.py`), not by this preference.
+    """
+    if direction not in ALL_DIRECTIONS:
+        raise DifficultyDirectionError(
+            f"direction={direction!r} is invalid; use 'easier', 'harder', 'roomier', "
+            "'cramped' or 'none'."
+        )
+    if direction not in SPACE_DIRECTIONS:
+        return apply_difficulty_direction(payload, direction, user_turns, language=language)
+    record = apply_difficulty_direction(payload, "none", user_turns, language=language)
+    words = " ".join(str(turn.get("content") or "") for turn in user_turns or ())
+    said = detect_space_direction(words)
+    if said is not None and said != direction:
+        raise DifficultyDirectionError(
+            f"Space direction is inconsistent: the designer's words ask for a {said} layout "
+            f"but direction={direction!r}. Set direction to 'roomier' for more open space, "
+            "'cramped' for a tighter layout, or 'none'; the platform derives the space goal "
+            "from it."
+        )
+    relation = SPACE_DIRECTIONS[direction]
+    requirements = [
+        item
+        for item in record["requirements"]
+        if not (isinstance(item, Mapping) and item.get("property") == "openBlocks")
+    ]
+    if user_turns:
+        turn = user_turns[0]
+        content = str(turn.get("content") or "")
+        requirements.append(
+            {
+                "component": "gameplay",
+                "property": "openBlocks",
+                "relation": relation,
+                "strength": "preference",
+                "entities": [],
+                "value": None,
+                "unit": "none",
+                "priorityEvidenceSpan": "",
+                "focused": False,
+                "sourceTurnId": str(turn.get("id") or ""),
+                "evidenceSpan": content[:400],
+                "statement": get_message(f"requirements.space.{direction}", language),
+                "scope": "all",
+            }
+        )
+    return {**record, "requirements": requirements}
+
+
 __all__ = [
     "DIFFICULTY_DIRECTIONS",
     "DIFFICULTY_METRICS",
     "DIRECTION_RELATION",
+    "EASIER_MIN_STEP_DELTA",
     "HARDER_MIN_STEP_DELTA",
     "DifficultyDirectionError",
+    "ALL_DIRECTIONS",
+    "SPACE_DIRECTIONS",
     "apply_difficulty_direction",
+    "apply_direction",
+    "detect_space_direction",
     "detect_difficulty_direction",
     "record_difficulty_direction",
 ]

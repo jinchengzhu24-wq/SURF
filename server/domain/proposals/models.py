@@ -16,8 +16,10 @@ ALLOWED_EFFECTS: frozenset[str] = frozenset(
 PRESERVE_COMPONENTS: frozenset[str] = frozenset(
     {"outer_shell", "player", "boxes", "targets", "water", "walls", "unrelated_areas"}
 )
+# Map-space metrics (server.core.space_features) measured on the rows themselves.
+SPACE_GOAL_METRICS: frozenset[str] = frozenset({"openBlocks", "corridorCells"})
 SEARCH_METRICS: frozenset[str] = frozenset(
-    {"solutionSteps", "solutionPushes", "minimumPushes", "searchedStates"}
+    {"solutionSteps", "solutionPushes", "minimumPushes", "searchedStates", *SPACE_GOAL_METRICS}
 )
 METRIC_DIRECTIONS: frozenset[str] = frozenset({"increase", "decrease", "preserve"})
 
@@ -58,6 +60,8 @@ REQ_PROPERTIES: frozenset[str] = frozenset(
         "solutionPushes",
         "boxAlternations",
         "longestPushRun",
+        "openBlocks",
+        "corridorCells",
         "timing",
         "dependency",
         "experience",
@@ -80,7 +84,14 @@ REQ_RELATIONS: frozenset[str] = frozenset(
     }
 )
 REQ_METRICS: frozenset[str] = frozenset(
-    {"solutionSteps", "minimumPushes", "solutionPushes", "boxAlternations", "longestPushRun"}
+    {
+        "solutionSteps",
+        "minimumPushes",
+        "solutionPushes",
+        "boxAlternations",
+        "longestPushRun",
+        *SPACE_GOAL_METRICS,
+    }
 )
 REQ_TILES: dict[str, set[str]] = {
     "water": {"@"},
@@ -260,6 +271,8 @@ class Primitive:
     changes: tuple[tuple[int, int, str, str], ...]
     preserves_solution: bool
     distance: int
+    # How much this edit serves a space-oriented candidate order (higher first); 0 otherwise.
+    score: int = 0
 
     @property
     def positions(self) -> frozenset[tuple[int, int]]:
