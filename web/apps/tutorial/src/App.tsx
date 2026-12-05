@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
-import { ChapterBar } from "./components/ChapterBar";
+import { ChapterBar, type PlaybackSpeed } from "./components/ChapterBar";
 import { CinemaStage } from "./components/CinemaStage";
 import { FlowOverviewModal } from "./components/FlowOverviewModal";
 import { TopBar } from "./components/TopBar";
 import type { Lang } from "./content/guideCopy";
 import { sfx } from "./game/retroSfx";
 import {
+  getAllBeats,
   resolveFrameAt,
   THEATER_CHAPTERS,
   type SfxCue,
 } from "./theater/theaterTimeline";
+
+const SPEED_CYCLE: readonly PlaybackSpeed[] = [0.75, 1, 1.25];
+const ALL_BEATS = getAllBeats();
 
 function getInitialLang(): Lang {
   if (typeof window === "undefined") return "zh";
@@ -71,6 +75,7 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
   const [chapterIdx, setChapterIdx] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [finishedAll, setFinishedAll] = useState(false);
 
   const lastCueRef = useRef<string | null>(null);
@@ -82,6 +87,15 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
   const chapter = THEATER_CHAPTERS[chapterIdx];
   const { frame, frameIndex, progressPct } = resolveFrameAt(chapter, elapsedMs);
 
+  const currentBeatGlobalIdx = Math.max(
+    0,
+    ALL_BEATS.findIndex(
+      (b) => b.chapterIdx === chapterIdx && b.beatId === frame.beatId,
+    ),
+  );
+  const canPrevBeat = currentBeatGlobalIdx > 0;
+  const canNextBeat = currentBeatGlobalIdx < ALL_BEATS.length - 1;
+
   // Trigger comedic SFX once per keyframe entry while playing
   useEffect(() => {
     if (!playing || !frame.sfxCue) return;
@@ -91,13 +105,13 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
     playCue(frame.sfxCue);
   }, [chapter.id, frame.sfxCue, frameIndex, playing]);
 
-  // Playback tick loop
+  // Playback tick loop honoring selected speed multiplier
   useEffect(() => {
     if (!playing || flowModalOpen) return undefined;
     const TICK_MS = 100;
     const id = window.setInterval(() => {
       setElapsedMs((prev) => {
-        const next = prev + TICK_MS;
+        const next = prev + TICK_MS * speed;
         if (next >= chapter.durationMs) {
           if (chapterIdx < THEATER_CHAPTERS.length - 1) {
             lastCueRef.current = null;
@@ -112,7 +126,7 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
       });
     }, TICK_MS);
     return () => window.clearInterval(id);
-  }, [chapter.durationMs, chapterIdx, flowModalOpen, playing]);
+  }, [chapter.durationMs, chapterIdx, flowModalOpen, playing, speed]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -128,6 +142,32 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
     setElapsedMs(0);
     setFinishedAll(idx === THEATER_CHAPTERS.length - 1);
     setPlaying(true);
+  }, []);
+
+  const handleJumpBeat = useCallback((targetGlobalIdx: number) => {
+    const entry = ALL_BEATS[targetGlobalIdx];
+    if (!entry) return;
+    lastCueRef.current = null;
+    setChapterIdx(entry.chapterIdx);
+    setElapsedMs(entry.atMs);
+    setFinishedAll(targetGlobalIdx === ALL_BEATS.length - 1);
+  }, []);
+
+  const handlePrevBeat = useCallback(() => {
+    if (currentBeatGlobalIdx <= 0) return;
+    handleJumpBeat(currentBeatGlobalIdx - 1);
+  }, [currentBeatGlobalIdx, handleJumpBeat]);
+
+  const handleNextBeat = useCallback(() => {
+    if (currentBeatGlobalIdx >= ALL_BEATS.length - 1) return;
+    handleJumpBeat(currentBeatGlobalIdx + 1);
+  }, [currentBeatGlobalIdx, handleJumpBeat]);
+
+  const handleCycleSpeed = useCallback(() => {
+    setSpeed((prev) => {
+      const idx = SPEED_CYCLE.indexOf(prev);
+      return SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length];
+    });
   }, []);
 
   const handleReplayChapter = useCallback(() => {
@@ -174,20 +214,28 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
         handleReplayChapter();
       } else if (event.key === "ArrowRight") {
         event.preventDefault();
-        handleSelectChapter(
-          Math.min(THEATER_CHAPTERS.length - 1, chapterIdx + 1),
-        );
+        handleNextBeat();
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        handleSelectChapter(Math.max(0, chapterIdx - 1));
+        handlePrevBeat();
+      } else if (
+        event.key === "1" ||
+        event.key === "2" ||
+        event.key === "3" ||
+        event.key === "4" ||
+        event.key === "5"
+      ) {
+        event.preventDefault();
+        handleSelectChapter(Number(event.key) - 1);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    chapterIdx,
     flowModalOpen,
+    handleNextBeat,
+    handlePrevBeat,
     handleReplayChapter,
     handleSelectChapter,
     handleTogglePlay,
@@ -220,7 +268,13 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
             activeChapterIdx={chapterIdx}
             progressPct={progressPct}
             playing={playing}
+            speed={speed}
+            canPrevBeat={canPrevBeat}
+            canNextBeat={canNextBeat}
             onTogglePlay={handleTogglePlay}
+            onPrevBeat={handlePrevBeat}
+            onNextBeat={handleNextBeat}
+            onCycleSpeed={handleCycleSpeed}
             onReplayChapter={handleReplayChapter}
             onSelectChapter={handleSelectChapter}
           />

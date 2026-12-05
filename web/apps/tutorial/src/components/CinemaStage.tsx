@@ -11,11 +11,15 @@ import {
   resolveTileSprites,
   TILESET_BOX_IDLE,
   TILESET_TARGET_IDLE,
-  TILESET_TARGET_OCCUPIED,
 } from "../game/tileAutoTiler";
 import type { ChapterId, TheaterKeyframe } from "../theater/theaterTimeline";
 import { MemeSticker } from "./MemeStickers";
-import { FoxSprite, FrogSprite } from "./PixelSprites";
+import {
+  FoxSprite,
+  FrogSprite,
+  KeycapIcon,
+  TilesetSprite,
+} from "./PixelSprites";
 
 export interface CinemaStageProps {
   lang: Lang;
@@ -26,20 +30,14 @@ export interface CinemaStageProps {
   onReplayAll: () => void;
 }
 
-const CONFETTI_PIECES = [
-  { left: "10%", color: "#ffe28c", delay: "0ms" },
-  { left: "22%", color: "#6fd14f", delay: "60ms" },
-  { left: "34%", color: "#6ec1ff", delay: "25ms" },
-  { left: "48%", color: "#ff8c5a", delay: "90ms" },
-  { left: "61%", color: "#ffe28c", delay: "15ms" },
-  { left: "75%", color: "#6fd14f", delay: "80ms" },
-  { left: "88%", color: "#ff8c5a", delay: "40ms" },
-] as const;
-
 function tilePosStyle(col: number, row: number): { backgroundPosition: string } {
   return {
     backgroundPosition: `calc(${-col} * var(--cell)) calc(${-row} * var(--cell))`,
   };
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
 }
 
 function MiniSnapshot({
@@ -54,7 +52,7 @@ function MiniSnapshot({
   return (
     <div
       class="cinema-mini-grid"
-      style={{ gridTemplateColumns: `repeat(${width}, 14px)` }}
+      style={{ gridTemplateColumns: `repeat(${width}, 16px)` }}
       aria-hidden="true"
     >
       {rows.flatMap((row, y) =>
@@ -66,8 +64,8 @@ function MiniSnapshot({
               key={`${x}-${y}`}
               class="cinema-mini-tile"
               style={{
-                backgroundPosition: `${-resolved.base.col * 14}px ${
-                  -resolved.base.row * 14
+                backgroundPosition: `${-resolved.base.col * 16}px ${
+                  -resolved.base.row * 16
                 }px`,
               }}
             >
@@ -75,8 +73,8 @@ function MiniSnapshot({
                 <span
                   class="cinema-mini-overlay"
                   style={{
-                    backgroundPosition: `${-resolved.upper.col * 14}px ${
-                      -resolved.upper.row * 14
+                    backgroundPosition: `${-resolved.upper.col * 16}px ${
+                      -resolved.upper.row * 16
                     }px`,
                   }}
                 />
@@ -85,8 +83,8 @@ function MiniSnapshot({
                 <span
                   class="cinema-mini-overlay"
                   style={{
-                    backgroundPosition: `${-TILESET_TARGET_IDLE.col * 14}px ${
-                      -TILESET_TARGET_IDLE.row * 14
+                    backgroundPosition: `${-TILESET_TARGET_IDLE.col * 16}px ${
+                      -TILESET_TARGET_IDLE.row * 16
                     }px`,
                   }}
                 />
@@ -95,8 +93,8 @@ function MiniSnapshot({
                 <span
                   class="cinema-mini-overlay"
                   style={{
-                    backgroundPosition: `${-TILESET_BOX_IDLE.col * 14}px ${
-                      -TILESET_BOX_IDLE.row * 14
+                    backgroundPosition: `${-TILESET_BOX_IDLE.col * 16}px ${
+                      -TILESET_BOX_IDLE.row * 16
                     }px`,
                   }}
                 />
@@ -113,6 +111,18 @@ function MiniSnapshot({
         }),
       )}
     </div>
+  );
+}
+
+function AnchoredPropCursor({ clicking }: { clicking?: boolean }): JSX.Element {
+  return (
+    <span
+      class={`prop-inline-cursor${clicking ? " is-clicking" : ""}`}
+      aria-hidden="true"
+    >
+      <span class="cursor-hand">👆</span>
+      {clicking ? <span class="cursor-ring" /> : null}
+    </span>
   );
 }
 
@@ -178,11 +188,9 @@ export function CinemaStage({
               }`}
               style={tilePosStyle(
                 hasBox
-                  ? TILESET_TARGET_OCCUPIED.col
+                  ? TILESET_TARGET_IDLE.col + 1
                   : TILESET_TARGET_IDLE.col,
-                hasBox
-                  ? TILESET_TARGET_OCCUPIED.row
-                  : TILESET_TARGET_IDLE.row,
+                TILESET_TARGET_IDLE.row,
               )}
               aria-hidden="true"
             />
@@ -197,12 +205,51 @@ export function CinemaStage({
     : frame.clockOverride ?? null;
 
   const vfx = frame.vfx ?? "none";
+  const stageProp = frame.stageProp ?? "none";
+  const isFullOverlay =
+    frame.overlay === "survey_flow" ||
+    frame.overlay === "lobby_flow" ||
+    frame.overlay === "swap_split" ||
+    frame.overlay === "results_card";
+  const hasPropDock = stageProp !== "none" && !isFullOverlay;
+
+  // Subtle camera zoom anchored cleanly on target tile
+  const zoom = frame.camera?.zoom ?? 1;
+  const focusX = frame.camera?.focusX ?? (width - 1) / 2;
+  const focusY = frame.camera?.focusY ?? (height - 1) / 2;
+  const panX = zoom > 1 ? clamp(((width - 1) / 2 - focusX) * 0.55, -1.4, 1.4) : 0;
+  const panY = zoom > 1 ? clamp(((height - 1) / 2 - focusY) * 0.55, -1.1, 1.1) : 0;
+  const cameraStyle =
+    zoom > 1
+      ? {
+          transform: `scale(${zoom}) translate3d(calc(${panX} * var(--cell)), calc(${panY} * var(--cell)), 0)`,
+        }
+      : undefined;
+
+  const foxAnim = frame.charAnim === "run" ? "run" : "idle";
+  const frogAnim = frame.charAnim === "step" ? "hop" : "idle";
+  const playerAnimKey =
+    frame.charAnim === "step" || frame.charAnim === "bump"
+      ? `anim-${chapterId}-${frameIndex}`
+      : `steady-${chapterId}`;
+  const surveyPhase = frame.overlayPhase ?? 1;
+  const lobbyPhase = frame.overlayPhase ?? 1;
+
+  const showRightResultCard =
+    frame.resultsReveal === "both" ||
+    frame.resultsReveal === "cta" ||
+    finishedAll;
+  const showResultsCta = frame.resultsReveal === "cta" || finishedAll;
 
   return (
     <section
       class={`stone-panel cinema-stage-panel vfx-${vfx}`}
       data-chapter={chapterId}
     >
+      <span class="stage-bolt stage-bolt--tl" aria-hidden="true" />
+      <span class="stage-bolt stage-bolt--tr" aria-hidden="true" />
+      <span class="stage-bolt stage-bolt--bl" aria-hidden="true" />
+      <span class="stage-bolt stage-bolt--br" aria-hidden="true" />
       <div class="cinema-viewport">
         {/* Top-left Chapter Badge & Top-right Clock Pill */}
         <div class="cinema-hud-bar">
@@ -216,161 +263,482 @@ export function CinemaStage({
           ) : null}
         </div>
 
-        {/* Radial Comic Speedlines */}
-        {vfx === "speedlines" ? (
-          <svg
-            class="vfx-speedlines"
-            viewBox="0 0 800 450"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <g stroke="#fff8c9" stroke-width="3" opacity="0.55">
-              <line x1="0" y1="0" x2="220" y2="125" />
-              <line x1="160" y1="0" x2="280" y2="110" />
-              <line x1="640" y1="0" x2="520" y2="110" />
-              <line x1="800" y1="0" x2="580" y2="125" />
-              <line x1="0" y1="225" x2="180" y2="225" />
-              <line x1="800" y1="225" x2="620" y2="225" />
-              <line x1="0" y1="450" x2="220" y2="325" />
-              <line x1="160" y1="450" x2="280" y2="340" />
-              <line x1="640" y1="450" x2="520" y2="340" />
-              <line x1="800" y1="450" x2="580" y2="325" />
-            </g>
-          </svg>
-        ) : null}
-
-        {/* Lightning / Rewind Flash */}
-        {vfx === "lightning" || vfx === "rewind" ? (
+        {/* Soft Rewind Flash */}
+        {vfx === "rewind" ? (
           <div
             key={`flash-${chapterId}-${frameIndex}`}
-            class={`vfx-flash vfx-flash--${vfx}`}
+            class="vfx-flash vfx-flash--rewind"
             aria-hidden="true"
           />
         ) : null}
 
-        {/* Main Centered Board */}
-        <div class="cinema-board-center">
-          <div
-            class="board-stage"
-            style={{ "--cols": String(width), "--rows": String(height) }}
-          >
-            <div class="board-grid" role="img" aria-label={copy.chapters[chapterId]}>
-              {cells}
-            </div>
+        {/* Main Theater Layout: Board Camera + Stage Prop Dock */}
+        <div
+          class={`cinema-stage-layout${hasPropDock ? " has-prop-dock" : ""}`}
+        >
+          <div class="cinema-board-camera" style={cameraStyle}>
+            <div
+              class={`board-stage${vfx === "scan_beam" ? " is-scanning" : ""}`}
+              style={{ "--cols": String(width), "--rows": String(height) }}
+            >
+              <div
+                class="board-grid"
+                role="img"
+                aria-label={copy.chapters[chapterId]}
+              >
+                {cells}
+              </div>
 
-            <div class="board-entities" aria-hidden="true">
-              {frame.boxes.map((box) => {
-                const onTarget = targetSet.has(`${box.x},${box.y}`);
-                return (
+              {vfx === "scan_beam" ? (
+                <div
+                  key={`scan-${chapterId}-${frameIndex}`}
+                  class="vfx-scan-beam"
+                  aria-hidden="true"
+                />
+              ) : null}
+
+              {vfx === "clear_glint" ? (
+                <div class="vfx-clear-badge" aria-hidden="true">
+                  <span class="glint-spark glint-spark--1">✦</span>
+                  <span class="glint-pill">{copy.props.clearedBanner}</span>
+                  <span class="glint-spark glint-spark--2">✦</span>
+                </div>
+              ) : null}
+
+              <div class="board-entities" aria-hidden="true">
+                {frame.boxes.map((box) => {
+                  const onTarget = targetSet.has(`${box.x},${box.y}`);
+                  return (
+                    <div
+                      key={box.id}
+                      class={`entity-box${onTarget ? " is-on-target" : ""}`}
+                      style={{
+                        transform: `translate3d(calc(${box.x} * var(--cell)), calc(${box.y} * var(--cell)), 0)`,
+                      }}
+                    >
+                      <span class="entity-box-sprite" />
+                    </div>
+                  );
+                })}
+
+                <div
+                  class={`entity-player${
+                    frame.playerFacing === "left" ? " is-facing-left" : ""
+                  }${frame.charAnim === "bump" ? " is-bumping" : ""}${
+                    frame.charAnim === "step" ? " is-stepping" : ""
+                  }`}
+                  style={{
+                    transform: `translate3d(calc(${frame.playerPos.x} * var(--cell)), calc(${frame.playerPos.y} * var(--cell)), 0)`,
+                  }}
+                >
+                  <div key={playerAnimKey} class="entity-player-anim">
+                    {frame.meme ? (
+                      <MemeSticker
+                        key={`${chapterId}-${frame.beatId}-${frame.meme}`}
+                        kind={frame.meme}
+                        mode="board"
+                        tag={
+                          frame.memeTagKey
+                            ? copy.memeTags[frame.memeTagKey]
+                            : undefined
+                        }
+                      />
+                    ) : frame.character === "fox" ? (
+                      <FoxSprite
+                        size="board"
+                        anim={foxAnim}
+                        label="Fox character"
+                      />
+                    ) : (
+                      <FrogSprite
+                        size="board"
+                        anim={frogAnim}
+                        label="Frog character"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Board-anchored tile markers */}
+                {frame.tileMarker ? (
                   <div
-                    key={box.id}
-                    class={`entity-box${onTarget ? " is-on-target" : ""}`}
+                    key={`marker-${frame.tileMarker.kind}-${frame.tileMarker.x}-${frame.tileMarker.y}`}
+                    class={`board-tile-marker board-tile-marker--${frame.tileMarker.kind}`}
                     style={{
-                      transform: `translate3d(calc(${box.x} * var(--cell)), calc(${box.y} * var(--cell)), 0)`,
+                      transform: `translate3d(calc(${frame.tileMarker.x} * var(--cell)), calc(${frame.tileMarker.y} * var(--cell)), 0)`,
                     }}
                   >
-                    <span class="entity-box-sprite" />
+                    <span class="tile-marker-glyph">
+                      {frame.tileMarker.kind === "forbidden" ? "✕" : "✓"}
+                    </span>
+                    <span class="tile-marker-pill">
+                      {frame.tileMarker.kind === "forbidden"
+                        ? copy.props.forbiddenTag
+                        : copy.props.targetMovedTag}
+                    </span>
                   </div>
-                );
-              })}
+                ) : null}
 
-              <div
-                class={`entity-player${
-                  frame.playerFacing === "left" ? " is-facing-left" : ""
-                }`}
-                style={{
-                  transform: `translate3d(calc(${frame.playerPos.x} * var(--cell)), calc(${frame.playerPos.y} * var(--cell)), 0)`,
-                }}
-              >
-                <div class="entity-player-anim">
-                  {frame.character === "fox" ? (
-                    <FoxSprite size="board" label="Fox character" />
-                  ) : (
-                    <FrogSprite size="board" label="Frog character" />
-                  )}
+                {/* Board-anchored hand cursor */}
+                {frame.boardCursor ? (
+                  <div
+                    class={`board-cursor${
+                      frame.boardCursor.clicking ? " is-clicking" : ""
+                    }`}
+                    style={{
+                      transform: `translate3d(calc(${frame.boardCursor.x} * var(--cell)), calc(${frame.boardCursor.y} * var(--cell)), 0)`,
+                    }}
+                  >
+                    <span class="cursor-hand">👆</span>
+                    {frame.boardCursor.clicking ? (
+                      <span class="cursor-ring" />
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
 
-                  {frame.meme ? (
-                    <MemeSticker
-                      kind={frame.meme}
-                      tag={
-                        frame.memeTagKey
-                          ? copy.memeTags[frame.memeTagKey]
-                          : undefined
-                      }
+          {/* Right-side Stage Prop Dock */}
+          {hasPropDock ? (
+            <aside class="cinema-prop-dock" aria-hidden="true">
+              {stageProp === "dg_quiz" ? (
+                <div class="prop-card prop-card--dg">
+                  <div class="prop-card-title">{copy.props.dgTitle}</div>
+                  {copy.props.dgQuestions.map((qLabel, qIdx) => {
+                    const currentStep = frame.dgStep ?? 1;
+                    const done = qIdx + 1 <= currentStep;
+                    const active = qIdx + 1 === currentStep;
+                    return (
+                      <div
+                        key={qLabel}
+                        class={`prop-dg-item${done ? " is-done" : ""}${
+                          active ? " is-target" : ""
+                        }`}
+                      >
+                        <span>{done ? "✓" : "○"}</span>
+                        <span>{qLabel}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {stageProp === "intro_dock" ? (
+                <div class="prop-card prop-card--intro">
+                  <div class="prop-card-title">{copy.props.introTitle}</div>
+                  <div
+                    class={`prop-btn${
+                      frame.propFocus === "reroll" ? " is-target" : ""
+                    }${
+                      frame.propFocus === "reroll" && frame.propClicking
+                        ? " is-clicked"
+                        : ""
+                    }`}
+                  >
+                    <span>{copy.badges.rerollBtn}</span>
+                    {frame.propFocus === "reroll" ? (
+                      <AnchoredPropCursor clicking={frame.propClicking} />
+                    ) : null}
+                  </div>
+                  <div class="prop-lang-chip">{copy.props.langChip}</div>
+                  <div
+                    class={`prop-btn prop-btn--green${
+                      frame.propFocus === "start" ? " is-target" : ""
+                    }${
+                      frame.propFocus === "start" && frame.propClicking
+                        ? " is-clicked"
+                        : ""
+                    }`}
+                  >
+                    <span>{copy.badges.startCoCreateBtn}</span>
+                    {frame.propFocus === "start" ? (
+                      <AnchoredPropCursor clicking={frame.propClicking} />
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {stageProp === "ai_ab_card" ? (
+                <div class="prop-card prop-card--ai">
+                  <div class="prop-card-title">{copy.props.aiTitle}</div>
+                  <div class="prop-chat-bubble">{copy.props.aiUserPrompt}</div>
+                  <div
+                    class={`prop-option${
+                      frame.propFocus === "ai_a" ? " is-target" : ""
+                    }${
+                      frame.propFocus === "ai_a" && frame.propClicking
+                        ? " is-clicked"
+                        : ""
+                    }`}
+                  >
+                    <span>{copy.props.aiOptionA}</span>
+                    {frame.propFocus === "ai_a" ? (
+                      <AnchoredPropCursor clicking={frame.propClicking} />
+                    ) : null}
+                  </div>
+                  <div class="prop-option prop-option--dim">
+                    <span>{copy.props.aiOptionB}</span>
+                  </div>
+                  <div class="prop-rule-chip">
+                    <TilesetSprite kind="wall" />
+                    <TilesetSprite kind="water" />
+                    <span>{copy.props.aiRuleHint}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {stageProp === "edit_palette" ? (
+                <div class="prop-card prop-card--edit">
+                  <div class="prop-card-title">{copy.props.editTitle}</div>
+                  <div
+                    class={`prop-tool-row${
+                      frame.propFocus === "edit_target" ? " is-target" : ""
+                    }`}
+                  >
+                    <TilesetSprite kind="target" />
+                    <span>{copy.props.editTarget}</span>
+                  </div>
+                  <div
+                    class={`prop-tool-row${
+                      frame.propFocus === "edit_water" ? " is-target" : ""
+                    }`}
+                  >
+                    <TilesetSprite kind="water" />
+                    <span>{copy.props.editWater}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {stageProp === "keycaps" ? (
+                <div class="prop-card prop-card--keys">
+                  <div class="prop-card-title">{copy.props.keycapsTitle}</div>
+                  <div class="prop-keycap-cluster">
+                    <div class="prop-keycap-row">
+                      <KeycapIcon
+                        name="w"
+                        alt="W"
+                        pressed={frame.activeKey === "w"}
+                      />
+                    </div>
+                    <div class="prop-keycap-row">
+                      <KeycapIcon
+                        name="a"
+                        alt="A"
+                        pressed={frame.activeKey === "a"}
+                      />
+                      <KeycapIcon
+                        name="s"
+                        alt="S"
+                        pressed={frame.activeKey === "s"}
+                      />
+                      <KeycapIcon
+                        name="d"
+                        alt="D"
+                        pressed={frame.activeKey === "d"}
+                      />
+                    </div>
+                  </div>
+                  <div class="prop-reset-key-row">
+                    <KeycapIcon
+                      name="r"
+                      alt="R"
+                      pressed={frame.activeKey === "r"}
+                      highlight={frame.vfx === "freeze"}
+                      mash={frame.activeKey === "r"}
                     />
-                  ) : null}
+                    <span class="prop-key-hint">{copy.props.keycapsHint}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {stageProp === "finalize_card" ? (
+                <div class="prop-card prop-card--finalize">
+                  <div class="prop-card-title">{copy.props.finalizeTitle}</div>
+                  <div
+                    class={`prop-btn prop-btn--gold${
+                      frame.propFocus === "finalize" ? " is-target" : ""
+                    }${frame.propClicking ? " is-clicked" : ""}`}
+                  >
+                    <span>{copy.badges.finalizeBtn}</span>
+                    <AnchoredPropCursor clicking={frame.propClicking} />
+                  </div>
+                </div>
+              ) : null}
+            </aside>
+          ) : null}
+        </div>
+
+        {/* Scene Overlays */}
+        {frame.overlay === "survey_flow" ? (
+          <div class="cinema-overlay-card cinema-overlay-card--onboarding">
+            <div class="overlay-wood-header">
+              <span class="wood-bolt" aria-hidden="true" />
+              <div class="onboarding-card-title">
+                <FoxSprite size="sm" label="Fox" />
+                <span>{copy.props.surveyTitle}</span>
+              </div>
+              <span class="wood-bolt" aria-hidden="true" />
+            </div>
+
+            <div class="overlay-parchment-body">
+              <div class="onboarding-steps-row">
+                <div
+                  class={`onboarding-step-box${
+                    surveyPhase === 1 ? " is-active" : " is-done"
+                  }`}
+                >
+                  <span class="onboarding-step-text">
+                    {copy.props.surveyStep1}
+                  </span>
+                  <span class="unity-mock-btn unity-mock-btn--blue">
+                    {copy.props.surveyOpenBtn}
+                  </span>
+                </div>
+
+                <span class="onboarding-arrow">→</span>
+
+                <div
+                  class={`onboarding-step-box${
+                    surveyPhase === 2
+                      ? " is-active"
+                      : surveyPhase > 2
+                        ? " is-done"
+                        : ""
+                  }`}
+                >
+                  <span class="onboarding-step-text">
+                    {copy.props.surveyStep2}
+                  </span>
+                  <span
+                    class={`survey-status-pill${
+                      surveyPhase >= 2 ? " is-ready" : ""
+                    }`}
+                  >
+                    {surveyPhase >= 2
+                      ? "✓ Submitted"
+                      : copy.props.surveyLockedLabel}
+                  </span>
+                </div>
+
+                <span class="onboarding-arrow">→</span>
+
+                <div
+                  class={`onboarding-step-box${
+                    surveyPhase === 3 ? " is-active is-done" : ""
+                  }`}
+                >
+                  <span class="onboarding-step-text">
+                    {copy.props.surveyStep3}
+                  </span>
+                  <span
+                    class={`unity-mock-btn${
+                      surveyPhase >= 3
+                        ? " unity-mock-btn--green"
+                        : " unity-mock-btn--locked"
+                    }`}
+                  >
+                    {copy.props.surveyContinueBtn}
+                  </span>
+                </div>
+              </div>
+
+              <div class="onboarding-footnote">
+                💡 {copy.props.surveyRound2Tip}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {frame.overlay === "lobby_flow" ? (
+          <div class="cinema-overlay-card cinema-overlay-card--onboarding">
+            <div class="overlay-wood-header">
+              <span class="wood-bolt" aria-hidden="true" />
+              <div class="onboarding-card-title">
+                <FoxSprite size="sm" label="Fox" />
+                <span>{copy.props.lobbyTitle}</span>
+                <FrogSprite size="sm" label="Frog" />
+              </div>
+              <span class="wood-bolt" aria-hidden="true" />
+            </div>
+
+            <div class="overlay-parchment-body">
+              <div class="lobby-pair-grid">
+                <div
+                  class={`lobby-player-box${
+                    lobbyPhase >= 1 ? " is-ready" : ""
+                  }`}
+                >
+                  <FoxSprite size="md" label="Host Fox" />
+                  <strong>{copy.props.p1CreateLabel}</strong>
+                  <span class="lobby-room-pill">K7M9P2</span>
+                  <span
+                    class={`unity-mock-btn${
+                      lobbyPhase >= 3
+                        ? " unity-mock-btn--green"
+                        : " unity-mock-btn--blue"
+                    }`}
+                  >
+                    {lobbyPhase >= 3
+                      ? `${copy.props.readyBtn} ✓`
+                      : copy.props.readyBtn}
+                  </span>
+                </div>
+
+                <div class="lobby-code-bridge">
+                  <span>⇄</span>
+                  <span class="lobby-bridge-code">K7M9P2</span>
+                </div>
+
+                <div
+                  class={`lobby-player-box${
+                    lobbyPhase >= 2 ? " is-ready" : ""
+                  }`}
+                >
+                  <FrogSprite size="md" label="Partner Frog" />
+                  <strong>{copy.props.p2JoinLabel}</strong>
+                  <span class="lobby-room-pill">
+                    {lobbyPhase >= 2 ? "K7M9P2 ✓" : "------"}
+                  </span>
+                  <span
+                    class={`unity-mock-btn${
+                      lobbyPhase >= 3
+                        ? " unity-mock-btn--green"
+                        : " unity-mock-btn--locked"
+                    }`}
+                  >
+                    {lobbyPhase >= 3
+                      ? `${copy.props.readyBtn} ✓`
+                      : copy.props.readyBtn}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-
-        {/* Floating Comic Emojis */}
-        {frame.emojis?.map((em) => (
-          <span
-            key={`${chapterId}-${frameIndex}-${em.id}`}
-            class="floating-emoji"
-            style={{ left: `${em.xPct}%`, top: `${em.yPct}%` }}
-            aria-hidden="true"
-          >
-            {em.char}
-          </span>
-        ))}
-
-        {/* In-Scene Action Pill + Animated Pointer */}
-        {frame.actionPillKey ? (
-          <div
-            key={`pill-${chapterId}-${frame.actionPillKey}`}
-            class={`scene-action-pill scene-action-pill--${
-              frame.actionTone ?? "dark"
-            }${frame.cursor?.clicking ? " is-clicked" : ""}`}
-          >
-            {copy.badges[frame.actionPillKey]}
-          </div>
         ) : null}
 
-        {frame.cursor ? (
-          <div
-            class={`theater-cursor${
-              frame.cursor.clicking ? " is-clicking" : ""
-            }`}
-            style={{
-              left: `${frame.cursor.xPct}%`,
-              top: `${frame.cursor.yPct}%`,
-            }}
-            aria-hidden="true"
-          >
-            <span class="cursor-hand">👆</span>
-            {frame.cursor.clicking ? <span class="cursor-ring" /> : null}
-          </div>
-        ) : null}
-
-        {/* Scene Overlays: Lobby / Swap Banner / Dual Results */}
-        {frame.overlay === "lobby" ? (
-          <div class="cinema-overlay-card cinema-overlay-card--lobby">
-            <div class="lobby-cast-row">
-              <FoxSprite size="md" label="Fox" />
-              <span class="lobby-bolt">⚡</span>
-              <FrogSprite size="md" label="Frog" />
-            </div>
-            <div class="lobby-room-pill">{copy.badges.roomCode}</div>
-          </div>
-        ) : null}
-
-        {frame.overlay === "swap_banner" ? (
+        {frame.overlay === "swap_split" ? (
           <div class="cinema-overlay-card cinema-overlay-card--swap">
-            <div class="swap-pair-row">
-              <div class="swap-mini-hero">
-                <FoxSprite size="md" label="Fox leaving" />
-                <span>→</span>
+            <div class="swap-split-grid">
+              <div class="swap-split-pane swap-split-pane--left">
+                <div class="swap-pane-head">
+                  <FoxSprite size="sm" label="Fox" />
+                  <span>{copy.props.swapLeftLabel}</span>
+                </div>
+                <MiniSnapshot rows={MAP_PLAYER_TWEAKED} character="fox" />
               </div>
+
               <div class="swap-banner-center">
                 <strong>{copy.badges.swapTitle}</strong>
                 <span>{copy.badges.swapSubtitle}</span>
               </div>
-              <div class="swap-mini-hero">
-                <span>←</span>
-                <FrogSprite size="md" label="Frog entering" />
+
+              <div class="swap-split-pane swap-split-pane--right">
+                <div class="swap-pane-head">
+                  <FrogSprite size="sm" label="Frog" />
+                  <span>{copy.props.swapRightLabel}</span>
+                </div>
+                <MiniSnapshot rows={MAP_PARTNER_SHOWDOWN} character="frog" />
               </div>
             </div>
           </div>
@@ -378,93 +746,114 @@ export function CinemaStage({
 
         {frame.overlay === "results_card" ? (
           <div class="cinema-overlay-card cinema-overlay-card--results">
-            <div class="results-duo-grid">
-              <div class="duo-card duo-card--lose">
-                <div class="duo-head">
-                  <span>{copy.badges.partnerSimTag}</span>
-                  <span class="duo-badge duo-badge--timeout">
-                    {copy.badges.partnerTimeout}
-                  </span>
-                </div>
-                <div class="duo-body">
-                  <MiniSnapshot rows={MAP_PLAYER_TWEAKED} character="fox" />
-                  <div class="duo-meme-col">
-                    <div class="duo-hero-face">
-                      <FoxSprite size="sm" label="Partner Fox" />
-                      <MemeSticker
-                        kind="cry"
-                        tag={copy.memeTags.cry}
-                      />
-                    </div>
-                    <p>{copy.badges.noteYours}</p>
-                  </div>
-                </div>
+            <div class="overlay-wood-header">
+              <span class="wood-bolt" aria-hidden="true" />
+              <div class="onboarding-card-title">
+                <FoxSprite size="sm" label="Fox" />
+                <span>{copy.chapters.finale}</span>
+                <FrogSprite size="sm" label="Frog" />
               </div>
-
-              <div class="duo-card duo-card--win">
-                <div class="duo-head">
-                  <span>{copy.badges.yourRunTag}</span>
-                  <span class="duo-badge duo-badge--win">
-                    {copy.badges.yourCleared}
-                  </span>
-                </div>
-                <div class="duo-body">
-                  <MiniSnapshot rows={MAP_PARTNER_SHOWDOWN} character="frog" />
-                  <div class="duo-meme-col">
-                    <div class="duo-hero-face">
-                      <span class="duo-crown" aria-hidden="true">👑</span>
-                      <FrogSprite size="sm" label="Your Frog" />
-                      <MemeSticker
-                        kind="cool"
-                        tag={copy.memeTags.champ}
-                      />
-                    </div>
-                    <p>{copy.badges.notePartner}</p>
-                  </div>
-                </div>
-              </div>
+              <span class="wood-bolt" aria-hidden="true" />
             </div>
 
-            {finishedAll ? (
-              <div class="finale-actions-bar">
-                <a class="pixel-btn pixel-btn--play" href="/game/">
-                  ▶ {copy.ctaGame}
-                </a>
-                <a class="pixel-btn pixel-btn--gold" href="/cocreation/">
-                  ★ {copy.ctaSandbox}
-                </a>
-                <button
-                  type="button"
-                  class="pixel-btn pixel-btn--secondary"
-                  onClick={onReplayAll}
-                >
-                  ↺ {copy.replayAllBtn}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+            <div class="overlay-parchment-body">
+              <div class="results-duo-grid">
+                <div class="duo-card duo-card--lose">
+                  <div class="duo-head">
+                    <span>{copy.badges.partnerSimTag}</span>
+                    <span class="duo-badge duo-badge--timeout">
+                      {copy.badges.partnerTimeout}
+                    </span>
+                  </div>
+                  <div class="duo-body">
+                    <MiniSnapshot rows={MAP_PLAYER_TWEAKED} character="fox" />
+                    <div class="duo-meme-col">
+                      <div class="duo-hero-face">
+                        <MemeSticker
+                          kind="fox-cry"
+                          mode="card"
+                          tag={copy.memeTags.cry}
+                        />
+                      </div>
+                      <p>{copy.badges.noteYours}</p>
+                    </div>
+                  </div>
+                </div>
 
-        {/* Confetti */}
-        {vfx === "confetti" ? (
-          <div class="board-confetti" aria-hidden="true">
-            {CONFETTI_PIECES.map((piece, idx) => (
-              <span
-                key={idx}
-                class="confetti-piece"
-                style={{
-                  left: piece.left,
-                  backgroundColor: piece.color,
-                  animationDelay: piece.delay,
-                }}
-              />
-            ))}
+                {showRightResultCard ? (
+                  <div class="duo-card duo-card--win">
+                    <div class="duo-head">
+                      <span>{copy.badges.yourRunTag}</span>
+                      <span class="duo-badge duo-badge--win">
+                        {copy.badges.yourCleared}
+                      </span>
+                    </div>
+                    <div class="duo-body">
+                      <MiniSnapshot
+                        rows={MAP_PARTNER_SHOWDOWN}
+                        character="frog"
+                      />
+                      <div class="duo-meme-col">
+                        <div class="duo-hero-face">
+                          <MemeSticker
+                            kind="frog-hype"
+                            mode="card"
+                            tag={copy.memeTags.champ}
+                          />
+                        </div>
+                        <p>{copy.badges.notePartner}</p>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {showResultsCta ? (
+                <>
+                  <div class="finale-wrapup-strip">
+                    {copy.props.postSurveyBanner}
+                  </div>
+                  <div class="finale-actions-bar">
+                    <a class="pixel-btn pixel-btn--play" href="/game/">
+                      ▶ {copy.ctaGame}
+                    </a>
+                    <a class="pixel-btn pixel-btn--gold" href="/cocreation/">
+                      ★ {copy.ctaSandbox}
+                    </a>
+                    <button
+                      type="button"
+                      class="pixel-btn pixel-btn--secondary"
+                      onClick={onReplayAll}
+                    >
+                      ↺ {copy.replayAllBtn}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>
 
-      {/* Movie-Style 1-Line Subtitle Bar */}
+      {/* Classic RPG Dialogue Box Subtitle Bar */}
       <div class="cinema-subtitle-bar" role="status" aria-live="polite">
+        <div
+          class={`rpg-speaker-portrait${
+            chapterId === "finale" ? " is-duo" : ""
+          }`}
+          aria-hidden="true"
+        >
+          {chapterId === "showdown" ? (
+            <FrogSprite size="sm" label="Frog speaker" />
+          ) : chapterId === "finale" ? (
+            <>
+              <FoxSprite size="sm" label="Fox speaker" />
+              <FrogSprite size="sm" label="Frog speaker" />
+            </>
+          ) : (
+            <FoxSprite size="sm" label="Fox speaker" />
+          )}
+        </div>
         <p class="cinema-subtitle-text">{copy.subtitles[frame.subtitleKey]}</p>
       </div>
     </section>

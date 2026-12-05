@@ -14,7 +14,12 @@ import {
   MAP_PARTNER_SHOWDOWN,
   MAP_PLAYER_TWEAKED,
 } from "../content/guideCopy";
-import { solveMapBfs, validateEditorMap } from "../game/sokobanEngine";
+import {
+  parseMap,
+  solveMapBfs,
+  stepGame,
+  validateEditorMap,
+} from "../game/sokobanEngine";
 import {
   createRowsAutoTileContext,
   resolveTileSprites,
@@ -22,6 +27,11 @@ import {
   TILESET_WALL_INTERNAL,
 } from "../game/tileAutoTiler";
 import {
+  CH2_PLAYTEST_MOVES,
+  CH3_BLUNDER_MOVES,
+  CH3_CLUTCH_PART1_MOVES,
+  CH3_CLUTCH_PART2_MOVES,
+  getAllBeats,
   resolveFrameAt,
   THEATER_CHAPTERS,
 } from "../theater/theaterTimeline";
@@ -50,8 +60,8 @@ function findWaterBelowWall(rows: readonly string[]): Array<[number, number]> {
   return bad;
 }
 
-describe("theater maps, autotiling, and storyboard invariants", () => {
-  it("ensures every theater map is solvable and has zero water tiles directly below walls", () => {
+describe("guide maps, engine choreography, and 5-chapter storyboard", () => {
+  it("ensures every guide map is solvable and has zero water tiles directly below walls", () => {
     const maps = [
       MAP_DRAFT_1,
       MAP_DRAFT_2,
@@ -65,7 +75,6 @@ describe("theater maps, autotiling, and storyboard invariants", () => {
       expect(solveMapBfs(rows).solvable).toBe(true);
     }
 
-    // RuleTile keeps top border uniform even directly above an internal pillar
     const ctx = createRowsAutoTileContext(MAP_PARTNER_SHOWDOWN);
     expect(resolveTileSprites(3, 0, ctx)).toEqual({
       base: TILESET_WALL_DEFAULT,
@@ -73,86 +82,150 @@ describe("theater maps, autotiling, and storyboard invariants", () => {
     expect(resolveTileSprites(3, 1, ctx).upper).toEqual(TILESET_WALL_INTERNAL);
   });
 
-  it("resolves meme faces, VFX modes, and freeze-frame beats deterministically", () => {
-    const intro = THEATER_CHAPTERS[0];
-    expect(resolveFrameAt(intro, 2500).frame.meme).toBe("cool");
+  it("verifies all staged playtest, blunder, and clutch sequences via the Sokoban engine", () => {
+    let ch2State = parseMap(MAP_PLAYER_TWEAKED);
+    for (const dir of CH2_PLAYTEST_MOVES) {
+      ch2State = stepGame(ch2State, dir).next;
+    }
+    expect(ch2State.won).toBe(true);
 
-    const cocreate = THEATER_CHAPTERS[1];
-    const aiStrike = resolveFrameAt(cocreate, 800).frame;
-    expect(aiStrike.vfx).toBe("lightning");
-    expect(aiStrike.meme).toBe("shock");
-    expect(resolveFrameAt(cocreate, 2700).frame.meme).toBe("smug");
-    expect(resolveFrameAt(cocreate, 4300).frame.actionPillKey).toBe(
-      "waterNopeBtn",
-    );
+    let blunderState = parseMap(MAP_PARTNER_SHOWDOWN);
+    let lastOutcome = "";
+    for (const dir of CH3_BLUNDER_MOVES) {
+      const res = stepGame(blunderState, dir);
+      blunderState = res.next;
+      lastOutcome = res.outcome;
+    }
+    expect(blunderState.stuck).toBe(true);
+    expect(lastOutcome).toBe("bumped_wall");
 
-    const showdown = THEATER_CHAPTERS[2];
-    const freezeBeat = resolveFrameAt(showdown, 3600).frame;
+    let clutchState = parseMap(MAP_PARTNER_SHOWDOWN);
+    for (const dir of [
+      ...CH3_CLUTCH_PART1_MOVES,
+      ...CH3_CLUTCH_PART2_MOVES,
+    ]) {
+      clutchState = stepGame(clutchState, dir).next;
+    }
+    expect(clutchState.won).toBe(true);
+  });
+
+  it("uses 5 complete chapters (15 beats) with restrained VFX and native-sprite memes", () => {
+    const totalMs = THEATER_CHAPTERS.reduce((sum, ch) => sum + ch.durationMs, 0);
+    expect(THEATER_CHAPTERS.length).toBe(5);
+    expect(totalMs).toBeGreaterThanOrEqual(65000);
+    expect(totalMs).toBeLessThanOrEqual(85000);
+    expect(getAllBeats().length).toBe(15);
+
+    const onboarding = THEATER_CHAPTERS[0];
+    expect(resolveFrameAt(onboarding, 3500).frame.overlay).toBe("survey_flow");
+    expect(resolveFrameAt(onboarding, 6000).frame.overlay).toBe("lobby_flow");
+
+    const drafting = THEATER_CHAPTERS[1];
+    expect(resolveFrameAt(drafting, 1200).frame.stageProp).toBe("dg_quiz");
+    expect(resolveFrameAt(drafting, 5800).frame.meme).toBe("fox-cool");
+
+    const cocreate = THEATER_CHAPTERS[2];
+    expect(resolveFrameAt(cocreate, 1700).frame.vfx).toBe("scan_beam");
+    expect(resolveFrameAt(cocreate, 1700).frame.meme).toBe("fox-shock");
+    expect(resolveFrameAt(cocreate, 6800).frame.meme).toBe("fox-smug");
+    const waterBlock = resolveFrameAt(cocreate, 11100).frame;
+    expect(waterBlock.tileMarker?.kind).toBe("forbidden");
+    expect(waterBlock.meme).toBe("fox-sweat");
+    expect(resolveFrameAt(cocreate, 17000).frame.vfx).toBe("clear_glint");
+
+    const showdown = THEATER_CHAPTERS[3];
+    const freezeBeat = resolveFrameAt(showdown, 6000).frame;
     expect(freezeBeat.vfx).toBe("freeze");
-    expect(freezeBeat.meme).toBe("sweat");
-    expect(resolveFrameAt(showdown, 4800).frame.vfx).toBe("rewind");
-    expect(resolveFrameAt(showdown, 8000).frame.meme).toBe("star");
+    expect(freezeBeat.camera?.zoom).toBeGreaterThan(1.1);
+    expect(freezeBeat.meme).toBe("frog-breakdown");
+    expect(resolveFrameAt(showdown, 10800).frame.vfx).toBe("rewind");
+    expect(resolveFrameAt(showdown, 17500).frame.meme).toBe("frog-hype");
   });
 });
 
-describe("@sokoban/tutorial 30s comedy pixel theater", () => {
+describe("@sokoban/tutorial official quick guide", () => {
   afterEach(() => {
     vi.useRealTimers();
     cleanup();
   });
 
-  it("autoplays from Chapter 1 in Chinese, switches to English, and avoids academic jargon", () => {
+  it("renders formal title in Chinese, toggles English cleanly, and supports beat stepping & speed", () => {
     const { container } = render(<App initialLang="zh" />);
 
-    expect(screen.getByText("30 秒爆笑新手剧场")).toBeTruthy();
-    expect(
-      screen.getByText(/点 Join game 填完小档案/),
-    ).toBeTruthy();
+    expect(screen.getByText("玩法快速上手指南")).toBeTruthy();
+    expect(screen.getByText(/填完开局问卷/)).toBeTruthy();
+
+    // Speed toggle cycles 1x -> 1.25x -> 0.75x
+    const speedBtn = screen.getByRole("button", { name: /倍速/ });
+    expect(speedBtn.textContent).toBe("1x");
+    fireEvent.click(speedBtn);
+    expect(speedBtn.textContent).toBe("1.25x");
+    fireEvent.click(speedBtn);
+    expect(speedBtn.textContent).toBe("0.75x");
+
+    // Step Next Beat -> lobby -> Previous Beat -> survey
+    fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
+    expect(screen.getByText(/一人建房发 6 位码/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /上一步/ }));
+    expect(screen.getByText(/填完开局问卷/)).toBeTruthy();
 
     for (const pat of FORBIDDEN_ACADEMIC_PATTERNS) {
       expect(container.textContent || "").not.toMatch(pat);
     }
 
     fireEvent.click(screen.getByRole("button", { name: "EN" }));
-    expect(screen.getByText("30s Comedy Theater")).toBeTruthy();
-    expect(
-      screen.getByText(/Click Join game, finish the quick check-in/),
-    ).toBeTruthy();
+    expect(screen.getByText("Co-Creation Quick Guide")).toBeTruthy();
+    expect(screen.getByText(/submit the opening survey/)).toBeTruthy();
 
     for (const pat of FORBIDDEN_ACADEMIC_PATTERNS) {
       expect(container.textContent || "").not.toMatch(pat);
     }
   });
 
-  it("supports jumping to any chapter, replaying a chapter, and playing through to Finale CTAs", () => {
+  it("jumps across all 5 chapters, displays in-place decorated sprites, and handles modal/controls", () => {
     vi.useFakeTimers();
     const { container } = render(<App initialLang="zh" />);
 
-    // Jump straight to Chapter 3 (Frog showdown)
+    // Jump to Chapter 4 (Frog showdown), check single-step hop class, then freeze frame
     fireEvent.click(
-      screen.getByRole("button", { name: /③ 青蛙 30s 逆袭/ }),
+      screen.getByRole("button", { name: /④ 30s 青蛙拆关/ }),
     );
-    expect(
-      screen.getByText(/双方定稿后立刻互换关卡/),
-    ).toBeTruthy();
+    expect(screen.getByText(/双方定稿后互换关卡/)).toBeTruthy();
 
-    // Advance into freeze-frame gag -> verify sweat meme sticker appears
     act(() => {
-      vi.advanceTimersByTime(3600);
+      vi.advanceTimersByTime(4000);
     });
-    expect(screen.getByTestId("meme-sweat")).toBeTruthy();
+    expect(container.querySelector(".pixel-sprite--frog.is-hop")).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    const breakdown = screen.getByTestId("meme-frog-breakdown");
+    expect(breakdown.querySelector("img")?.getAttribute("src")).toBe(
+      "/tutorial/assets/memes/frog-breakdown.png",
+    );
     expect(screen.getByText("寄了!")).toBeTruthy();
 
-    // Replay current chapter resets to t=0
+    // Replay resets chapter cleanly
     fireEvent.click(screen.getByRole("button", { name: /重播本段/ }));
-    expect(
-      screen.getByText(/双方定稿后立刻互换关卡/),
-    ).toBeTruthy();
+    expect(screen.getByText(/双方定稿后互换关卡/)).toBeTruthy();
 
-    // Jump to Finale chapter -> shows cry + cool meme cards and links
-    fireEvent.click(screen.getByRole("button", { name: /④ 战绩收尾/ }));
-    expect(screen.getByTestId("meme-cry")).toBeTruthy();
-    expect(screen.getByTestId("meme-cool")).toBeTruthy();
+    // Jump to Chapter 5 (Results & End)
+    fireEvent.click(
+      screen.getByRole("button", { name: /⑤ 战绩与收尾/ }),
+    );
+    expect(
+      screen
+        .getByTestId("meme-fox-cry")
+        .querySelector("img")
+        ?.getAttribute("src"),
+    ).toBe("/tutorial/assets/memes/fox-cry.png");
+    expect(
+      screen
+        .getByTestId("meme-frog-hype")
+        .querySelector("img")
+        ?.getAttribute("src"),
+    ).toBe("/tutorial/assets/memes/frog-hype.png");
     expect(
       screen.getByRole("link", { name: /懂了！回到游戏开玩/ }).getAttribute("href"),
     ).toBe("/game/");
@@ -160,7 +233,6 @@ describe("@sokoban/tutorial 30s comedy pixel theater", () => {
       screen.getByRole("link", { name: /去真实工作台练手/ }).getAttribute("href"),
     ).toBe("/cocreation/");
 
-    // Toggle Play/Pause & Mute & 6-Step Flow modal
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
     expect(screen.getByRole("button", { name: "播放" })).toBeTruthy();
 

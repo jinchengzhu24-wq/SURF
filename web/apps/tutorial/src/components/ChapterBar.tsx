@@ -1,9 +1,12 @@
 import type { JSX } from "preact";
 import { UI_COPY, type Lang } from "../content/guideCopy";
 import {
+  getChapterBeats,
   THEATER_CHAPTERS,
   type ChapterId,
 } from "../theater/theaterTimeline";
+
+export type PlaybackSpeed = 0.75 | 1 | 1.25;
 
 export interface ChapterBarProps {
   lang: Lang;
@@ -11,7 +14,13 @@ export interface ChapterBarProps {
   activeChapterIdx: number;
   progressPct: number;
   playing: boolean;
+  speed: PlaybackSpeed;
+  canPrevBeat: boolean;
+  canNextBeat: boolean;
   onTogglePlay: () => void;
+  onPrevBeat: () => void;
+  onNextBeat: () => void;
+  onCycleSpeed: () => void;
   onReplayChapter: () => void;
   onSelectChapter: (idx: number) => void;
 }
@@ -22,7 +31,13 @@ export function ChapterBar({
   activeChapterIdx,
   progressPct,
   playing,
+  speed,
+  canPrevBeat,
+  canNextBeat,
   onTogglePlay,
+  onPrevBeat,
+  onNextBeat,
+  onCycleSpeed,
   onReplayChapter,
   onSelectChapter,
 }: ChapterBarProps): JSX.Element {
@@ -39,6 +54,34 @@ export function ChapterBar({
         >
           {playing ? `⏸ ${copy.pauseBtn}` : `▶ ${copy.playBtn}`}
         </button>
+
+        <button
+          type="button"
+          class="pixel-btn pixel-btn--secondary chapter-step-btn"
+          disabled={!canPrevBeat}
+          onClick={onPrevBeat}
+        >
+          ‹ {copy.prevBeatBtn}
+        </button>
+
+        <button
+          type="button"
+          class="pixel-btn pixel-btn--secondary chapter-step-btn"
+          disabled={!canNextBeat}
+          onClick={onNextBeat}
+        >
+          {copy.nextBeatBtn} ›
+        </button>
+
+        <button
+          type="button"
+          class="pixel-btn pixel-btn--secondary chapter-speed-btn"
+          aria-label={`${copy.speedLabel} ${speed}x`}
+          onClick={onCycleSpeed}
+        >
+          {speed}x
+        </button>
+
         <button
           type="button"
           class="pixel-btn pixel-btn--secondary chapter-replay-btn"
@@ -53,6 +96,7 @@ export function ChapterBar({
           const isCurrent = ch.id === activeChapterId;
           const isDone = idx < activeChapterIdx;
           const fillPct = isCurrent ? progressPct : isDone ? 100 : 0;
+          const beats = getChapterBeats(ch);
 
           return (
             <button
@@ -73,6 +117,15 @@ export function ChapterBar({
                   class="chapter-pill-fill"
                   style={{ width: `${fillPct}%` }}
                 />
+                {beats.slice(1).map((beat) => (
+                  <span
+                    key={beat.id}
+                    class="chapter-beat-tick"
+                    style={{
+                      left: `${Math.round((beat.atMs / ch.durationMs) * 100)}%`,
+                    }}
+                  />
+                ))}
               </span>
             </button>
           );

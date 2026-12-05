@@ -671,7 +671,7 @@ public class QuestionnaireController : MonoBehaviour
             else if (showCheckingStatus || externalSurveyOpened)
             {
                 SetExternalStatusText(
-                    "Not submitted yet. Finish the survey in browser, then click CHECK STATUS."
+                    "Not submitted yet. Finish the survey in browser; unlocks automatically."
                 );
             }
         }
@@ -688,8 +688,8 @@ public class QuestionnaireController : MonoBehaviour
             {
                 SetExternalStatusText(
                     responseCode > 0
-                        ? "Check failed (HTTP " + responseCode + "). Click CHECK STATUS."
-                        : "Network error checking status. Click CHECK STATUS."
+                        ? "Check failed (HTTP " + responseCode + "). Retrying automatically..."
+                        : "Network error checking status. Retrying automatically..."
                 );
             }
         }
