@@ -12,7 +12,7 @@ from server.application.sessions import (
     build_disagreement_audit_summary,
 )
 from server.core.clock import Clock
-from server.core.llm_client import attempt_failures_field
+from server.core.llm_client import AttemptFailure, attempt_failures_field
 from server.domain.errors import ConflictError
 from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.domain.proposals import render_protected_refusal
@@ -61,8 +61,14 @@ class OrdinaryChatHandler:
         active_disagreement: Mapping[str, Any] | None = None,
         recovery_task: Mapping[str, Any] | None = None,
         complete_idempotency_scope: str | None = None,
+        routing_fallback_code: str | None = None,
+        routing_fallback_failures: tuple[AttemptFailure, ...] = (),
     ) -> dict[str, Any]:
-        """Run ChatPipeline OUTSIDE write_tx (or emit deterministic refusal), then commit."""
+        """Run ChatPipeline OUTSIDE write_tx (or emit deterministic refusal), then commit.
+
+        `routing_fallback_code` marks a turn whose routing failed: the reply is generated
+        without a routing hint and audited as not full quality, with the routing failures.
+        """
         session = read_model.session
         base_vid = session.current_version_id
         if not base_vid:
@@ -72,7 +78,11 @@ class OrdinaryChatHandler:
             raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
 
         # Failed model attempts of this turn (routing plus reply), for the audit (L13).
-        attempt_failures = tuple(routing.attempt_failures) if routing is not None else ()
+        attempt_failures = (
+            tuple(routing.attempt_failures)
+            if routing is not None
+            else tuple(routing_fallback_failures)
+        )
         if routing is not None and routing.protected_change_requested:
             reply_text = render_protected_refusal(
                 routing.protected_entities, user_text, session.language
@@ -245,10 +255,17 @@ class OrdinaryChatHandler:
                     "modelGenerationSucceeded": model != "deterministic",
                     "deterministicReceipt": model == "deterministic",
                     "reliableBodyDelivered": True,
-                    "fullQualityPassed": not human_edit_recovery_needed,
+                    "fullQualityPassed": not (
+                        human_edit_recovery_needed or routing_fallback_code is not None
+                    ),
                     "attemptsUsed": attempts_used,
                     "latencyMs": latency_ms,
                     **attempt_failures_field(attempt_failures),
+                    **(
+                        {"routingFallback": {"code": routing_fallback_code}}
+                        if routing_fallback_code is not None
+                        else {}
+                    ),
                     **(
                         {"component": "human_edit_engagement"}
                         if human_edit_recovery_needed

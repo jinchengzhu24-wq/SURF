@@ -39,6 +39,16 @@ export const chatBusyVersionId = signal<string>("");
 export const chatStartedAt = signal<number>(0);
 export const chatElapsedSeconds = signal<number>(0);
 export const chatError = signal<StructuredErrorLike | null>(null);
+
+/**
+ * Automatic resend of an ordinary chat message after a retryable failure (same
+ * idempotency key, within a time window from the first send). `attempt` counts resends
+ * scheduled so far; `waiting` is true between resends (no request in flight), the only
+ * time it can be cancelled. Null when no automatic retry is running.
+ */
+export const chatAutoRetry = signal<{ attempt: number; waiting: boolean } | null>(null);
+/** The last chat failure came after automatic retries ran out of time. */
+export const chatAutoRetryExhausted = signal<boolean>(false);
 export const replyFeedback = signal<ReplyFeedback | null>(null);
 
 export const pendingMessage = signal<PendingMessage | null>(null);
@@ -71,9 +81,9 @@ export const isGenerationPending = computed<boolean>(
 
 let chatTimerId: ReturnType<typeof setInterval> | null = null;
 
-export function startChatTimer(): void {
+export function startChatTimer(startedAt: number = Date.now()): void {
   stopChatTimer();
-  chatStartedAt.value = Date.now();
+  chatStartedAt.value = startedAt;
   chatElapsedSeconds.value = 0;
   chatTimerId = globalThis.setInterval(() => {
     chatElapsedSeconds.value = Math.max(0, Math.floor((Date.now() - chatStartedAt.value) / 1000));

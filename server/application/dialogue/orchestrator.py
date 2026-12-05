@@ -14,8 +14,8 @@ from server.application.sessions import (
     SessionReadModelService,
     request_digest,
 )
-from server.core.clock import SYSTEM_CLOCK, Clock
-from server.core.llm_client import LLMError
+from server.core.clock import SYSTEM_CLOCK, Clock, remaining_seconds
+from server.core.llm_client import AttemptFailure, LLMError
 from server.domain.errors import (
     ConflictError,
     IdempotencyConflictError,
@@ -46,6 +46,13 @@ from .handlers import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Free-text turn routing gets its own slice of the request budget (one full 15 s attempt
+# plus a quick repair retry). When routing fails and at least the fallback minimum is
+# left, the turn is answered by ordinary chat without a routing hint
+# (REPLY_RELIABILITY.md "回合理解").
+ROUTING_BUDGET_SECONDS = 20.0
+ROUTING_FALLBACK_MIN_REMAINING_SECONDS = 30.0
 
 MessageAction = Literal[
     "send",
@@ -351,6 +358,8 @@ class MessageOrchestrator:
         routing = None
         human_edit_engaged = False
         human_edit_recovery_needed = False
+        routing_fallback_code: str | None = None
+        routing_fallback_failures: tuple[AttemptFailure, ...] = ()
 
         if self._understanding_pipeline is not None:
             prev_user_msgs = [
@@ -362,19 +371,38 @@ class MessageOrchestrator:
                 p.base_version_id == base_vid and p.status == "pending"
                 for p in read_model.proposals
             )
+            routing_deadline = self._clock.monotonic() + ROUTING_BUDGET_SECONDS
+            if deadline is not None:
+                routing_deadline = min(routing_deadline, deadline)
             try:
                 routing = await self._understanding_pipeline.route_turn(
                     clean_text,
                     previous_user_messages=prev_user_msgs,
                     active_disagreement=active_dis,
                     has_active_proposal=has_pending,
-                    deadline=deadline,
+                    deadline=routing_deadline,
                     request_id=request_id,
                 )
-            except (LLMError, TimeoutError):
-                if not active_human_edit:
-                    raise
-                human_edit_recovery_needed = True
+            except (LLMError, TimeoutError) as exc:
+                if active_human_edit:
+                    human_edit_recovery_needed = True
+                else:
+                    left = remaining_seconds(deadline, clock=self._clock)
+                    if left < ROUTING_FALLBACK_MIN_REMAINING_SECONDS:
+                        raise
+                    routing_fallback_code = (
+                        exc.code if isinstance(exc, LLMError) else "DEADLINE_EXCEEDED"
+                    )
+                    routing_fallback_failures = (
+                        tuple(exc.attempt_failures) if isinstance(exc, LLMError) else ()
+                    )
+                    logger.warning(
+                        "Turn routing failed; replying via ordinary chat without routing "
+                        "request_id=%s code=%s remaining=%.1fs",
+                        request_id,
+                        routing_fallback_code,
+                        left,
+                    )
 
             if routing is not None:
                 if active_human_edit:
@@ -416,19 +444,27 @@ class MessageOrchestrator:
                 },
             }
 
-        outcome = await self._ordinary_handler.handle(
-            read_model=read_model,
-            user_text=clean_text,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-            routing=routing,
-            deadline=deadline,
-            human_edit_engaged=human_edit_engaged,
-            human_edit_recovery_needed=human_edit_recovery_needed,
-            active_disagreement=active_dis if active_human_edit else None,
-            recovery_task=recovery_task,
-            complete_idempotency_scope="message",
-        )
+        try:
+            outcome = await self._ordinary_handler.handle(
+                read_model=read_model,
+                user_text=clean_text,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+                routing=routing,
+                deadline=deadline,
+                human_edit_engaged=human_edit_engaged,
+                human_edit_recovery_needed=human_edit_recovery_needed,
+                active_disagreement=active_dis if active_human_edit else None,
+                recovery_task=recovery_task,
+                complete_idempotency_scope="message",
+                routing_fallback_code=routing_fallback_code,
+                routing_fallback_failures=routing_fallback_failures,
+            )
+        except LLMError as exc:
+            # Keep the failed routing attempts in the failure audit of this turn.
+            if routing_fallback_failures:
+                exc.attempt_failures = (*routing_fallback_failures, *exc.attempt_failures)
+            raise
         return outcome
 
     def _record_failure_safe(

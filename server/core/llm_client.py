@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
 import re
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -34,9 +36,14 @@ class AttemptFailure:
     task: str
     attempt: int
     code: str
+    # Provider error `type` (e.g. Moonshot `engine_overloaded_error`) when the provider sent one.
+    provider_error_type: str = ""
 
     def as_record(self) -> dict[str, Any]:
-        return {"task": self.task, "attempt": self.attempt, "code": self.code}
+        record: dict[str, Any] = {"task": self.task, "attempt": self.attempt, "code": self.code}
+        if self.provider_error_type:
+            record["providerErrorType"] = self.provider_error_type
+        return record
 
 
 def attempt_failure_records(failures: Iterable[AttemptFailure]) -> list[dict[str, Any]]:
@@ -116,6 +123,8 @@ class UpstreamLLMError(LLMError):
         request_id: str = "",
         attempts_used: int = 0,
         provider_status: int | None = None,
+        provider_error_type: str = "",
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(
             code,
@@ -125,6 +134,8 @@ class UpstreamLLMError(LLMError):
             attempts_used=attempts_used,
             provider_status=provider_status,
         )
+        self.provider_error_type = str(provider_error_type or "")
+        self.retry_after_seconds = retry_after_seconds
 
 
 class DeadlineExceededError(TimeoutError, LLMError):
@@ -146,6 +157,100 @@ class DeadlineExceededError(TimeoutError, LLMError):
             request_id=request_id,
             attempts_used=attempts_used,
         )
+
+
+# Upstream retry pacing (REPLY_RELIABILITY.md "结构化重试"). Rate limits, 5xx and connection
+# errors wait before the next attempt; timeouts already spent their time and validation
+# failures retry at once with a repair prompt.
+UPSTREAM_BACKOFF_SECONDS: tuple[float, ...] = (1.0, 2.0, 4.0)
+UPSTREAM_BACKOFF_JITTER = 0.25
+RETRY_AFTER_CAP_SECONDS = 8.0
+# A retry is only worth making when this much budget is left after the wait.
+UPSTREAM_RETRY_MIN_BUDGET_SECONDS = 5.0
+_BACKOFF_CODES = frozenset(
+    {"UPSTREAM_RATE_LIMIT", "UPSTREAM_SERVER_ERROR", "UPSTREAM_CONNECTION_ERROR"}
+)
+# Failures that count as provider overload for the fast-fail tracker.
+_OVERLOAD_CODES = frozenset(
+    {"UPSTREAM_RATE_LIMIT", "UPSTREAM_TIMEOUT", "UPSTREAM_SERVER_ERROR"}
+)
+# 429 bodies that mean "account out of credit", which waiting does not fix.
+_QUOTA_ERROR_TYPES = frozenset({"exceeded_current_quota_error", "insufficient_quota"})
+
+# Overload fast-fail: once overload failures from this many different requests fall within
+# the window (and no success since), each attempt is capped and upstream failures are not
+# retried inside the call, so a request answers within tens of seconds; the browser retries
+# on its own schedule. A timeout hit at the degraded cap is not a new overload signal (a
+# merely slow provider must not keep itself degraded), so the state ends when the window
+# passes without fresh overloads or on any provider response.
+OVERLOAD_WINDOW_SECONDS = 60.0
+OVERLOAD_THRESHOLD = 2
+DEGRADED_ATTEMPT_TIMEOUT_SECONDS = 30.0
+
+
+class UpstreamHealth:
+    """Recent overload failures of one provider transport (shared by all its calls).
+
+    Only distinct request ids count toward the threshold, so one request's own retries
+    cannot trip it. Timestamps come from the calling `Clock`, so tests drive it with
+    `FakeClock`. Any completed provider response counts as recovery and clears the record.
+    """
+
+    def __init__(
+        self,
+        *,
+        window_seconds: float = OVERLOAD_WINDOW_SECONDS,
+        threshold: int = OVERLOAD_THRESHOLD,
+    ) -> None:
+        self.window_seconds = float(window_seconds)
+        self.threshold = max(1, int(threshold))
+        self._events: deque[tuple[float, str]] = deque()
+
+    def _prune(self, now: float) -> None:
+        while self._events and now - self._events[0][0] > self.window_seconds:
+            self._events.popleft()
+
+    def is_degraded(self, now: float) -> bool:
+        self._prune(now)
+        return len({request_id for _, request_id in self._events}) >= self.threshold
+
+    def record_overload(self, now: float, request_id: str) -> bool:
+        """Record one overload failure; True when this switches the provider to degraded."""
+        was_degraded = self.is_degraded(now)
+        self._events.append((now, str(request_id)))
+        return not was_degraded and self.is_degraded(now)
+
+    def record_success(self) -> None:
+        self._events.clear()
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Seconds from a Retry-After header (HTTP-date form is ignored)."""
+    if not value:
+        return None
+    try:
+        seconds = float(str(value).strip())
+    except ValueError:
+        return None
+    if seconds != seconds or seconds <= 0:  # NaN or non-positive
+        return None
+    return seconds
+
+
+def upstream_retry_delay(err: UpstreamLLMError, retry_index: int, request_id: str) -> float:
+    """Wait before upstream retry number `retry_index` (0-based); 0 for timeouts.
+
+    Honors a provider Retry-After (capped); otherwise exponential steps with a jitter
+    derived from the request id, so concurrent requests spread out but tests stay exact.
+    """
+    if err.code not in _BACKOFF_CODES:
+        return 0.0
+    if err.retry_after_seconds is not None:
+        return min(RETRY_AFTER_CAP_SECONDS, float(err.retry_after_seconds))
+    base = UPSTREAM_BACKOFF_SECONDS[min(retry_index, len(UPSTREAM_BACKOFF_SECONDS) - 1)]
+    digest = hashlib.sha256(f"{request_id}:{retry_index}".encode()).digest()
+    fraction = int.from_bytes(digest[:2], "big") / 0xFFFF
+    return round(base * (1.0 + UPSTREAM_BACKOFF_JITTER * fraction), 3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +321,14 @@ def _sanitize_schema_name(name: str) -> str:
     return cleaned[:64] or "structured_output"
 
 
+def _provider_error_type(exc: APIStatusError) -> str:
+    """Provider error `type` (falling back to `code`), clipped; never message text."""
+    for value in (getattr(exc, "type", None), getattr(exc, "code", None)):
+        if isinstance(value, str) and value.strip():
+            return re.sub(r"[^A-Za-z0-9_.-]", "_", value.strip())[:64]
+    return ""
+
+
 def _classify_provider_exception(
     exc: Exception,
     *,
@@ -233,6 +346,18 @@ def _classify_provider_exception(
             provider_status=504,
         )
     if isinstance(exc, RateLimitError):
+        error_type = _provider_error_type(exc)
+        retry_after = _parse_retry_after(exc.response.headers.get("retry-after"))
+        if error_type in _QUOTA_ERROR_TYPES:
+            return UpstreamLLMError(
+                "UPSTREAM_QUOTA_EXHAUSTED",
+                "LLM provider account quota is exhausted.",
+                retryable=False,
+                request_id=request_id,
+                attempts_used=attempts_used,
+                provider_status=429,
+                provider_error_type=error_type,
+            )
         return UpstreamLLMError(
             "UPSTREAM_RATE_LIMIT",
             "LLM provider rate limited the request.",
@@ -240,6 +365,8 @@ def _classify_provider_exception(
             request_id=request_id,
             attempts_used=attempts_used,
             provider_status=429,
+            provider_error_type=error_type,
+            retry_after_seconds=retry_after,
         )
     if isinstance(exc, APIConnectionError):
         detail = redact_secrets(str(exc), secrets_to_redact)[:240]
@@ -272,6 +399,12 @@ def _classify_provider_exception(
             request_id=request_id,
             attempts_used=attempts_used,
             provider_status=status,
+            provider_error_type=_provider_error_type(exc),
+            retry_after_seconds=(
+                _parse_retry_after(exc.response.headers.get("retry-after"))
+                if retryable
+                else None
+            ),
         )
     if isinstance(exc, httpx.TimeoutException):
         return UpstreamLLMError(
@@ -334,6 +467,8 @@ class AsyncOpenAITransport:
             keepalive_expiry=keepalive_expiry,
         )
         self._clients: dict[tuple[str, str], tuple[AsyncOpenAI, httpx.AsyncClient]] = {}
+        # Overload tracker shared by every call_structured on this provider.
+        self.upstream_health = UpstreamHealth()
 
     @property
     def cached_client_count(self) -> int:
@@ -612,7 +747,6 @@ async def call_structured[T: BaseModel](
     max_tokens: int = 2048,
     attempt_timeout_seconds: float | None = None,
     min_retry_budget_seconds: float = 1.0,
-    retry_delay_seconds: float = 0.0,
     extra_body: Mapping[str, Any] | None = None,
     clock: Clock | None = None,
     request_id: str = "",
@@ -623,6 +757,11 @@ async def call_structured[T: BaseModel](
     Never silently downgrades `json_schema` to `json_object` on HTTP 400/422,
     and never swallows internal Python bugs (`TypeError`, `KeyError`,
     `IndexError`, `AttributeError`) as retryable validation failures.
+
+    Retryable upstream failures wait `upstream_retry_delay` before the next attempt. When
+    the transport carries an `UpstreamHealth` (`transport.upstream_health`) that reports
+    overload, attempts are capped at `DEGRADED_ATTEMPT_TIMEOUT_SECONDS` and upstream
+    failures are not retried inside this call.
     """
     active_clock = clock if clock is not None else SYSTEM_CLOCK
     resolved_request_id = request_id or uuid.uuid4().hex
@@ -658,21 +797,114 @@ async def call_structured[T: BaseModel](
     last_error: LLMError | None = None
     failures: list[AttemptFailure] = []
 
-    def _record_failure(err: LLMError, attempt: int, *, will_retry: bool) -> LLMError:
-        failures.append(AttemptFailure(task=task, attempt=attempt, code=err.code))
+    health = getattr(transport, "upstream_health", None)
+    if not isinstance(health, UpstreamHealth):
+        health = None
+    upstream_retries = 0
+
+    def _record_failure(
+        err: LLMError,
+        attempt: int,
+        *,
+        will_retry: bool,
+        detail: str = "",
+    ) -> LLMError:
+        provider_type = err.provider_error_type if isinstance(err, UpstreamLLMError) else ""
+        failures.append(
+            AttemptFailure(
+                task=task, attempt=attempt, code=err.code, provider_error_type=provider_type
+            )
+        )
         err.attempt_failures = tuple(failures)
         if will_retry:
             # WARNING so it reaches server.log, like the final-failure line in main.py.
             logger.warning(
                 "Structured LLM attempt failed task=%s request_id=%s attempt=%d/%d code=%s "
-                "will_retry=true",
+                "will_retry=true%s",
                 task,
                 resolved_request_id,
                 attempt,
                 attempts_limit,
                 err.code,
+                detail,
             )
         return err
+
+    async def _handle_upstream_failure(
+        err: UpstreamLLMError,
+        attempt: int,
+        *,
+        attempt_timeout: float | None,
+        capped: bool,
+    ) -> bool:
+        """Record an upstream failure; wait and return True when another attempt follows.
+
+        `attempt_timeout` is the time limit the failed attempt ran with; `capped` says the
+        degraded cap set it.
+        """
+        nonlocal last_error, upstream_retries
+        last_error = err
+        now = active_clock.monotonic()
+        counts_as_overload = err.code in _OVERLOAD_CODES and not (
+            capped and err.code == "UPSTREAM_TIMEOUT"
+        )
+        if (
+            health is not None
+            and counts_as_overload
+            and health.record_overload(now, resolved_request_id)
+        ):
+            logger.warning(
+                "Upstream LLM overload detected task=%s request_id=%s: fast-fail budget "
+                "(attempt cap %.0fs, no in-call upstream retries) until a success or %.0fs "
+                "without overload",
+                task,
+                resolved_request_id,
+                DEGRADED_ATTEMPT_TIMEOUT_SECONDS,
+                health.window_seconds,
+            )
+        degraded = health is not None and health.is_degraded(now)
+        will_retry = err.retryable and attempt < attempts_limit and not degraded
+        if (
+            will_retry
+            and err.code == "UPSTREAM_TIMEOUT"
+            and deadline is not None
+            and attempt_timeout is not None
+            and remaining_seconds(deadline, clock=active_clock) < attempt_timeout
+        ):
+            # A retry would get less time than the attempt that just timed out.
+            will_retry = False
+        delay = upstream_retry_delay(err, upstream_retries, resolved_request_id)
+        if will_retry and deadline is not None:
+            budget_after_wait = remaining_seconds(deadline, clock=active_clock) - delay
+            if budget_after_wait < max(min_retry_budget_seconds, UPSTREAM_RETRY_MIN_BUDGET_SECONDS):
+                will_retry = False
+        detail = ""
+        if err.provider_error_type:
+            detail += f" provider_error_type={err.provider_error_type}"
+        if err.retry_after_seconds is not None:
+            detail += f" retry_after={err.retry_after_seconds:g}"
+        if will_retry and delay > 0:
+            detail += f" backoff={delay:g}s"
+        if degraded:
+            detail += " upstream_degraded=true"
+        _record_failure(err, attempt, will_retry=will_retry, detail=detail)
+        if not will_retry:
+            if degraded and err.retryable:
+                logger.warning(
+                    "Structured LLM attempt failed task=%s request_id=%s attempt=%d/%d "
+                    "code=%s will_retry=false%s",
+                    task,
+                    resolved_request_id,
+                    attempt,
+                    attempts_limit,
+                    err.code,
+                    detail,
+                )
+            return False
+        upstream_retries += 1
+        if delay > 0:
+            await active_clock.async_sleep(delay)
+        return True
 
     for attempt in range(1, attempts_limit + 1):
         remaining = remaining_seconds(deadline, clock=active_clock)
@@ -702,6 +934,11 @@ async def call_structured[T: BaseModel](
                 if effective_timeout is None
                 else min(float(effective_timeout), remaining)
             )
+        capped = False
+        if health is not None and health.is_degraded(active_clock.monotonic()):
+            if effective_timeout is None or effective_timeout > DEGRADED_ATTEMPT_TIMEOUT_SECONDS:
+                effective_timeout = DEGRADED_ATTEMPT_TIMEOUT_SECONDS
+                capped = True
 
         raw_content = ""
         try:
@@ -728,15 +965,15 @@ async def call_structured[T: BaseModel](
                 attempts_used=attempt,
                 secrets_to_redact=secret_tuple,
             )
-            last_error = err
-            will_retry = err.retryable and attempt < attempts_limit
-            _record_failure(err, attempt, will_retry=will_retry)
-            if not will_retry:
+            if not await _handle_upstream_failure(
+                err, attempt, attempt_timeout=effective_timeout, capped=capped
+            ):
                 raise err from exc
-            if retry_delay_seconds > 0:
-                await active_clock.async_sleep(retry_delay_seconds)
             continue
         except LLMValidationError as exc:
+            # The provider answered (the transport rejected an empty completion).
+            if health is not None:
+                health.record_success()
             err = LLMValidationError(
                 exc.code,
                 redact_secrets(str(exc), secret_tuple),
@@ -753,8 +990,6 @@ async def call_structured[T: BaseModel](
                 str(err),
                 error_code=err.code,
             )
-            if retry_delay_seconds > 0:
-                await active_clock.async_sleep(retry_delay_seconds)
             continue
         except UpstreamLLMError as exc:
             err = UpstreamLLMError(
@@ -764,15 +999,17 @@ async def call_structured[T: BaseModel](
                 request_id=resolved_request_id,
                 attempts_used=attempt,
                 provider_status=exc.provider_status,
+                provider_error_type=exc.provider_error_type,
+                retry_after_seconds=exc.retry_after_seconds,
             )
-            last_error = err
-            will_retry = err.retryable and attempt < attempts_limit
-            _record_failure(err, attempt, will_retry=will_retry)
-            if not will_retry:
+            if not await _handle_upstream_failure(
+                err, attempt, attempt_timeout=effective_timeout, capped=capped
+            ):
                 raise err from exc
-            if retry_delay_seconds > 0:
-                await active_clock.async_sleep(retry_delay_seconds)
             continue
+
+        if health is not None:
+            health.record_success()
 
         raw_content = str(response.content or "")
         try:
@@ -855,8 +1092,6 @@ async def call_structured[T: BaseModel](
                 error_code=err.code,
                 repair_hint=err.repair_hint,
             )
-            if retry_delay_seconds > 0:
-                await active_clock.async_sleep(retry_delay_seconds)
             continue
 
         elapsed_ms = round((active_clock.perf_counter() - started_at) * 1000)

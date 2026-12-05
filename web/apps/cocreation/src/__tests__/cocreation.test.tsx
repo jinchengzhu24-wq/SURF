@@ -1361,3 +1361,116 @@ describe("phase-4 plan direction menu", () => {
     });
   });
 });
+
+describe("chat auto-retry after retryable failures", () => {
+  const rateLimited = {
+    code: "UPSTREAM_RATE_LIMIT",
+    message: "Rate limited",
+    retryable: true,
+  };
+
+  function startEditable(): void {
+    vi.useFakeTimers();
+    chatStatus.value = "idle";
+    chatError.value = null;
+    applySession(makeSession());
+    sessionId.value = "sess_1";
+    selectedVersionId.value = "v1";
+  }
+
+  afterEach(() => {
+    chatStatus.value = "idle";
+    chatError.value = null;
+    composerText.value = "";
+    vi.useRealTimers();
+  });
+
+  it("resends with the same idempotency key after a read-only check and delivers the reply", async () => {
+    startEditable();
+    const getSessionSpy = vi.spyOn(api, "getSession").mockResolvedValue(makeSession());
+    let deliver: (value: Session) => void = () => undefined;
+    const sendSpy = vi
+      .spyOn(api, "sendMessage")
+      .mockRejectedValueOnce(rateLimited)
+      .mockImplementationOnce(() => new Promise<Session>((resolve) => { deliver = resolve; }));
+    render(<Composer />);
+    composerText.value = "I like the center";
+
+    const sending = workflows.sendMessage();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(t("en", "chatAutoRetrying", { elapsed: "0:00" }))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("en", "chatAutoRetryCancel") })).toBeTruthy();
+
+    getSessionSpy.mockClear();
+    await vi.advanceTimersByTimeAsync(workflows.CHAT_AUTO_RETRY_DELAYS_MS[0]);
+    // While the resend is in flight it cannot be cancelled.
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(t("en", "chatAutoRetrying", { elapsed: "0:03" }))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("en", "chatAutoRetryCancel") })).toBeNull();
+    deliver(makeSession());
+    await sending;
+    expect(getSessionSpy).toHaveBeenCalledWith("sess_1");
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    expect(sendSpy.mock.calls[1][1].idempotencyKey).toBe(sendSpy.mock.calls[0][1].idempotencyKey);
+    expect(chatStatus.value).toBe("idle");
+    expect(busy.value).toBe(false);
+    expect(composerText.value).toBe("");
+    expect(screen.queryByRole("button", { name: t("en", "chatAutoRetryCancel") })).toBeNull();
+  });
+
+  it("stops resending when the window ends and offers a manual retry", async () => {
+    startEditable();
+    vi.spyOn(api, "getSession").mockResolvedValue(makeSession());
+    const sendSpy = vi.spyOn(api, "sendMessage").mockRejectedValue(rateLimited);
+    render(<Composer />);
+    composerText.value = "I like the center";
+
+    const sending = workflows.sendMessage();
+    await vi.advanceTimersByTimeAsync(workflows.CHAT_AUTO_RETRY_WINDOW_MS + 60_000);
+    await sending;
+
+    // Resends start at 3, 9, 21, 41, ... 161 s; the next would start after 180 s.
+    expect(sendSpy).toHaveBeenCalledTimes(11);
+    const keys = new Set(sendSpy.mock.calls.map((call) => call[1].idempotencyKey));
+    expect(keys.size).toBe(1);
+    expect(chatStatus.value).toBe("error");
+    expect(screen.getByText(t("en", "chatAutoRetryExhausted"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("en", "retry") })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("en", "chatAutoRetryCancel") })).toBeNull();
+  });
+
+  it("cancel stops the automatic retry and puts the message back into the composer", async () => {
+    startEditable();
+    vi.spyOn(api, "getSession").mockResolvedValue(makeSession());
+    const sendSpy = vi.spyOn(api, "sendMessage").mockRejectedValue(rateLimited);
+    render(<Composer />);
+    composerText.value = "I like the center";
+
+    const sending = workflows.sendMessage();
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(screen.getByRole("button", { name: t("en", "chatAutoRetryCancel") }));
+    await sending;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(composerText.value).toBe("I like the center");
+    expect(chatStatus.value).toBe("idle");
+    expect(busy.value).toBe(false);
+    expect(screen.queryByRole("button", { name: t("en", "retry") })).toBeNull();
+  });
+
+  it("does not resend plan requests or direction buttons automatically", async () => {
+    startEditable();
+    vi.spyOn(api, "getSession").mockResolvedValue(makeSession());
+    const sendSpy = vi.spyOn(api, "sendMessage").mockRejectedValue(rateLimited);
+    render(<Composer />);
+
+    const preset = workflows.sendPresetProposal("harder");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await preset;
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(chatStatus.value).toBe("error");
+    expect(screen.queryByText(t("en", "chatAutoRetryExhausted"))).toBeNull();
+  });
+});

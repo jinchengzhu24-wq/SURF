@@ -221,12 +221,12 @@ async def test_call_structured_retries_upstream_timeout_and_enforces_deadline() 
         response_model=SampleSchema,
         deadline=20.0,
         max_attempts=2,
-        retry_delay_seconds=0.5,
         clock=clock,
     )
     assert result.parsed.move_hint == "recovered"
     assert result.attempts_used == 2
-    assert clock.sleep_calls == [0.5]
+    # A timeout already spent its time: the retry starts at once.
+    assert clock.sleep_calls == []
 
     # Expired deadline before attempt 1 raises DeadlineExceededError without transport calls.
     idle_transport = FakeTransport([])

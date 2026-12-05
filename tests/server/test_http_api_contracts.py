@@ -905,18 +905,17 @@ async def test_container_provider_transports_and_core_llm_error_mapping(
         assert "sk-secret-token-123456" not in err_body["error"]["message"]
         assert "[redacted]" in err_body["error"]["message"]
 
-        # CoreLLMValidationError maps to HTTP 422 (never 502) so proxies preserve JSON payload
+        # CoreLLMValidationError maps to HTTP 422 (never 502) so proxies preserve JSON payload.
+        # Routing fails twice and falls back to ordinary chat, which fails its 3 attempts.
         bundle.cocreation_transport.queue(
-            LLMValidationError(
-                "BINARY_PREFLIGHT_NOT_FOUND",
-                "no verified candidate after repair",
-                attempts_used=2,
-            ),
-            LLMValidationError(
-                "BINARY_PREFLIGHT_NOT_FOUND",
-                "no verified candidate after repair",
-                attempts_used=2,
-            ),
+            *(
+                LLMValidationError(
+                    "BINARY_PREFLIGHT_NOT_FOUND",
+                    "no verified candidate after repair",
+                    attempts_used=2,
+                )
+                for _ in range(5)
+            )
         )
         val_err = await client.post(
             f"/cocreation/api/sessions/{sid}/messages",
@@ -928,7 +927,7 @@ async def test_container_provider_transports_and_core_llm_error_mapping(
             },
         )
         assert val_err.status_code == 422
-        assert val_err.headers.get("X-LLM-Attempts-Used") == "2"
+        assert val_err.headers.get("X-LLM-Attempts-Used") == "3"
         val_body = val_err.json()
         assert val_body["code"] == "BINARY_PREFLIGHT_NOT_FOUND"
         assert val_body["error"]["code"] == "BINARY_PREFLIGHT_NOT_FOUND"

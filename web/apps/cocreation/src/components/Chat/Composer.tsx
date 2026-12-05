@@ -6,6 +6,8 @@ import {
   assessingVersionIds,
   assessmentFailures,
   assessmentRetryingVersionIds,
+  chatAutoRetry,
+  chatAutoRetryExhausted,
   chatBusy,
   chatBusyVersionId,
   chatElapsedSeconds,
@@ -43,6 +45,7 @@ import {
 } from "../../store/sessionStore";
 import {
   cancelBinaryProposal,
+  cancelChatAutoRetry,
   retryAssessment,
   retryBinaryProposal,
   retryPendingMessage,
@@ -61,6 +64,11 @@ interface EffectiveFailure {
   retryAction: (() => void | Promise<void>) | null;
   isBinaryRetry?: boolean;
   isAssessmentRetry?: boolean;
+}
+
+function formatElapsed(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 export function Composer(): JSX.Element {
@@ -204,7 +212,7 @@ export function Composer(): JSX.Element {
     ) {
       failure = {
         error: chatError.value,
-        message: "",
+        message: chatAutoRetryExhausted.value ? t(lang, "chatAutoRetryExhausted") : "",
         retryAction: chatError.value?.retryable && pendingMessage.value ? retryPendingMessage : null,
       };
     } else if (replyFeedback.value?.versionId === vid) {
@@ -264,7 +272,10 @@ export function Composer(): JSX.Element {
     pendingMessage.value?.action === "alternative_revision" ||
     proposalLocked;
 
-  const waitingText = `${t(lang, isProposalWaiting ? "chatWaitingProposal" : "chatWaitingPrimary")} · ${t(lang, "chatElapsed", { seconds: chatElapsedSeconds.value })}`;
+  const autoRetrying = waiting && chatAutoRetry.value !== null;
+  const waitingText = autoRetrying
+    ? t(lang, "chatAutoRetrying", { elapsed: formatElapsed(chatElapsedSeconds.value) })
+    : `${t(lang, isProposalWaiting ? "chatWaitingProposal" : "chatWaitingPrimary")} · ${t(lang, "chatElapsed", { seconds: chatElapsedSeconds.value })}`;
 
   const feedbackMessage = failure
     ? failure.message || localizeError(lang, failure.error)
@@ -450,6 +461,15 @@ export function Composer(): JSX.Element {
             {feedbackMessage}
           </p>
           {failure?.error ? <TechnicalDetails error={failure.error} /> : null}
+          {autoRetrying && chatAutoRetry.value?.waiting ? (
+            <button
+              class="chat-retry-button"
+              type="button"
+              onClick={() => cancelChatAutoRetry()}
+            >
+              {t(lang, "chatAutoRetryCancel")}
+            </button>
+          ) : null}
           {failure?.retryAction ? (
             <button
               class="chat-retry-button"

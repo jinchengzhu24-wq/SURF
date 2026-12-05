@@ -2,10 +2,12 @@ import { COMPONENT_RECOVERY_TIMEOUT_MS } from "../../api/cocreationApi";
 import { REQUEST_COPY, t } from "../../i18n";
 import { recordReplyDiagnostic } from "../../storage/safeStorage";
 import type {
-  ComponentRecovery, PresetDirection, RevisionCardAction, Session, Turn,
+  ComponentRecovery, PendingMessage, PresetDirection, RevisionCardAction, Session,
+  StructuredErrorLike, Turn,
 } from "../../types";
 import {
-  canUseChallengeChoice, chatBusy, chatBusyVersionId, chatError, chatStatus,
+  canUseChallengeChoice, chatAutoRetry, chatAutoRetryExhausted, chatBusy, chatBusyVersionId,
+  chatError, chatStatus,
   clearComposerText, clearPendingMessage, clearReplyNotice, composerText,
   isCardActionPending, pendingMessage, persistPendingMessage, proposalMode,
   recoverMessageFailure, setComposerText, setProposalMode, showReplyNotice,
@@ -204,26 +206,69 @@ function finishPendingMessageSuccess(cardAction: boolean): void {
   chatError.value = null;
 }
 
-export async function submitPendingMessage(): Promise<void> {
-  const pending = pendingMessage.value;
-  const sid = sessionId.value;
-  if (!pending || !sid || busy.value) return;
-  const cardAction = isCardActionPending(pending);
+/**
+ * Ordinary chat sends are resent automatically after a retryable failure, with the same
+ * idempotency key, while the next resend can still start within this window from the first
+ * send (REPLY_RELIABILITY.md "浏览器超时与重试"). Plan requests, direction buttons and card
+ * actions are not resent automatically.
+ */
+export const CHAT_AUTO_RETRY_WINDOW_MS = 180_000;
+export const CHAT_AUTO_RETRY_DELAYS_MS: readonly number[] = [3_000, 6_000, 12_000, 20_000];
 
-  busy.value = true;
-  chatBusy.value = true;
-  chatBusyVersionId.value = pending.baseVersionId;
-  chatStatus.value = "waiting";
-  chatError.value = null;
-  hideGlobalNotice();
-  clearReplyNotice();
-  startChatTimer();
+const autoRetryControl = {
+  cancelled: false,
+  wake: null as (() => void) | null,
+};
 
+function isAutoRetryEligible(pending: PendingMessage): boolean {
+  return !pending.requestProposal && !pending.presetDirection && !pending.action;
+}
+
+/**
+ * Stop the automatic retry while it waits between resends (no request in flight); the
+ * message text goes back to the composer at once.
+ */
+export function cancelChatAutoRetry(): void {
+  if (!chatAutoRetry.value?.waiting) return;
+  autoRetryControl.cancelled = true;
+  autoRetryControl.wake?.();
+}
+
+function waitForAutoRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      autoRetryControl.wake = null;
+      resolve();
+    }
+    autoRetryControl.wake = done;
+  });
+}
+
+function isCommittedReply(latest: Session, pending: PendingMessage): boolean {
+  return latest.turns.some(
+    (turn) =>
+      turn.role === "assistant" &&
+      turn.versionId === pending.baseVersionId &&
+      turn.requestId === pending.idempotencyKey,
+  );
+}
+
+type SendAttempt =
+  | { kind: "delivered" }
+  | { kind: "failed"; error: StructuredErrorLike; settled: boolean };
+
+/** One request for the pending message; `settled` failures are not worth resending. */
+async function sendPendingOnce(
+  sid: string,
+  pending: PendingMessage,
+  cardAction: boolean,
+): Promise<SendAttempt> {
   recordReplyDiagnostic("transport", "started", {
     messageKey: pending.idempotencyKey,
     versionId: pending.baseVersionId,
   });
-
   try {
     const updated = await api.sendMessage(sid, pending);
     const assistantTurn = (updated.turns || []).find(
@@ -241,6 +286,7 @@ export async function submitPendingMessage(): Promise<void> {
     applySession(updated);
     finishPendingMessageSuccess(cardAction);
     void ensureVisibleTranslations();
+    return { kind: "delivered" };
   } catch (error) {
     let err = asStructuredError(error);
     recordReplyDiagnostic("transport", "failed", {
@@ -254,37 +300,117 @@ export async function submitPendingMessage(): Promise<void> {
       clearPendingMessage();
       setComposerText(pending.content);
       await tryRefreshSession();
-    } else if (err.code && CARD_STALE_ERROR_CODES.has(err.code) && isCard) {
+      return { kind: "failed", error: err, settled: true };
+    }
+    if (err.code && CARD_STALE_ERROR_CODES.has(err.code) && isCard) {
       clearPendingMessage();
       await tryRefreshSession();
-    } else if (err.code && REFRESH_BEFORE_ERROR_CODES.has(err.code)) {
+      return { kind: "failed", error: err, settled: true };
+    }
+    if (err.code && REFRESH_BEFORE_ERROR_CODES.has(err.code)) {
       await tryRefreshSession();
-    } else if (err.retryable) {
+      return { kind: "failed", error: err, settled: true };
+    }
+    if (err.retryable) {
       try {
         const latest = await api.getSession(sid);
         applySession(latest);
         err = recoverMessageFailure(err, latest, pending);
-        const committed = latest.turns.some(
-          (turn) =>
-            turn.role === "assistant" &&
-            turn.versionId === pending.baseVersionId &&
-            turn.requestId === pending.idempotencyKey,
-        );
-        if (committed) {
+        if (isCommittedReply(latest, pending)) {
           finishPendingMessageSuccess(cardAction);
-          return;
+          return { kind: "delivered" };
         }
       } catch {
         // Keep original retryable error.
       }
     }
+    return { kind: "failed", error: err, settled: !err.retryable };
+  }
+}
 
-    if (!(err.retryable && pendingMessage.value)) {
-      clearPendingMessage();
+function showMessageFailure(err: StructuredErrorLike, autoRetried: boolean): void {
+  if (!(err.retryable && pendingMessage.value)) {
+    clearPendingMessage();
+  }
+  chatAutoRetryExhausted.value = autoRetried && Boolean(err.retryable && pendingMessage.value);
+  chatStatus.value = "error";
+  chatError.value = err;
+}
+
+/** Cancelled automatic retry: nothing was committed, the text returns to the composer. */
+function restoreCancelledMessage(pending: PendingMessage): void {
+  clearPendingMessage();
+  setComposerText(pending.content);
+  chatStatus.value = "idle";
+  chatError.value = null;
+}
+
+export async function submitPendingMessage(): Promise<void> {
+  const pending = pendingMessage.value;
+  const sid = sessionId.value;
+  if (!pending || !sid || busy.value) return;
+  const cardAction = isCardActionPending(pending);
+  const autoRetryAllowed = isAutoRetryEligible(pending);
+  const startedAt = Date.now();
+
+  busy.value = true;
+  chatBusy.value = true;
+  chatBusyVersionId.value = pending.baseVersionId;
+  chatStatus.value = "waiting";
+  chatError.value = null;
+  chatAutoRetryExhausted.value = false;
+  autoRetryControl.cancelled = false;
+  hideGlobalNotice();
+  clearReplyNotice();
+  startChatTimer(startedAt);
+
+  try {
+    for (let resends = 0; ; resends += 1) {
+      const attempt = await sendPendingOnce(sid, pending, cardAction);
+      if (attempt.kind === "delivered") return;
+      const delay =
+        CHAT_AUTO_RETRY_DELAYS_MS[Math.min(resends, CHAT_AUTO_RETRY_DELAYS_MS.length - 1)];
+      const canResend =
+        autoRetryAllowed &&
+        !attempt.settled &&
+        pendingMessage.value === pending &&
+        !isDeadlineExpired.value &&
+        Date.now() - startedAt + delay < CHAT_AUTO_RETRY_WINDOW_MS;
+      if (!canResend) {
+        showMessageFailure(attempt.error, resends > 0);
+        return;
+      }
+
+      chatAutoRetry.value = { attempt: resends + 1, waiting: true };
+      chatStatus.value = "waiting";
+      chatError.value = null;
+      await waitForAutoRetry(delay);
+      if (autoRetryControl.cancelled) {
+        restoreCancelledMessage(pending);
+        return;
+      }
+      chatAutoRetry.value = { attempt: resends + 1, waiting: false };
+      // Read-only check before resending: the reply may have been committed meanwhile,
+      // or the Stage may have moved on.
+      try {
+        const latest = await api.getSession(sid);
+        applySession(latest);
+        if (isCommittedReply(latest, pending)) {
+          finishPendingMessageSuccess(cardAction);
+          return;
+        }
+        if (latest.currentVersionId !== pending.baseVersionId || latest.status !== "active") {
+          showMessageFailure(attempt.error, true);
+          return;
+        }
+      } catch {
+        // The resend itself reports the failure if the server is still unreachable.
+      }
     }
-    chatStatus.value = "error";
-    chatError.value = err;
   } finally {
+    chatAutoRetry.value = null;
+    autoRetryControl.cancelled = false;
+    autoRetryControl.wake = null;
     stopChatTimer();
     busy.value = false;
     chatBusy.value = false;

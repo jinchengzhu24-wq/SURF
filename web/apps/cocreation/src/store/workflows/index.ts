@@ -18,6 +18,9 @@ export {
   submitQuestionFeedback,
 } from "./proposalActions";
 export {
+  CHAT_AUTO_RETRY_DELAYS_MS,
+  CHAT_AUTO_RETRY_WINDOW_MS,
+  cancelChatAutoRetry,
   cancelComponentRecoveryTimer,
   retryPendingMessage,
   scheduleComponentRecovery,
