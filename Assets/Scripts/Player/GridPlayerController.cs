@@ -8,9 +8,13 @@ public abstract class GridPlayerController : MonoBehaviour
     public bool inputEnabled = true;
 
     private readonly List<Tilemap> blockingTilemaps = new List<Tilemap>();
+    private PlayerAnimation playerAnimation;
+
+    protected virtual bool SpriteFacesRightByDefault => true;
 
     private void Awake()
     {
+        playerAnimation = GetComponent<PlayerAnimation>();
         RefreshBlockingTilemaps();
     }
 
@@ -67,12 +71,21 @@ public abstract class GridPlayerController : MonoBehaviour
             return;
         }
 
+        Vector3 prevVisualWorld = playerAnimation != null
+            ? playerAnimation.GetCurrentVisualWorldPosition()
+            : transform.position;
+
         FaceHorizontalDirection(dir.x);
 
         Vector3 nextPos = transform.position + dir * moveDistance;
 
         if (IsBlocked(nextPos))
         {
+            if (playerAnimation != null)
+            {
+                playerAnimation.PlayBump(dir);
+            }
+
             return;
         }
 
@@ -85,6 +98,12 @@ public abstract class GridPlayerController : MonoBehaviour
 
             if (IsBlocked(boxNextPos) || GetBox(boxNextPos) != null)
             {
+                if (playerAnimation != null)
+                {
+                    playerAnimation.PlayBump(dir);
+                }
+
+                box.PlayBlockedBump(dir);
                 return;
             }
 
@@ -94,6 +113,12 @@ public abstract class GridPlayerController : MonoBehaviour
 
         transform.position = nextPos;
         Physics2D.SyncTransforms();
+
+        if (playerAnimation != null)
+        {
+            playerAnimation.PlayStep(prevVisualWorld, dir, pushedBox);
+        }
+
         LevelStudyRecorder.RecordPlayerMove(pushedBox);
         if (box != null)
         {
@@ -116,7 +141,10 @@ public abstract class GridPlayerController : MonoBehaviour
             return;
         }
 
-        scale.x = horizontalDirection < 0f ? -horizontalScale : horizontalScale;
+        bool faceNegativeX = SpriteFacesRightByDefault
+            ? horizontalDirection < 0f
+            : horizontalDirection > 0f;
+        scale.x = faceNegativeX ? -horizontalScale : horizontalScale;
         transform.localScale = scale;
     }
 
