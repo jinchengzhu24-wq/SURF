@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import random
 
+from server.core._generator_obstacles import (
+    _can_place_water_rect,
+    _validate_tile_rules,
+)
 from server.core.clock import FakeClock
 from server.core.generator import (
     OUTER_SHELL_TEMPLATES,
@@ -54,3 +58,38 @@ def test_generate_level_candidate_respects_deadline() -> None:
         clock=clock,
     )
     assert candidate is None
+
+
+def test_water_allowed_below_wall_and_adjacent_to_existing_water() -> None:
+    rows = [
+        "############",
+        "#..........#",
+        "#..........#",
+        "#...#......#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "############",
+    ]
+    grid = [list(row) for row in rows]
+
+    # Water directly below top outer wall (y=1) is allowed.
+    assert _can_place_water_rect(grid, (1, 1), 2, 2) is True
+    # Water directly below an isolated 1x1 internal wall (# at (4, 3)) is allowed.
+    assert _can_place_water_rect(grid, (4, 4), 2, 2) is True
+    for yy in range(4, 6):
+        for xx in range(4, 6):
+            grid[yy][xx] = "@"
+    assert _validate_tile_rules(grid) is True
+
+    # Placing a second water rectangle adjacent to existing '@' is also allowed.
+    assert _can_place_water_rect(grid, (6, 4), 2, 2) is True
+
+    # 2x2 parallel internal wall blocks are still rejected.
+    grid[2][7] = "#"
+    grid[2][8] = "#"
+    grid[3][7] = "#"
+    grid[3][8] = "#"
+    assert _validate_tile_rules(grid) is False

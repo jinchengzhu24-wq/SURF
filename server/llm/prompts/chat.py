@@ -41,7 +41,7 @@ _CHAT_CORE_RULES = (
     "(p, s, t, @, #, .) or notations like @(row,col). There is only ONE level in this session; "
     "Stages are saved versions of it.\n"
     "Permissions: AI revisions may edit ONLY water and internal walls. Player, boxes, "
-    "targets, and connected outer shell are fixed. Never claim an edit was applied or saved.\n"
+    "targets, and outer shell are fixed. Never claim an edit was applied or saved.\n"
     "Difficulty & intent: frame difficulty as your personal perspective ('in my view' / "
     "'在我看来'), never as a solver fact.\n"
     "Coordinate links: emit coordinateLinks ONLY for concise movement clauses (<=220 chars) in "

@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import deque
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from server.core.grid import outer_shell
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
 
 from .models import (
@@ -333,62 +333,10 @@ def _parse_strategy(payload: Any, index: int) -> RevisionStrategy:
 
 
 def connected_outer_shell(rows: Sequence[str]) -> set[tuple[int, int]]:
-    """Flood-fill exterior void and border walls, marking visited on push to prevent re-visiting."""
-    height = len(rows)
-    if height == 0:
+    """Return protected outer-shell walls delegated to canonical `server.core.grid.outer_shell`."""
+    if not rows:
         return set()
-
-    void_pending: deque[tuple[int, int]] = deque()
-    exterior_void: set[tuple[int, int]] = set()
-    for y, row in enumerate(rows):
-        row_width = len(row)
-        for x, tile in enumerate(row):
-            if tile == " " and (x in {0, row_width - 1} or y in {0, height - 1}):
-                pos = (x, y)
-                if pos not in exterior_void:
-                    exterior_void.add(pos)
-                    void_pending.append(pos)
-
-    while void_pending:
-        x, y = void_pending.popleft()
-        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-            if (
-                0 <= ny < height
-                and 0 <= nx < len(rows[ny])
-                and (nx, ny) not in exterior_void
-                and rows[ny][nx] == " "
-            ):
-                exterior_void.add((nx, ny))
-                void_pending.append((nx, ny))
-
-    pending: deque[tuple[int, int]] = deque()
-    visited: set[tuple[int, int]] = set()
-    for y, row in enumerate(rows):
-        row_width = len(row)
-        for x, tile in enumerate(row):
-            if tile != "#":
-                continue
-            on_edge = x in {0, row_width - 1} or y in {0, height - 1}
-            touches_void = any(
-                (nx, ny) in exterior_void
-                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1))
-            )
-            if (on_edge or touches_void) and (x, y) not in visited:
-                visited.add((x, y))
-                pending.append((x, y))
-
-    while pending:
-        x, y = pending.popleft()
-        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-            if (
-                0 <= ny < height
-                and 0 <= nx < len(rows[ny])
-                and (nx, ny) not in visited
-                and rows[ny][nx] == "#"
-            ):
-                visited.add((nx, ny))
-                pending.append((nx, ny))
-    return visited
+    return set(outer_shell(rows))
 
 
 def _inside_focus(focus: Focus | None, x: int, y: int) -> bool:

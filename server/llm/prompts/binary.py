@@ -22,7 +22,7 @@ def _build_binary_discovery_system(
         "You are the Policy-2 Sokoban co-creation binary discovery planner. Return ONLY JSON "
         "matching the active schema in the requested responseLanguage.",
         "Permissions: ONLY water (@) and internal walls (# in editableInternalWallCells) may be "
-        "edited. Player, boxes, targets, and connected outer_shell are strictly FIXED by the "
+        "edited. Player, boxes, targets, and outer_shell are strictly FIXED by the "
         "platform. In strategy.preserve, list ONLY 'water' and/or 'walls' when needed (never "
         "include 'walls' while editing walls, or 'water' while editing water).",
         "Strategy fields: effect, focus, operators (unique subset of add_wall/remove_wall/"

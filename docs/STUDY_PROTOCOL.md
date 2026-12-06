@@ -40,7 +40,7 @@ Unity 侧入口见[共创控制器](../Assets/Scripts/Online/CoCreationEntryCont
 
 ## Stage、试玩与最终交接
 
-- 一个共创会话只有一张关卡。Stage 地图是该关卡的不可变快照（`level_versions`），子版本保留 `parent_version_id` 链。人工编辑草稿在通过 `server/core/` 的 12×10 尺寸、符号、实体数量、外框外壳（`outer_shell`）和求解检查并成功保存后，才创建 `human_edit`。AI 候选仅允许 `add_wall`、`remove_wall`、`add_water`、`remove_water` 操作，严禁移动玩家/箱子/目标，且须经授权、真实差异复验及明确采用，细则见[提案履约与紫卡](REPLY_RELIABILITY.md#提案履约与紫卡)。
+- 一个共创会话只有一张关卡。Stage 地图是该关卡的不可变快照（`level_versions`），子版本保留 `parent_version_id` 链。人工编辑草稿在通过 `server/core/` 的 12×10 尺寸、符号、实体数量、外框封闭（`OPEN_OUTER_WALL`）和求解检查并成功保存后，才创建 `human_edit`。AI 候选仅允许 `add_wall`、`remove_wall`、`add_water`、`remove_water` 操作，严禁移动玩家/箱子/目标及修改外轮廓墙体（`outer_shell`，即画布外缘或八邻接外部空白 `' '` 的墙，连在外墙上的内部隔断墙允许编辑），且须经授权、真实差异复验及明确采用，细则见[提案履约与紫卡](REPLY_RELIABILITY.md#提案履约与紫卡)。
 - 试玩只针对已保存 Stage，使用该版本的票据并分别记录加载、开始、移动、推动、重开、完成或中断等指标（`play_attempts`）。试玩不编辑地图、不创建版本，也不提交对手关卡。历史 Stage 的聊天和编辑只读，按权限可试玩、恢复或直接作为定稿。恢复创建一个新子版本并保留恢复来源和被替代版本；直接定稿历史 Stage 则引用原版本并归档受影响的待审候选。
 - 保存、恢复、试玩创建、定稿与同步通过数据库原子表 `idempotency_keys` 保证幂等语义，短写事务（`BEGIN IMMEDIATE`）绝不跨越求解器或外部 LLM 调用。
 - 最终 Stage 需由设计者显式确认。填写自报告意图（`POST /api/sessions/{session_id}/intention`）后，正式会话才完成并在**进程内 ACID 事务**（`server/application/rooms/` 与 `server/application/sessions/{lifecycle,stage,read_model}/`）中同步至在线房间事件；Unity 从授权的 `GET /api/integrations/sessions/{session_id}` 取得最终 rows 和意图，再提交匹配挑战。浏览器使用 `HttpOnly` 会话 cookie，Unity 的 integration token 用于限定范围内的状态读取及草稿重生成回报；各会话密钥均随机生成并以哈希持久化（`secret_hash` / `access_token_hash` / `integration_token_hash` / `bootstrap_token_hash`），保留过期和不匹配请求的拦截。

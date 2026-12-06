@@ -241,12 +241,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": (
             'Your request “{snippet}” asks to change {entities}, which is beyond the current '
             "editing permissions. Only water and internal walls may be edited; player, boxes, "
-            "targets, and the connected outer shell remain fixed, and the saved Stage and prior "
+            "targets, and the outer shell remain fixed, and the saved Stage and prior "
             "discussion are preserved."
         ),
         "zh-CN": (
             "你提到的“{snippet}”涉及修改{entities}，超出了当前 AI 修改权限。"
-            "目前只能调整水域和内部墙体；玩家、箱子、目标点和连接外壳都会保持不变，"
+            "目前只能调整水域和内部墙体；玩家、箱子、目标点和外墙轮廓都会保持不变，"
             "已保存的 Stage 与此前讨论也会保留。"
         ),
     },
@@ -254,12 +254,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": (
             "This request asks to change {entities}, which is beyond the current editing "
             "permissions. Only water and internal walls may be edited; player, boxes, targets, "
-            "and the connected outer shell remain fixed, and the saved Stage and prior "
+            "and the outer shell remain fixed, and the saved Stage and prior "
             "discussion are preserved."
         ),
         "zh-CN": (
             "这项请求涉及修改{entities}，超出了当前 AI 修改权限。"
-            "目前只能调整水域和内部墙体；玩家、箱子、目标点和连接外壳都会保持不变，"
+            "目前只能调整水域和内部墙体；玩家、箱子、目标点和外墙轮廓都会保持不变，"
             "已保存的 Stage 与此前讨论也会保留。"
         ),
     },

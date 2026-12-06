@@ -25,6 +25,8 @@ using UnityEngine.Tilemaps;
 // - waterTopGroundTile：上方是地面时使用的水面。
 // - waterRightWallTile：右侧是墙时使用的水面。
 // - waterTopGroundRightWallTile：上方是地面且右侧是墙时使用的水面。
+// - waterTopWallTile：上方是墙时使用的水面。
+// - waterTopWallRightWallTile：上方是墙且右侧是墙时使用的水面。
 public class LevelLoader : MonoBehaviour
 {
     [Header("Level Data")]
@@ -59,6 +61,8 @@ public class LevelLoader : MonoBehaviour
     public TileBase waterTopGroundTile;
     public TileBase waterRightWallTile;
     public TileBase waterTopGroundRightWallTile;
+    public TileBase waterTopWallTile;
+    public TileBase waterTopWallRightWallTile;
 
     [Header("Wall Rendering")]
     public TileBase wallRuleTile;
@@ -801,7 +805,21 @@ public class LevelLoader : MonoBehaviour
     private TileBase GetWaterTile(int x, int y)
     {
         bool topGround = IsGround(x, y - 1);
+        bool topWall = IsWall(x, y - 1);
         bool rightWall = IsWall(x + 1, y);
+
+        if (topWall && rightWall)
+        {
+            return GetFallbackTile(
+                waterTopWallRightWallTile,
+                GetFallbackTile(waterTopWallTile, GetFallbackTile(waterRightWallTile, waterTile))
+            );
+        }
+
+        if (topWall)
+        {
+            return GetFallbackTile(waterTopWallTile, waterTile);
+        }
 
         if (topGround && rightWall)
         {

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+from server.core.grid import outer_shell
 from server.domain.blueprints import (
     DEFAULT_LEVEL_PLAN,
     DGContext,
@@ -627,8 +628,8 @@ def test_proposals_search_operators_outer_shell_and_exact_short_circuit() -> Non
     irregular_map = [
         "  ##########",
         "###........#",
-        "#..p..s.t..#",
-        "#....#.....#",
+        "#.#p..s.t..#",
+        "#.#..#.....#",
         "#..@.......#",
         "#..........#",
         "#.....s.t..#",
@@ -637,9 +638,20 @@ def test_proposals_search_operators_outer_shell_and_exact_short_circuit() -> Non
         "############",
     ]
     shell = connected_outer_shell(irregular_map)
+    assert shell == set(outer_shell(irregular_map))
     assert (0, 1) in shell
     assert (2, 0) in shell
+    assert (1, 1) in shell  # stepped inner corner 8-adjacent to exterior void (1, 0)
+    assert (2, 2) not in shell  # attached internal divider spur is editable
+    assert (2, 3) not in shell
     assert (5, 3) not in shell  # internal wall at row 4, col 6
+
+    from server.llm.grounding import build_stage_facts
+
+    facts = build_stage_facts(irregular_map)
+    assert (3, 3) in facts.editable_internal_walls
+    assert (4, 3) in facts.editable_internal_walls
+    assert (4, 6) in facts.editable_internal_walls
 
     exact_plan = parse_revision_plan(
         {

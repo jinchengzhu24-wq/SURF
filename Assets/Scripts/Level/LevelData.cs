@@ -180,7 +180,7 @@ public class LevelData : MonoBehaviour
         }
 
         return IsSupportedWallShape(
-            IsSurroundedWall(rows, position),
+            HasTilesAround(rows, position),
             IsWall(rows, position + new Vector2Int(0, -1)),
             IsWall(rows, position + new Vector2Int(0, 1)),
             IsWall(rows, position + new Vector2Int(-1, 0)),

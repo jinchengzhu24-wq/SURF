@@ -67,13 +67,14 @@ def test_prompt_keeps_original_rules_and_adds_table_guidance() -> None:
     assert "Prefer removing obstacles when compatible, EXCEPT" not in system
 
 
+# Hashes refreshed 2026-12-06 after relaxing generator water-below-wall and adjacent-water rules.
 @pytest.mark.parametrize(
     ("seed", "language", "expected"),
     [
-        (0, "zh-CN", "ea6bd0f018391c53"),
-        (0, "en", "1701ffa44457262f"),
-        (7, "zh-CN", "3657ef500ade3631"),
-        (7, "en", "13c6e9e301dd2b62"),
+        (0, "zh-CN", "37162cb37b8f1f05"),
+        (0, "en", "b5a876714fd71025"),
+        (7, "zh-CN", "e6387f7aca3932bc"),
+        (7, "en", "fe7423687ca104ce"),
     ],
 )
 def test_fallback_templates_keep_content_and_go_round_robin_by_tactic(

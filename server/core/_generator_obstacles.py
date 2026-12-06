@@ -244,14 +244,11 @@ def _validate_wall_rules(grid: Sequence[Sequence[str]]) -> bool:
             left = _is_wall_at(grid, x - 1, y)
             right = _is_wall_at(grid, x + 1, y)
             right_down = _is_wall_at(grid, x + 1, y + 1)
-            surrounded = (
-                all(
-                    _tile_at(grid, x + dx, y + dy) != " "
-                    for dx in (-1, 0, 1)
-                    for dy in (-1, 0, 1)
-                    if (dx, dy) != (0, 0)
-                )
-                and _tile_at(grid, x, y + 1) != "@"
+            surrounded = all(
+                _tile_at(grid, x + dx, y + dy) != " "
+                for dx in (-1, 0, 1)
+                for dy in (-1, 0, 1)
+                if (dx, dy) != (0, 0)
             )
             if not (
                 surrounded
@@ -289,10 +286,6 @@ def _validate_wall_rules(grid: Sequence[Sequence[str]]) -> bool:
 
 
 def _validate_tile_rules(grid: Sequence[Sequence[str]]) -> bool:
-    for y, row in enumerate(grid):
-        for x, tile in enumerate(row):
-            if tile == "@" and y > 0 and grid[y - 1][x] == "#":
-                return False
     return _validate_wall_rules(grid)
 
 
@@ -341,22 +334,12 @@ def _can_place_water_rect(
     height: int,
 ) -> bool:
     x, y = origin
-    if x < 1 or y < 2 or x + width > WIDTH - 1 or y + height > HEIGHT - 1:
+    if x < 1 or y < 1 or x + width > WIDTH - 1 or y + height > HEIGHT - 1:
         return False
     for yy in range(y, y + height):
         for xx in range(x, x + width):
             if grid[yy][xx] != ".":
                 return False
-            if yy > 0 and grid[yy - 1][xx] == "#":
-                return False
-            for dx, dy in DIRECTIONS:
-                nx, ny = xx + dx, yy + dy
-                if (
-                    _inside(nx, ny)
-                    and not (x <= nx < x + width and y <= ny < y + height)
-                    and grid[ny][nx] == "@"
-                ):
-                    return False
     return True
 
 
@@ -398,7 +381,7 @@ def _add_water_areas(
         height = rng.randint(MIN_WATER_SIZE, MAX_WATER_SIZE)
         origins = [
             (x, y)
-            for y in range(2, HEIGHT - height - 1)
+            for y in range(1, HEIGHT - height)
             for x in range(2, WIDTH - width - 1)
             if _can_place_water_rect(grid, (x, y), width, height)
         ]

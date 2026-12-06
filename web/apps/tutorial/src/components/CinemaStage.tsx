@@ -11,6 +11,7 @@ import {
   resolveTileSprites,
   TILESET_BOX_IDLE,
   TILESET_TARGET_IDLE,
+  type TileSpriteCoord,
 } from "../game/tileAutoTiler";
 import type { ChapterId, TheaterKeyframe } from "../theater/theaterTimeline";
 import { MemeSticker } from "./MemeStickers";
@@ -34,6 +35,25 @@ function tilePosStyle(col: number, row: number): { backgroundPosition: string } 
   return {
     backgroundPosition: `calc(${-col} * var(--cell)) calc(${-row} * var(--cell))`,
   };
+}
+
+function tileSpriteStyle(
+  sprite: TileSpriteCoord,
+  miniSizePx?: number,
+): { backgroundImage?: string; backgroundSize?: string; backgroundPosition: string } {
+  if (sprite.imageUrl) {
+    return {
+      backgroundImage: `url("${sprite.imageUrl}")`,
+      backgroundSize: "100% 100%",
+      backgroundPosition: "0 0",
+    };
+  }
+  if (miniSizePx !== undefined) {
+    return {
+      backgroundPosition: `${-sprite.col * miniSizePx}px ${-sprite.row * miniSizePx}px`,
+    };
+  }
+  return tilePosStyle(sprite.col, sprite.row);
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -63,20 +83,12 @@ function MiniSnapshot({
             <span
               key={`${x}-${y}`}
               class="cinema-mini-tile"
-              style={{
-                backgroundPosition: `${-resolved.base.col * 16}px ${
-                  -resolved.base.row * 16
-                }px`,
-              }}
+              style={tileSpriteStyle(resolved.base, 16)}
             >
               {resolved.upper ? (
                 <span
                   class="cinema-mini-overlay"
-                  style={{
-                    backgroundPosition: `${-resolved.upper.col * 16}px ${
-                      -resolved.upper.row * 16
-                    }px`,
-                  }}
+                  style={tileSpriteStyle(resolved.upper, 16)}
                 />
               ) : null}
               {ch === "t" ? (
@@ -172,12 +184,12 @@ export function CinemaStage({
         <div
           key={key}
           class={`board-tile${isDiff ? " is-diff" : ""}`}
-          style={tilePosStyle(resolved.base.col, resolved.base.row)}
+          style={tileSpriteStyle(resolved.base)}
         >
           {resolved.upper ? (
             <span
               class="tile-overlay"
-              style={tilePosStyle(resolved.upper.col, resolved.upper.row)}
+              style={tileSpriteStyle(resolved.upper)}
               aria-hidden="true"
             />
           ) : null}

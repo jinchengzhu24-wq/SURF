@@ -543,8 +543,8 @@ async def test_blocked_note_with_analysis_wording_becomes_readable_message() -> 
     assert result.step["note"] == get_message("binary.directions_exhausted", "zh-CN")
 
 
-# generate_demo_level(seed=1): exactly one verified menu direction shortens the solution.
-SINGLE_SHORTENING_SEED = 1
+# generate_demo_level(seed=4): exactly one verified menu direction shortens the solution.
+SINGLE_SHORTENING_SEED = 4
 
 
 @pytest.mark.asyncio
@@ -684,7 +684,7 @@ async def test_model_candidate_that_keeps_length_is_not_delivered_for_shorter_go
     same_length_op = None
     for r, line in enumerate(rows):
         for c, ch in enumerate(line):
-            if ch not in "#@" or (r, c) in shell:
+            if ch not in "#@" or (c, r) in shell:
                 continue
             edited = list(rows)
             edited[r] = line[:c] + "." + line[c + 1 :]

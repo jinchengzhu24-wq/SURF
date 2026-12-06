@@ -51,7 +51,7 @@ _REVISION_PLAN_SYSTEM = (
     "add_wall|add_water; adjust_internal_walls -> add_wall|remove_wall; reshape_water -> "
     "add_water|remove_water.\n"
     "Allowed operators ONLY: add_wall, remove_wall, add_water, remove_water (unique). Player, "
-    "boxes, targets, and connected "
+    "boxes, targets, and "
     "outer_shell are strictly fixed. Only cells in editableInternalWallCells may be removed with "
     "remove_wall. Never put 'walls' in preserve when using wall operators, or 'water' when using "
     "water operators. Keep editBudget in 1..12. Unless requirements.exactTransitions is non-empty, "

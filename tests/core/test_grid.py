@@ -6,6 +6,7 @@ import hashlib
 import json
 
 import pytest
+from server.core._generator_templates import OUTER_SHELL_TEMPLATES
 from server.core.grid import (
     HEIGHT,
     WIDTH,
@@ -116,14 +117,49 @@ def test_outer_shell_vs_boundary_walls_and_exterior_void() -> None:
     assert (2, 0) in b_walls
     assert (2, 0) in shell
 
+    # Stepped diagonal corner (2, 1) touches exterior void (1, 0) diagonally:
+    # protected in outer_shell, even though not 4-adjacent in boundary_walls.
+    assert (2, 1) in shell
+    assert (2, 1) not in b_walls
+
     # Attached internal wall spur at (4, 1) and (4, 2): connected to border (4, 0),
-    # so it belongs to outer_shell but NOT boundary_walls (does not touch void/edge).
-    assert (4, 1) in shell and (4, 1) not in b_walls
-    assert (4, 2) in shell and (4, 2) not in b_walls
+    # so it is NOT in boundary_walls and NOT in outer_shell (AI may edit internal spurs).
+    assert (4, 1) not in shell and (4, 1) not in b_walls
+    assert (4, 2) not in shell and (4, 2) not in b_walls
 
     # Disconnected internal wall island at (5, 5): in neither boundary_walls nor outer_shell.
     assert (5, 5) not in b_walls
     assert (5, 5) not in shell
+
+    # Every '#' cell in every irregular outer-shell template belongs to outer_shell.
+    for template_rows in OUTER_SHELL_TEMPLATES:
+        template_shell = outer_shell(template_rows)
+        for y, row in enumerate(template_rows):
+            for x, tile in enumerate(row):
+                if tile == "#":
+                    assert (x, y) in template_shell
+
+
+def test_apply_operations_allows_attached_internal_spurs_and_rejects_breach() -> None:
+    grid = parse_grid(BASE_ROWS)
+
+    # Attached internal spur at (4, 1) and (4, 2) -> rows 2-3, col 5 can be removed by AI.
+    updated = apply_operations(
+        grid,
+        [
+            {"op": "remove_wall", "row": 2, "column": 5},
+            {"op": "remove_wall", "row": 3, "column": 5},
+        ],
+    )
+    assert updated.tile_at(4, 1) == "."
+    assert updated.tile_at(4, 2) == "."
+
+    # Removing an outer-shell wall still fails even if attempted directly via parse_grid.
+    breached = list(BASE_ROWS)
+    breached[0] = "  .#######  "
+    with pytest.raises(GridValidationError) as exc_info:
+        parse_grid(breached)
+    assert exc_info.value.code == "OPEN_OUTER_WALL"
 
 
 def test_diff_grids_and_map_fingerprint() -> None:
@@ -174,8 +210,8 @@ def test_apply_operations_allows_only_wall_and_water_edits() -> None:
         ([{"row": 5, "column": 9, "to": "."}], "PROTECTED_ENTITY_OR_VOID"),
         ([{"row": 1, "column": 1, "to": "#"}], "PROTECTED_ENTITY_OR_VOID"),
         ([{"row": 1, "column": 3, "to": "."}], "PROTECTED_OUTER_SHELL"),
-        # Attached spur (4, 2) -> row 3, col 5 is protected as part of outer_shell
-        ([{"op": "remove_wall", "row": 3, "column": 5}], "PROTECTED_OUTER_SHELL"),
+        # Stepped outer-shell corner (2, 1) -> row 2, col 3 is protected as part of outer_shell
+        ([{"op": "remove_wall", "row": 2, "column": 3}], "PROTECTED_OUTER_SHELL"),
         ([{"op": "move_player", "row": 5, "column": 5}], "FORBIDDEN_OPERATION"),
         ([{"row": 7, "column": 6, "to": "#"}], "FORBIDDEN_TRANSITION"),
         ([{"row": True, "column": 5, "to": "#"}], "INVALID_COORDINATE"),

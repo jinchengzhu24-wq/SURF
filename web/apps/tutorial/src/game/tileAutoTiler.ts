@@ -1,6 +1,7 @@
 export interface TileSpriteCoord {
   col: number;
   row: number;
+  imageUrl?: string;
 }
 
 export interface ResolvedCellSprites {
@@ -30,6 +31,16 @@ export const TILESET_WATER_TOP_GROUND_RIGHT_WALL: TileSpriteCoord = {
 }; // tileset_11
 export const TILESET_WATER: TileSpriteCoord = { col: 0, row: 3 }; // tileset_15
 export const TILESET_WATER_RIGHT_WALL: TileSpriteCoord = { col: 1, row: 3 }; // tileset_16
+export const TILESET_WATER_TOP_WALL: TileSpriteCoord = {
+  col: 0,
+  row: 0,
+  imageUrl: "/tutorial/assets/water_top_wall.png",
+};
+export const TILESET_WATER_TOP_WALL_RIGHT_WALL: TileSpriteCoord = {
+  col: 0,
+  row: 0,
+  imageUrl: "/tutorial/assets/water_top_wall_right_shadow.png",
+};
 
 export const TILESET_TARGET_IDLE: TileSpriteCoord = { col: 3, row: 0 }; // tileset_3
 export const TILESET_TARGET_OCCUPIED: TileSpriteCoord = { col: 4, row: 0 }; // tileset_4
@@ -133,7 +144,15 @@ export function resolveTileSprites(
   }
 
   if (ctx.isWater(x, y)) {
+    const topWall =
+      inBounds(x, y - 1, ctx.width, ctx.height) && ctx.isWall(x, y - 1);
     const topGround = isGroundCell(x, y - 1, ctx);
+    if (topWall && rightWall) {
+      return { base: TILESET_WATER_TOP_WALL_RIGHT_WALL };
+    }
+    if (topWall) {
+      return { base: TILESET_WATER_TOP_WALL };
+    }
     if (topGround && rightWall) {
       return { base: TILESET_WATER_TOP_GROUND_RIGHT_WALL };
     }

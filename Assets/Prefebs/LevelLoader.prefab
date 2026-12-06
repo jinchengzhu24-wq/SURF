@@ -47,7 +47,13 @@ MonoBehaviour:
   levelData: {fileID: 0}
   levelManager: {fileID: 0}
   levelGenerator: {fileID: 0}
+  llmClient: {fileID: 0}
   generateBeforeLoad: 1
+  useLLMPlan: 0
+  deferInitialLLMLoad: 0
+  deferLoadToExternalController: 0
+  useCachedLLMPlan: 0
+  cachedPlanWaitSeconds: 1
   playerPrefab: {fileID: 7399579409665555644, guid: a054dd8190047434dbdaa4f309a6b5a6, type: 3}
   boxPrefab: {fileID: 8787754953425066811, guid: 1eb0b683f356d9144adbfb4306b6774c, type: 3}
   startPrefab: {fileID: 7352139241926149589, guid: af6b1766ca192d8459cfd7ba564c5a84, type: 3}
@@ -57,12 +63,14 @@ MonoBehaviour:
   waterTilemap: {fileID: 0}
   groundTile: {fileID: 11400000, guid: 03a640683c08b4a48ba0614e9905a22c, type: 2}
   groundRightWallTile: {fileID: 11400000, guid: c75dd86a0cb98584e91b88edcf182229, type: 2}
-  wallSurroundedTile: {fileID: 11400000, guid: 371faf0e911c5954bac403a2b907ed8d, type: 2}
   waterTile: {fileID: 11400000, guid: 0545f61cdcba0474e994d20a16c7be10, type: 2}
   waterTopGroundTile: {fileID: 11400000, guid: 191cf975c468d98478420c33127afcd1, type: 2}
   waterRightWallTile: {fileID: 11400000, guid: f3b8c726c8f506048b41519b8b16c31f, type: 2}
   waterTopGroundRightWallTile: {fileID: 11400000, guid: f006b7f7892caf643bd9b9b12d223787, type: 2}
+  waterTopWallTile: {fileID: 11400000, guid: 7d3a561ec144a194586a845c2b30c5c1, type: 2}
+  waterTopWallRightWallTile: {fileID: 11400000, guid: d057521e6319f484e8af371fd1f820a2, type: 2}
   wallRuleTile: {fileID: 11400000, guid: d99debf1d0cc53940a2d8528bc832b17, type: 2}
+  wallSurroundedTile: {fileID: 11400000, guid: 371faf0e911c5954bac403a2b907ed8d, type: 2}
   cellSize: 1
   levelRoot: {fileID: 0}
   clearTilemapsOnLoad: 1

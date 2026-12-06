@@ -437,7 +437,7 @@ public partial class LevelGenerator
     private List<Vector2Int> GetWaterOriginCandidates(char[,] grid, Vector2Int size)
     {
         List<Vector2Int> origins = new List<Vector2Int>();
-        int minOriginY = 2;
+        int minOriginY = 1;
         int maxOriginX = rules.width - size.x - 1;
         int maxOriginY = rules.height - size.y - 1;
 
@@ -792,8 +792,7 @@ public partial class LevelGenerator
                 Vector2Int position = new Vector2Int(x, y);
 
                 if (grid[x, y] != Ground
-                    || targetLookup.Contains(position)
-                    || HasWaterBelow(grid, position))
+                    || targetLookup.Contains(position))
                 {
                     return false;
                 }

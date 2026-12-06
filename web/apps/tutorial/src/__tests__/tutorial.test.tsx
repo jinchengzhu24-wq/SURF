@@ -25,6 +25,8 @@ import {
   resolveTileSprites,
   TILESET_WALL_DEFAULT,
   TILESET_WALL_INTERNAL,
+  TILESET_WATER_TOP_WALL,
+  TILESET_WATER_TOP_WALL_RIGHT_WALL,
 } from "../game/tileAutoTiler";
 import {
   CH2_PLAYTEST_MOVES,
@@ -48,20 +50,8 @@ const FORBIDDEN_ACADEMIC_PATTERNS = [
   /\bparticipant id\b/i,
 ];
 
-function findWaterBelowWall(rows: readonly string[]): Array<[number, number]> {
-  const bad: Array<[number, number]> = [];
-  for (let y = 1; y < rows.length; y += 1) {
-    for (let x = 0; x < rows[y].length; x += 1) {
-      if (rows[y][x] === "@" && rows[y - 1][x] === "#") {
-        bad.push([x, y]);
-      }
-    }
-  }
-  return bad;
-}
-
 describe("guide maps, engine choreography, and 5-chapter storyboard", () => {
-  it("ensures every guide map is solvable and has zero water tiles directly below walls", () => {
+  it("ensures every guide map is solvable and supports water directly below walls", () => {
     const maps = [
       MAP_DRAFT_1,
       MAP_DRAFT_2,
@@ -70,7 +60,6 @@ describe("guide maps, engine choreography, and 5-chapter storyboard", () => {
       MAP_PARTNER_SHOWDOWN,
     ];
     for (const rows of maps) {
-      expect(findWaterBelowWall(rows)).toEqual([]);
       expect(validateEditorMap(rows).ok).toBe(true);
       expect(solveMapBfs(rows).solvable).toBe(true);
     }
@@ -80,6 +69,43 @@ describe("guide maps, engine choreography, and 5-chapter storyboard", () => {
       base: TILESET_WALL_DEFAULT,
     });
     expect(resolveTileSprites(3, 1, ctx).upper).toEqual(TILESET_WALL_INTERNAL);
+
+    const waterBelowWallMap = [
+      "#########",
+      "#@@#....#",
+      "#.......#",
+      "#.p.s.t.#",
+      "#...#...#",
+      "#...@...#",
+      "#########",
+    ];
+    expect(validateEditorMap(waterBelowWallMap)).toMatchObject({ ok: true, reason: "ok" });
+
+    const breachedOuterWallMap = [
+      "###@#####",
+      "#.......#",
+      "#.p.s.t.#",
+      "#.......#",
+      "#########",
+    ];
+    expect(validateEditorMap(breachedOuterWallMap)).toMatchObject({
+      ok: false,
+      reason: "outer_open",
+    });
+
+    const waterCtx = createRowsAutoTileContext(waterBelowWallMap);
+    expect(resolveTileSprites(1, 1, waterCtx)).toEqual({
+      base: TILESET_WATER_TOP_WALL,
+    });
+    expect(resolveTileSprites(2, 1, waterCtx)).toEqual({
+      base: TILESET_WATER_TOP_WALL_RIGHT_WALL,
+    });
+    expect(resolveTileSprites(4, 4, waterCtx)).toEqual({
+      base: TILESET_WALL_DEFAULT,
+    });
+    expect(resolveTileSprites(4, 5, waterCtx)).toEqual({
+      base: TILESET_WATER_TOP_WALL,
+    });
   });
 
   it("verifies all staged playtest, blunder, and clutch sequences via the Sokoban engine", () => {

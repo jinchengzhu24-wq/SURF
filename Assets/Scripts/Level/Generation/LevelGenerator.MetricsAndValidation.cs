@@ -425,45 +425,11 @@ public partial class LevelGenerator
 
     private bool CanPlaceWaterRect(char[,] grid, Vector2Int origin, Vector2Int size)
     {
-        if (!IsRectClear(grid, origin, size))
-        {
-            return false;
-        }
-
-        for (int y = origin.y; y < origin.y + size.y; y++)
-        {
-            for (int x = origin.x; x < origin.x + size.x; x++)
-            {
-                if (HasWallAbove(grid, new Vector2Int(x, y)))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+        return IsRectClear(grid, origin, size);
     }
 
     private bool ValidateTileRules(char[,] grid, bool logFailure = false)
     {
-        for (int y = 0; y < rules.height; y++)
-        {
-            for (int x = 0; x < rules.width; x++)
-            {
-                Vector2Int position = new Vector2Int(x, y);
-
-                if (grid[x, y] == Water && HasWallAbove(grid, position))
-                {
-                    if (logFailure && logGenerationResult)
-                    {
-                        Debug.LogWarning("LevelGenerator: Water tile rejected below wall at " + position);
-                    }
-
-                    return false;
-                }
-            }
-        }
-
         return ValidateWallTileRules(grid, logFailure);
     }
 
@@ -626,20 +592,13 @@ public partial class LevelGenerator
         bool rightDown = IsWallAt(grid, position + new Vector2Int(1, 1));
 
         return LevelData.IsSupportedWallShape(
-            IsSurroundedWallTileShape(grid, position),
+            HasTilesAround(grid, position),
             up,
             down,
             left,
             right,
             rightDown
         );
-    }
-
-    private bool IsSurroundedWallTileShape(char[,] grid, Vector2Int position)
-    {
-        return IsWallAt(grid, position)
-            && HasTilesAround(grid, position)
-            && !IsWaterAt(grid, position + new Vector2Int(0, 1));
     }
 
     private bool HasTilesAround(char[,] grid, Vector2Int position)
@@ -671,23 +630,6 @@ public partial class LevelGenerator
     private bool IsWallAt(char[,] grid, Vector2Int position)
     {
         return rules.IsInsideMap(position) && grid[position.x, position.y] == Wall;
-    }
-
-    private bool IsWaterAt(char[,] grid, Vector2Int position)
-    {
-        return rules.IsInsideMap(position) && grid[position.x, position.y] == Water;
-    }
-
-    private bool HasWallAbove(char[,] grid, Vector2Int position)
-    {
-        Vector2Int above = position + new Vector2Int(0, -1);
-        return rules.IsInsideMap(above) && grid[above.x, above.y] == Wall;
-    }
-
-    private bool HasWaterBelow(char[,] grid, Vector2Int position)
-    {
-        Vector2Int below = position + new Vector2Int(0, 1);
-        return rules.IsInsideMap(below) && grid[below.x, below.y] == Water;
     }
 
     private bool CanPlayerOccupy(char[,] grid, Vector2Int position)

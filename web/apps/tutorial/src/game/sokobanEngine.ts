@@ -38,7 +38,6 @@ export interface EditorValidation {
   reason:
     | "ok"
     | "outer_open"
-    | "water_below_wall"
     | "player_count"
     | "box_target_mismatch"
     | "unsolvable";
@@ -440,7 +439,6 @@ export function validateEditorMap(rows: readonly string[]): EditorValidation {
   const height = rows.length;
   const width = rows[0]?.length ?? 0;
   let outerOpen = false;
-  let waterBelowWall = false;
   let players = 0;
   let boxes = 0;
   let targets = 0;
@@ -455,9 +453,6 @@ export function validateEditorMap(rows: readonly string[]): EditorValidation {
       ) {
         outerOpen = true;
       }
-      if (ch === "@" && y > 0 && (rows[y - 1]?.[x] ?? ".") === "#") {
-        waterBelowWall = true;
-      }
       if (ch === "p") players += 1;
       else if (ch === "s") boxes += 1;
       else if (ch === "t") targets += 1;
@@ -466,9 +461,6 @@ export function validateEditorMap(rows: readonly string[]): EditorValidation {
 
   if (outerOpen) {
     return { ok: false, reason: "outer_open", players, boxes, targets };
-  }
-  if (waterBelowWall) {
-    return { ok: false, reason: "water_below_wall", players, boxes, targets };
   }
   if (players !== 1) {
     return { ok: false, reason: "player_count", players, boxes, targets };

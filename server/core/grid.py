@@ -37,6 +37,16 @@ _OP_TO_TRANSITION: dict[str, tuple[str, str]] = {
 }
 
 DIRECTIONS: tuple[tuple[int, int], ...] = ((0, -1), (0, 1), (-1, 0), (1, 0))
+_DIRECTIONS_8: tuple[tuple[int, int], ...] = (
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+)
 MOVE_DELTAS: dict[str, tuple[int, int]] = {
     "U": (0, -1),
     "D": (0, 1),
@@ -334,27 +344,23 @@ def boundary_walls(grid_or_rows: Grid | Sequence[str]) -> frozenset[Coord]:
 
 
 def outer_shell(grid_or_rows: Grid | Sequence[str]) -> frozenset[Coord]:
-    """Return all `'#'` cells connected to the outer border or exterior void.
+    """Return all `'#'` cells on the canvas perimeter or 8-adjacent to exterior void.
 
-    Uses a single canonical flood-fill with enqueue-time visited tracking.
+    Protects irregular outer borders and stepped diagonal corners while allowing
+    AI edits on internal divider walls attached to the outer border.
     """
     rows = _extract_rows(grid_or_rows)
-    seeds = boundary_walls(rows)
-    shell: set[Coord] = set(seeds)
-    queue: deque[Coord] = deque(seeds)
-
-    while queue:
-        x, y = queue.popleft()
-        for dx, dy in DIRECTIONS:
-            nx, ny = x + dx, y + dy
-            if not (0 <= nx < WIDTH and 0 <= ny < HEIGHT):
+    ext_void = _flood_exterior_void(rows, strict_closure=False)
+    shell: set[Coord] = set()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            if rows[y][x] != TILE_WALL:
                 continue
-            coord = (nx, ny)
-            if coord in shell or rows[ny][nx] != TILE_WALL:
+            if x in (0, WIDTH - 1) or y in (0, HEIGHT - 1):
+                shell.add((x, y))
                 continue
-            shell.add(coord)
-            queue.append(coord)
-
+            if any((x + dx, y + dy) in ext_void for dx, dy in _DIRECTIONS_8):
+                shell.add((x, y))
     return frozenset(shell)
 
 
@@ -440,8 +446,9 @@ def apply_operations(
 ) -> Grid:
     """Apply AI-safe terrain edits (`add_wall`, `remove_wall`, `add_water`, `remove_water`).
 
-    Entities (`p`, `s`, `t`), void (` `), and the connected `outer_shell` are
-    strictly immutable and cannot be added, removed, or relocated.
+    Entities (`p`, `s`, `t`), void (` `), and `outer_shell` (perimeter or
+    8-adjacent to exterior void) are strictly immutable and cannot be added,
+    removed, or relocated.
     """
     base = parse_structural_grid(grid)
     if not isinstance(ops, (list, tuple)) or not ops:
@@ -493,7 +500,7 @@ def apply_operations(
         if (x, y) in shell:
             raise GridValidationError(
                 "PROTECTED_OUTER_SHELL",
-                "The connected outer shell cannot be modified.",
+                "The outer shell cannot be modified.",
                 {"row": op.row, "column": op.column},
             )
 
