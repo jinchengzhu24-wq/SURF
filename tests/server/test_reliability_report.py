@@ -18,7 +18,6 @@ from tests.conftest import (
     make_binary_ask_json,
     make_binary_plan_json,
     make_chat_json,
-    make_map_ops_json,
     make_routing_json,
 )
 
@@ -457,7 +456,6 @@ async def test_verified_proposal_rate_and_attempts_across_binary_revision_and_ch
         bundle.cocreation_transport.queue(
             make_binary_ask_json,
             make_binary_plan_json(),
-            make_map_ops_json(),
         )
         asked = await client.post(
             f"/api/sessions/{sid}/messages",

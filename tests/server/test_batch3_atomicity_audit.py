@@ -21,7 +21,6 @@ from tests.conftest import (
     make_binary_ask_json,
     make_binary_plan_json,
     make_chat_json,
-    make_map_ops_json,
     make_opening_json,
     make_routing_json,
 )
@@ -352,7 +351,8 @@ async def test_atomic_idempotency_dialogue_orchestrator_proposals_and_intents(
     )
 
     # 4. Binary choice (proposal_service.choose_binary_choice -> _binary_commit)
-    bundle.cocreation_transport.queue(make_binary_plan_json(), make_map_ops_json())
+    # The chosen option's verified map is delivered without a map_operations call.
+    bundle.cocreation_transport.queue(make_binary_plan_json())
     st_bchoice = _count_write_tx_and_block_post_complete(
         monkeypatch, bundle, session_id=sid, scope="binary_choice", idempotency_key="ik-bchoice-1"
     )

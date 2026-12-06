@@ -187,7 +187,7 @@ def test_stored_topic_choices_of_every_kind_still_parse_and_compile() -> None:
     assert [(r["component"], r["property"], r["relation"]) for r in compiled] == [
         ("wall", "count", "decrease"),
         ("water", "count", "decrease"),
-        ("wall", "count", "decrease"),
+        # widen_corridor on "obstacles" (walls or water) is judged by its promise check only.
         ("water", "positions", "relocate"),
         ("gameplay", "solutionSteps", "decrease"),
         ("gameplay", "solutionSteps", "increase"),
@@ -220,3 +220,29 @@ def test_branch_operator_messages_come_from_the_table() -> None:
     }
     with pytest.raises(ValueError, match="promise reduce_obstacles/internal_walls requires"):
         BinaryBranchPayload.model_validate(branch)
+
+
+def test_obstacles_promise_adds_no_wall_count_goal() -> None:
+    # Live run 2026-12-05: a verified water-only corridor widening showed
+    # "以下目标暂未核实实现：拓宽走廊通道" because "obstacles" compiled to a wall-count goal.
+    compiled = compile_choice_requirements_deterministic(
+        [
+            {
+                "label": "拓宽走廊通道",
+                "sourceTurnId": "t1",
+                "promise": {
+                    "kind": "widen_corridor",
+                    "component": "obstacles",
+                    "focus": None,
+                    "corridor": {"row": 2, "column": 3, "axis": "vertical"},
+                },
+            },
+            {
+                "label": "移除水域",
+                "sourceTurnId": "t1",
+                "promise": {"kind": "reduce_obstacles", "component": "water", "focus": None},
+            },
+        ],
+        [{"id": "t1", "content": "让地图更开阔一点"}],
+    )
+    assert [(r["component"], r["property"]) for r in compiled] == [("water", "count")]

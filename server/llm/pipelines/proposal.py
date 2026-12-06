@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -73,7 +74,11 @@ from server.llm._schemas_proposals import (
     RequirementRecordPayload,
     RevisionPlanPayload,
 )
-from server.llm.grounding import build_stage_facts, sanitize_visible_text
+from server.llm.grounding import (
+    build_stage_facts,
+    find_internal_player_terms,
+    sanitize_visible_text,
+)
 from server.llm.prompts.proposal import (
     build_failure_analysis_messages,
     build_map_operations_messages,
@@ -422,6 +427,15 @@ def _with_requirement_metric_goals(
     return merged
 
 
+# Search internals the failure analysis must not repeat to the player (candidate counts, check
+# names, promises/metric goals, or "expand the editable area", which the player cannot do).
+_FAILURE_ANALYSIS_LEAK_RE = re.compile(
+    r"\bcandidates?\b|\bpromises?\b|\bmetric goals?\b|\bchecks? failed\b"
+    r"|\beditable (?:region|area|cells?|zone)\b|候选|承诺|指标目标|可编辑(?:区域|范围|格子)",
+    re.IGNORECASE,
+)
+
+
 class ProposalPipeline:
     """Native-async proposal generation with lazy min-push solving and beam-search fallback."""
 
@@ -761,6 +775,58 @@ class ProposalPipeline:
                     raise ValueError("DIRECTION_NOT_MET")
                 return solved
 
+        goal_properties = _searchable_goal_properties(resolved_record)
+        # Maps the A/B step already verified for this choice (the chosen option, or the only
+        # verified direction it planned) are re-validated FIRST and delivered when they pass:
+        # the player gets the map behind the option they picked, without a model map_operations
+        # call (2026-12-05 decision). The beam search is width-limited and can miss a map the
+        # step found (2026-12-04: a verified 31 -> 29 option came back "not found"), and model
+        # map operations passed only 11/18 first time in the live run.
+        def _accept_seed(seed: Sequence[str]) -> tuple[Grid, SolveResult] | None:
+            try:
+                seed_grid = parse_grid(seed)
+                solved = validate_candidate(seed_grid.rows)
+            except (GridValidationError, SolverError, ValueError):
+                return None
+            seed_fp = map_fingerprint(seed_grid.rows)
+            goals_ok = not goal_properties or _meets_goal_properties(
+                outcomes_by_fp.get(seed_fp, []), goal_properties
+            )
+            if not goals_ok or not _meets_topic_direction(
+                direction,
+                resolved_record,
+                base_grid.rows,
+                baseline_solve,
+                seed_grid.rows,
+                solved,
+                binary_promises,
+            ):
+                return None
+            return seed_grid, solved
+
+        for seed in seed_candidates:
+            accepted = await asyncio.to_thread(_accept_seed, seed)
+            if accepted is None:
+                continue
+            seed_grid, seed_solve = accepted
+            seed_fp = map_fingerprint(seed_grid.rows)
+            return ProposalResult(
+                candidate_grid=seed_grid,
+                solve_result=seed_solve,
+                changes=tuple(diff_grids(base_grid, seed_grid)),
+                requirement_record=resolved_record,
+                revision_plan=plan.as_dict(),
+                tradeoff_notice=build_tradeoff_notice(
+                    resolved_record, outcomes_by_fp.get(seed_fp, []), locale
+                ),
+                source="verified_choice_candidate",
+                attempts_used=attempts_total,
+                request_id=request_id,
+                latency_ms=round((self.clock.perf_counter() - started) * 1000),
+                diagnostics={"lazyMinPushes": need_pushes, "seedCandidates": len(seed_candidates)},
+                attempt_failures=tuple(failures),
+            )
+
         verified: list[tuple[Grid, SolveResult, int]] = []
         op_messages = build_map_operations_messages(
             stage_snapshot=build_stage_facts(base_grid, entity_bindings).to_prompt_dict(),
@@ -868,7 +934,6 @@ class ProposalPipeline:
             attempts_total += exc.attempts_used
             failures.extend(exc.attempt_failures)
 
-        goal_properties = _searchable_goal_properties(resolved_record)
         if goal_properties:
             # A model candidate that passes validation can still leave an explicit
             # fewer-steps goal merely "deferred"; only keep ones that meet it and otherwise
@@ -906,55 +971,6 @@ class ProposalPipeline:
                 request_id=request_id,
                 latency_ms=round((self.clock.perf_counter() - started) * 1000),
                 need_pushes=need_pushes,
-                attempt_failures=tuple(failures),
-            )
-
-        # Maps the A/B step already verified for this choice (the chosen option, or the only
-        # verified direction it planned) are re-validated before searching again: the beam
-        # search is width-limited and can miss a map the step found (2026-12-04, real map
-        # where a verified 31 -> 29 option came back "not found").
-        def _accept_seed(seed: Sequence[str]) -> tuple[Grid, SolveResult] | None:
-            try:
-                seed_grid = parse_grid(seed)
-                solved = validate_candidate(seed_grid.rows)
-            except (GridValidationError, SolverError, ValueError):
-                return None
-            seed_fp = map_fingerprint(seed_grid.rows)
-            goals_ok = not goal_properties or _meets_goal_properties(
-                outcomes_by_fp.get(seed_fp, []), goal_properties
-            )
-            if not goals_ok or not _meets_topic_direction(
-                direction,
-                resolved_record,
-                base_grid.rows,
-                baseline_solve,
-                seed_grid.rows,
-                solved,
-                binary_promises,
-            ):
-                return None
-            return seed_grid, solved
-
-        for seed in seed_candidates:
-            accepted = await asyncio.to_thread(_accept_seed, seed)
-            if accepted is None:
-                continue
-            seed_grid, seed_solve = accepted
-            seed_fp = map_fingerprint(seed_grid.rows)
-            return ProposalResult(
-                candidate_grid=seed_grid,
-                solve_result=seed_solve,
-                changes=tuple(diff_grids(base_grid, seed_grid)),
-                requirement_record=resolved_record,
-                revision_plan=plan.as_dict(),
-                tradeoff_notice=build_tradeoff_notice(
-                    resolved_record, outcomes_by_fp.get(seed_fp, []), locale
-                ),
-                source="verified_choice_candidate",
-                attempts_used=attempts_total,
-                request_id=request_id,
-                latency_ms=round((self.clock.perf_counter() - started) * 1000),
-                diagnostics={"lazyMinPushes": need_pushes, "seedCandidates": len(seed_candidates)},
                 attempt_failures=tuple(failures),
             )
 
@@ -1054,6 +1070,21 @@ class ProposalPipeline:
             requirements=requirements,
             language=locale,
         )
+        def _validate_player_text(
+            parsed: ProposalFailureAnalysisPayload,
+        ) -> ProposalFailureAnalysisPayload:
+            leaked = find_internal_player_terms(parsed.body) + _FAILURE_ANALYSIS_LEAK_RE.findall(
+                parsed.body
+            )
+            if leaked:
+                # Single attempt: the caller falls back to the deterministic message.
+                raise LLMValidationError(
+                    "PLAYER_TEXT_INTERNAL_TERMS",
+                    "Failure analysis exposes internal search details: "
+                    + ", ".join(dict.fromkeys(str(t).strip() for t in leaked)),
+                )
+            return parsed
+
         result = await call_structured(
             self.transport,
             task="proposal_failure_analysis",
@@ -1064,6 +1095,7 @@ class ProposalPipeline:
             max_attempts=1,
             temperature=0.3,
             max_tokens=700,
+            validator=_validate_player_text,
             attempt_timeout_seconds=18.0,
             extra_body=self.extra_body,
             clock=self.clock,

@@ -18,7 +18,6 @@ from tests.conftest import (
     make_chat_json,
     make_dg_summary_json,
     make_level_plan_json,
-    make_map_ops_json,
     make_opening_json,
     make_routing_json,
 )
@@ -625,7 +624,6 @@ async def test_cocreation_api_parity_demo_ttl_and_full_dialogue_stage_contracts(
         bundle.cocreation_transport.queue(
             make_binary_ask_json,
             make_binary_plan_json(),
-            make_map_ops_json(),
         )
         asked = await client.post(
             f"/api/sessions/{sid}/messages",

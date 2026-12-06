@@ -158,3 +158,35 @@ async def test_a_plan_copied_from_a_verified_option_carries_its_map() -> None:
     assert [p["kind"] for p in result.plan_promises] == [shortening[0]["promise"]["kind"]]
     base = solve_min_steps(rows).solution_steps
     assert any(base - solve_min_steps(seed).solution_steps >= 2 for seed in result.seed_rows)
+
+
+@pytest.mark.asyncio
+async def test_chosen_option_map_is_delivered_before_any_model_map_operations() -> None:
+    # 2026-12-05 decision: a verified A/B map that passes final checks is delivered as is
+    # (live run: 5/11 offers were a different model-made map than the option the player
+    # picked, and model map operations passed only 11/18 first time).
+    rows, seed_rows = _level_with_shortcut()
+    strategy = {
+        "effect": "open_route",
+        "focus": None,
+        "operators": ["remove_wall"],
+        "preserve": ["water"],
+        "editBudget": 2,
+        "metricGoals": [],
+    }
+    transport = FakeAsyncTransport(["not json"] * 4)
+    pipeline = ProposalPipeline(transport, model="kimi-k2.6", clock=FakeClock())
+    result = await pipeline.generate_proposal(
+        grid_or_rows=parse_grid(rows),
+        authorized_brief=TURN["content"],
+        designer_turns=[TURN],
+        requirement_record=_easier_record(),
+        precompiled_strategies=[strategy],
+        language="zh-CN",
+        direction="easier",
+        seed_candidates=[seed_rows],
+    )
+    assert result.source == "verified_choice_candidate"
+    assert tuple(result.candidate_grid.rows) == parse_grid(seed_rows).rows
+    assert transport.calls == []
+    assert result.attempt_failures == ()

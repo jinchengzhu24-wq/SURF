@@ -329,6 +329,31 @@ def test_card_states_step_goal_next_to_the_verified_result() -> None:
     assert "(goal: more)" in build_tradeoff_notice(record, outcomes, "en")
 
 
+
+def test_card_states_a_metric_once_when_two_requirements_measure_it() -> None:
+    # Live run 2026-12-05: "2×2 空地 14 → 22（目标：增加）" was printed twice on one card.
+    record = {
+        "requirements": [
+            {**_steps_item("increase", "让关卡更难"), "requirementId": "r1"},
+            {**_steps_item("increase", "路线更长"), "requirementId": "r2"},
+        ]
+    }
+    outcomes = [
+        {
+            "requirementId": rid,
+            "statement": text,
+            "strength": "goal",
+            "property": "solutionSteps",
+            "status": "fulfilled",
+            "before": 27,
+            "after": 31,
+            "passed": True,
+        }
+        for rid, text in (("r1", "让关卡更难"), ("r2", "路线更长"))
+    ]
+    notice = build_tradeoff_notice(record, outcomes, "zh-CN")
+    assert notice.count("最少步数 27 → 31（目标：增加）") == 1
+
 def test_harder_and_easier_both_need_at_least_two_moves() -> None:
     from server.core.solver import SolveResult
     from server.domain.proposals import check_promises

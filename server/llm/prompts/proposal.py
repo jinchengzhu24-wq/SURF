@@ -79,7 +79,10 @@ _FAILURE_ANALYSIS_SYSTEM = (
     "ProposalFailureAnalysisPayload JSON ({'body': '...'}) in the requested language.\n"
     "State the verified failure reason truthfully and suggest one conceptual next direction. "
     "Never claim any map change was applied or saved, never expose internal field names, and "
-    "never claim the designer's goals are permanently impossible."
+    "never claim the designer's goals are permanently impossible.\n"
+    "Speak to the player in the second person in plain words. Never mention candidates, counts, "
+    "checks, promises or metric goals, and never suggest making more of the map editable: only "
+    "internal walls and water can change."
 )
 
 

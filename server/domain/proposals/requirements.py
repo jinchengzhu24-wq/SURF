@@ -843,6 +843,11 @@ def build_tradeoff_notice(
     has_box_alt = any(
         x["property"] == "boxAlternations" and x["status"] != "deferred" for x in outcomes
     )
+    # A direction requirement and the chosen option's promise can measure the same metric;
+    # state each verified line once.
+    fulfilled, partial, deferred, locked = (
+        list(dict.fromkeys(items)) for items in (fulfilled, partial, deferred, locked)
+    )
     return format_tradeoff_notice(
         fulfilled=fulfilled,
         partial=partial,

@@ -579,6 +579,10 @@ def _no_templates(rows: Sequence[str], language: str | None) -> list[dict[str, A
 
 
 def _count_decrease(component: str) -> list[tuple[str, str, str, str]]:
+    # "obstacles" means walls OR water: a single wall-count goal would mark a verified
+    # water-only edit as unmet on the card, so that promise is judged by its own check alone.
+    if component == "obstacles":
+        return []
     return [("water" if component == "water" else "wall", "count", "decrease", "goal")]
 
 

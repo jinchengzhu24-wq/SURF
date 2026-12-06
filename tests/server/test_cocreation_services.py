@@ -605,19 +605,6 @@ async def test_dialogue_idempotency_binary_proposal_intent_translation_recovery(
         }
     )
 
-    map_ops_json = json.dumps(
-        {
-            "candidates": [
-                {
-                    "strategyIndex": 1,
-                    "rationale": "Remove center wall",
-                    "operations": [
-                        {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."}
-                    ],
-                }
-            ]
-        }
-    )
 
     responses: list[Any] = [
         # 1. Ordinary chat + replay check
@@ -625,9 +612,9 @@ async def test_dialogue_idempotency_binary_proposal_intent_translation_recovery(
         _chat_json("Center route looks quick.", hyp="Designer prefers quick center access."),
         # 2. Binary discovery ask
         _make_bin_ask,
-        # 3. Binary choice -> plan -> ProposalPipeline (uses precompiled strategy + map_operations)
+        # 3. Binary choice -> plan -> ProposalPipeline delivers the chosen option's verified map
+        #    (no map_operations call)
         bin_plan,
-        map_ops_json,
         # 4. Recovery retry (stage_opening) - translation responses queued dynamically below
         _opening_json("Recovered Stage opening."),
     ]
@@ -2216,27 +2203,12 @@ async def test_binary_no_pre_tx_strategy_merge_and_source_language(tmp_path: Pat
             "protectedEntities": [],
         }
     )
-    merged_ops = json.dumps(
-        {
-            "candidates": [
-                {
-                    "strategyIndex": 1,
-                    "rationale": "Remove wall and water",
-                    "operations": [
-                        {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."},
-                        {"row": 5, "column": 6, "op": "remove_water", "from": "@", "to": "."},
-                    ],
-                }
-            ]
-        }
-    )
     responses: list[Any] = [
         lambda kw: _make_single_bin_ask(_extract_turn_id(kw)),
         UpstreamLLMError("MODEL_TIMEOUT", "run_step failed", retryable=True),
         UpstreamLLMError("MODEL_TIMEOUT", "run_step failed", retryable=True),
         _ask_r2,
         plan_empty_strategies,
-        merged_ops,
     ]
     env = _build_env(tmp_path, responses=responses)
     created = await env["lifecycle"].create_demo_session(language="en", idempotency_key="d-bin")
@@ -2306,14 +2278,21 @@ async def test_binary_no_pre_tx_strategy_merge_and_source_language(tmp_path: Pat
     offer_turn = planned["turns"][-1]
     assert isinstance(offer_turn["guidance"].get("proposalOffer"), dict)
     assert offer_turn["proposalState"]["status"] == "active"
-    map_ops_prompt = json.loads(env["transport"].calls[-1]["messages"][-1]["content"])
+    # The chosen option's verified map is delivered first: no map_operations call is made.
+    assert all(
+        "revisionPlan" not in call["messages"][-1]["content"] for call in env["transport"].calls
+    )
     with env["db"].read_conn() as conn:
         choice_audits = conn.execute(
             "SELECT COUNT(*) FROM audit_events "
             "WHERE session_id = ? AND event_type = 'binary_choice_selected'",
             (sid,),
         ).fetchone()[0]
-    merged_strat = map_ops_prompt["revisionPlan"]["strategies"][0]
+        binding_json = conn.execute(
+            "SELECT proposal_binding_json FROM conversation_turns WHERE turn_id = ?",
+            (offer_turn["turnId"],),
+        ).fetchone()[0]
+    merged_strat = json.loads(binding_json)["revisionPlan"]["strategies"][0]
     assert set(merged_strat["operators"]) == {"remove_wall", "remove_water"}
     assert merged_strat["editBudget"] <= 12
     assert choice_audits == 2
@@ -2777,19 +2756,6 @@ async def test_multi_topic_annotate_proposal_questions_preserves_earlier_answere
             "protectedEntities": [],
         }
     )
-    map_ops = json.dumps(
-        {
-            "candidates": [
-                {
-                    "strategyIndex": 1,
-                    "rationale": "Remove center wall",
-                    "operations": [
-                        {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."}
-                    ],
-                }
-            ]
-        }
-    )
 
     env = _build_env(
         tmp_path,
@@ -2797,7 +2763,6 @@ async def test_multi_topic_annotate_proposal_questions_preserves_earlier_answere
             # Topic 1: ask q1 -> choose -> plan -> proposal_ready
             _ask_wall,
             plan_wall,
-            map_ops,
             # Topic 2: ask q2 -> choose -> ask q3 -> cancel
             _ask_wall,
             _ask_water_round2,

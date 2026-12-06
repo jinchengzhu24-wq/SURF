@@ -14,7 +14,6 @@ from tests.conftest import (
     extract_hash_param,
     make_binary_ask_json,
     make_binary_plan_json,
-    make_map_ops_json,
 )
 
 
@@ -137,7 +136,6 @@ async def _run_binary_to_offer(
     bundle.cocreation_transport.queue(
         make_binary_ask_json,
         make_binary_plan_json(),
-        make_map_ops_json(),
     )
     asked = (
         await client.post(
