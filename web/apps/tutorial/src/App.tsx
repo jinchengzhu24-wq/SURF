@@ -5,6 +5,7 @@ import { CinemaStage } from "./components/CinemaStage";
 import { FlowOverviewModal } from "./components/FlowOverviewModal";
 import { TopBar } from "./components/TopBar";
 import type { Lang } from "./content/guideCopy";
+import { preloadTutorialAssets } from "./game/assetPreloader";
 import { sfx } from "./game/retroSfx";
 import {
   getAllBeats,
@@ -81,6 +82,10 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
   const lastCueRef = useRef<string | null>(null);
 
   useEffect(() => {
+    preloadTutorialAssets();
+  }, []);
+
+  useEffect(() => {
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   }, [lang]);
 
@@ -140,7 +145,7 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
     lastCueRef.current = null;
     setChapterIdx(idx);
     setElapsedMs(0);
-    setFinishedAll(idx === THEATER_CHAPTERS.length - 1);
+    setFinishedAll(false);
     setPlaying(true);
   }, []);
 
@@ -150,7 +155,7 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
     lastCueRef.current = null;
     setChapterIdx(entry.chapterIdx);
     setElapsedMs(entry.atMs);
-    setFinishedAll(targetGlobalIdx === ALL_BEATS.length - 1);
+    setFinishedAll(false);
   }, []);
 
   const handlePrevBeat = useCallback(() => {
@@ -258,7 +263,8 @@ export function App({ initialLang }: { initialLang?: Lang }): JSX.Element {
             chapterId={chapter.id}
             frame={frame}
             frameIndex={frameIndex}
-            finishedAll={finishedAll || chapter.id === "finale"}
+            finishedAll={finishedAll}
+            paused={!playing || flowModalOpen}
             onReplayAll={handleReplayAll}
           />
 

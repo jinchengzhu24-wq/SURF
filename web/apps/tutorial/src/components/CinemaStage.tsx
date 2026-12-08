@@ -28,6 +28,7 @@ export interface CinemaStageProps {
   frame: TheaterKeyframe;
   frameIndex: number;
   finishedAll: boolean;
+  paused?: boolean;
   onReplayAll: () => void;
 }
 
@@ -144,6 +145,7 @@ export function CinemaStage({
   frame,
   frameIndex,
   finishedAll,
+  paused = false,
   onReplayAll,
 }: CinemaStageProps): JSX.Element {
   const copy = UI_COPY[lang];
@@ -230,7 +232,7 @@ export function CinemaStage({
   const focusX = frame.camera?.focusX ?? (width - 1) / 2;
   const focusY = frame.camera?.focusY ?? (height - 1) / 2;
   const panX = zoom > 1 ? clamp(((width - 1) / 2 - focusX) * 0.55, -1.4, 1.4) : 0;
-  const panY = zoom > 1 ? clamp(((height - 1) / 2 - focusY) * 0.55, -1.1, 1.1) : 0;
+  const panY = zoom > 1 ? clamp(((height - 1) / 2 - focusY) * 0.4, -0.45, 0.32) : 0;
   const cameraStyle =
     zoom > 1
       ? {
@@ -255,14 +257,18 @@ export function CinemaStage({
 
   return (
     <section
-      class={`stone-panel cinema-stage-panel vfx-${vfx}`}
+      class={`stone-panel cinema-stage-panel vfx-${vfx}${
+        paused ? " is-paused" : ""
+      }`}
       data-chapter={chapterId}
     >
       <span class="stage-bolt stage-bolt--tl" aria-hidden="true" />
       <span class="stage-bolt stage-bolt--tr" aria-hidden="true" />
       <span class="stage-bolt stage-bolt--bl" aria-hidden="true" />
       <span class="stage-bolt stage-bolt--br" aria-hidden="true" />
-      <div class="cinema-viewport">
+      <div
+        class={`cinema-viewport${isFullOverlay ? " has-full-overlay" : ""}`}
+      >
         {/* Top-left Chapter Badge & Top-right Clock Pill */}
         <div class="cinema-hud-bar">
           <span class="cinema-chapter-tag">{copy.chapters[chapterId]}</span>
@@ -278,7 +284,7 @@ export function CinemaStage({
         {/* Soft Rewind Flash */}
         {vfx === "rewind" ? (
           <div
-            key={`flash-${chapterId}-${frameIndex}`}
+            key={`flash-${chapterId}-${frame.beatId}`}
             class="vfx-flash vfx-flash--rewind"
             aria-hidden="true"
           />
@@ -290,7 +296,9 @@ export function CinemaStage({
         >
           <div class="cinema-board-camera" style={cameraStyle}>
             <div
-              class={`board-stage${vfx === "scan_beam" ? " is-scanning" : ""}`}
+              class={`board-stage${vfx === "scan_beam" ? " is-scanning" : ""}${
+                vfx === "rewind" ? " is-rewinding" : ""
+              }`}
               style={{ "--cols": String(width), "--rows": String(height) }}
             >
               <div
@@ -302,11 +310,12 @@ export function CinemaStage({
               </div>
 
               {vfx === "scan_beam" ? (
-                <div
-                  key={`scan-${chapterId}-${frameIndex}`}
-                  class="vfx-scan-beam"
-                  aria-hidden="true"
-                />
+                <div class="board-vfx-clip" aria-hidden="true">
+                  <div
+                    key={`scan-${chapterId}-${frameIndex}`}
+                    class="vfx-scan-beam"
+                  />
+                </div>
               ) : null}
 
               {vfx === "clear_glint" ? (
@@ -353,6 +362,21 @@ export function CinemaStage({
                           frame.memeTagKey
                             ? copy.memeTags[frame.memeTagKey]
                             : undefined
+                        }
+                        fallback={
+                          frame.character === "fox" ? (
+                            <FoxSprite
+                              size="board"
+                              anim={foxAnim}
+                              label="Fox character"
+                            />
+                          ) : (
+                            <FrogSprite
+                              size="board"
+                              anim={frogAnim}
+                              label="Frog character"
+                            />
+                          )
                         }
                       />
                     ) : frame.character === "fox" ? (

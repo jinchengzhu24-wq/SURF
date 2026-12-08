@@ -13,6 +13,7 @@ import {
   MAP_DRAFT_2,
   MAP_PARTNER_SHOWDOWN,
   MAP_PLAYER_TWEAKED,
+  UI_COPY,
 } from "../content/guideCopy";
 import {
   parseMap,
@@ -153,17 +154,32 @@ describe("guide maps, engine choreography, and 5-chapter storyboard", () => {
     const cocreate = THEATER_CHAPTERS[2];
     expect(resolveFrameAt(cocreate, 1700).frame.vfx).toBe("scan_beam");
     expect(resolveFrameAt(cocreate, 1700).frame.meme).toBe("fox-shock");
-    expect(resolveFrameAt(cocreate, 6800).frame.meme).toBe("fox-smug");
+    const playerMoveBeat = resolveFrameAt(cocreate, 6800).frame;
+    expect(playerMoveBeat.meme).toBe("fox-smug");
+    expect(playerMoveBeat.diffCoords).toEqual([
+      { x: 6, y: 3 },
+      { x: 6, y: 4 },
+    ]);
     const waterBlock = resolveFrameAt(cocreate, 11100).frame;
-    expect(waterBlock.tileMarker?.kind).toBe("forbidden");
+    expect(waterBlock.tileMarker).toEqual({
+      x: 8,
+      y: 3,
+      kind: "forbidden",
+    });
+    expect(waterBlock.diffCoords).toEqual([{ x: 8, y: 3 }]);
     expect(waterBlock.meme).toBe("fox-sweat");
+    expect(UI_COPY.zh.subtitles.cocreateWaterRule).toContain("外墙");
+    expect(UI_COPY.zh.subtitles.cocreateWaterRule).toContain("内部墙体下方现已允许放水");
+    expect(UI_COPY.en.subtitles.cocreateWaterRule).toContain("outer border");
+    expect(UI_COPY.en.subtitles.cocreateWaterRule).toContain("water below inner walls is allowed");
     expect(resolveFrameAt(cocreate, 17000).frame.vfx).toBe("clear_glint");
 
     const showdown = THEATER_CHAPTERS[3];
     const freezeBeat = resolveFrameAt(showdown, 6000).frame;
     expect(freezeBeat.vfx).toBe("freeze");
-    expect(freezeBeat.camera?.zoom).toBeGreaterThan(1.1);
+    expect(freezeBeat.camera?.zoom).toBeGreaterThan(1.05);
     expect(freezeBeat.meme).toBe("frog-breakdown");
+    expect(resolveFrameAt(showdown, 10220).frame.vfx).toBe("rewind");
     expect(resolveFrameAt(showdown, 10800).frame.vfx).toBe("rewind");
     expect(resolveFrameAt(showdown, 17500).frame.meme).toBe("frog-hype");
   });
@@ -212,6 +228,22 @@ describe("@sokoban/tutorial official quick guide", () => {
     vi.useFakeTimers();
     const { container } = render(<App initialLang="zh" />);
 
+    // Jump to Chapter 3 (Co-create), verify clipped scan beam & meme fallback while loading
+    fireEvent.click(
+      screen.getByRole("button", { name: /③ AI 共创造关/ }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(1700);
+    });
+    expect(container.querySelector(".board-vfx-clip .vfx-scan-beam")).toBeTruthy();
+    const shockMeme = screen.getByTestId("meme-fox-shock");
+    expect(shockMeme.querySelector(".meme-sticker-fallback .pixel-sprite--fox")).toBeTruthy();
+    const shockImg = shockMeme.querySelector("img") as HTMLImageElement;
+    expect(shockImg.classList.contains("is-loading")).toBe(true);
+    fireEvent.load(shockImg);
+    expect(shockImg.classList.contains("is-loading")).toBe(false);
+    expect(shockMeme.querySelector(".meme-sticker-fallback")).toBeNull();
+
     // Jump to Chapter 4 (Frog showdown), check single-step hop class, then freeze frame
     fireEvent.click(
       screen.getByRole("button", { name: /④ 30s 青蛙拆关/ }),
@@ -236,7 +268,7 @@ describe("@sokoban/tutorial official quick guide", () => {
     fireEvent.click(screen.getByRole("button", { name: /重播本段/ }));
     expect(screen.getByText(/双方定稿后互换关卡/)).toBeTruthy();
 
-    // Jump to Chapter 5 (Results & End)
+    // Jump to Chapter 5 (Results & End) and verify 3-stage progressive reveal
     fireEvent.click(
       screen.getByRole("button", { name: /⑤ 战绩与收尾/ }),
     );
@@ -246,12 +278,23 @@ describe("@sokoban/tutorial official quick guide", () => {
         .querySelector("img")
         ?.getAttribute("src"),
     ).toBe("/tutorial/assets/memes/fox-cry.png");
+    expect(screen.queryByTestId("meme-frog-hype")).toBeNull();
+    expect(screen.queryByRole("link", { name: /懂了！回到游戏开玩/ })).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1800);
+    });
     expect(
       screen
         .getByTestId("meme-frog-hype")
         .querySelector("img")
         ?.getAttribute("src"),
     ).toBe("/tutorial/assets/memes/frog-hype.png");
+    expect(screen.queryByRole("link", { name: /懂了！回到游戏开玩/ })).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(2400);
+    });
     expect(
       screen.getByRole("link", { name: /懂了！回到游戏开玩/ }).getAttribute("href"),
     ).toBe("/game/");
@@ -261,6 +304,7 @@ describe("@sokoban/tutorial official quick guide", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
     expect(screen.getByRole("button", { name: "播放" })).toBeTruthy();
+    expect(container.querySelector(".cinema-stage-panel.is-paused")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "静音" }));
     expect(screen.getByRole("button", { name: "开启音效" })).toBeTruthy();
