@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { Topbar } from "../components/Workspace/Topbar";
 import { t } from "../i18n";
+import { PET_GREETING_DELAY_MS, SPEECH_POOLS } from "../pet/petSpeechRules";
 import { localStore, storageKeys } from "../storage/safeStorage";
 import {
   assessingVersionIds,
@@ -344,5 +345,32 @@ describe("DeskPet workspace integration", () => {
     const bubble = screen.getByTestId("desk-pet-bubble");
     expect(bubble.getAttribute("data-source")).toBe("guide");
     expect(bubble.getAttribute("data-tone")).toBe("guide");
+  });
+
+  it("greets once shortly after workspace mount and triggers poke reaction after 3 quick clicks", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(workflows, "initializeSession").mockResolvedValue();
+    setActiveWorkspaceSession();
+    render(<App />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PET_GREETING_DELAY_MS + 50);
+    });
+    const greetingBubble = screen.getByTestId("desk-pet-bubble");
+    expect(greetingBubble.getAttribute("data-source")).toBe("greeting");
+
+    const pet = screen.getByTestId("desk-pet");
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_300);
+        fireEvent.pointerDown(pet, { pointerId: i + 1, button: 0, clientX: 500, clientY: 500 });
+        fireEvent.pointerUp(pet, { pointerId: i + 1, button: 0, clientX: 500, clientY: 500 });
+      });
+    }
+
+    const pokeBubble = screen.getByTestId("desk-pet-bubble");
+    expect(pokeBubble.getAttribute("data-tone")).toBe("fun");
+    const pokeTexts = SPEECH_POOLS.clickPoke.map((key) => t("zh-CN", key));
+    expect(pokeTexts).toContain(pokeBubble.textContent);
   });
 });

@@ -3,6 +3,8 @@ import {
   PET_CLICK_DEBOUNCE_MS,
   PET_FUN_COOLDOWN_MS,
   PET_IDLE_GUIDE_INTERVAL_MS,
+  PET_RAPID_CLICK_THRESHOLD,
+  SPEECH_POOLS,
   type PetWorkspaceContext,
   createPetSpeechMemory,
   onPetClicked,
@@ -14,6 +16,7 @@ import {
   onPetThinkingStarted,
   onPetThinkingStillWaiting,
   onPetThrown,
+  onPetWorkspaceGreeting,
   pruneExpiredSpeech,
 } from "../pet/petSpeechRules";
 
@@ -100,19 +103,21 @@ describe("petSpeechRules", () => {
     expect(mem.active?.textKey).toBe("petSpeech.guideSaveDraft");
     expect(mem.active?.tone).toBe("guide");
 
-    // Rotates free-state suggestions without immediate repetition
+    // Rotates free-state suggestions across every capability without immediate repetition
     const freeCtx = makeCtx({ stageCount: 2, hasPlayAttemptsOnSelected: false });
     const seenKeys: string[] = [];
-    for (let i = 1; i <= 5; i += 1) {
+    for (let i = 1; i <= 15; i += 1) {
       const t = i * 40_000;
       mem = onPetIdleGuideTick(mem, freeCtx, t, t - PET_IDLE_GUIDE_INTERVAL_MS, -Infinity);
       seenKeys.push(mem.active!.textKey);
     }
-    expect(seenKeys[0]).not.toBe(seenKeys[1]);
+    expect(new Set(seenKeys).size).toBe(15);
     expect(seenKeys).toContain("petSpeech.guideChatOrProposal");
     expect(seenKeys).toContain("petSpeech.guideManualEdit");
     expect(seenKeys).toContain("petSpeech.guidePlaytest");
+    expect(seenKeys).toContain("petSpeech.guideHistory");
     expect(seenKeys).toContain("petSpeech.guideFinalize");
+    expect(seenKeys).toContain("petSpeech.guideChill");
   });
 
   it("announces Layer 3 deadline milestones once per tier per session deadline", () => {
@@ -181,5 +186,53 @@ describe("petSpeechRules", () => {
     mem = pruneExpiredSpeech(mem, 60_000);
     mem = onPetThrown(mem, 400, 60_000);
     expect(mem.active).toBeNull();
+  });
+
+  it("rotates through every phrase in a pool before repeating any line", () => {
+    let mem = createPetSpeechMemory();
+    const firstCycleKeys: string[] = [];
+    for (let i = 0; i < SPEECH_POOLS.thinkChat.length; i += 1) {
+      mem = onPetThinkingStarted(mem, makeCtx({ thinkingKind: "chat" }), (i + 1) * 5_000);
+      firstCycleKeys.push(mem.active!.textKey);
+    }
+    expect(new Set(firstCycleKeys).size).toBe(SPEECH_POOLS.thinkChat.length);
+
+    mem = onPetThinkingStarted(mem, makeCtx({ thinkingKind: "chat" }), 30_000);
+    expect(mem.active!.textKey).not.toBe(firstCycleKeys[firstCycleKeys.length - 1]);
+  });
+
+  it("triggers rapid-click poke easter egg on 3rd quick click and one-time workspace greeting", () => {
+    let mem = createPetSpeechMemory();
+    const idleCtx = makeCtx();
+
+    // Workspace greeting fires once when idle, skips if already thinking or greeted
+    const skippedWhileThinking = onPetWorkspaceGreeting(
+      mem,
+      makeCtx({ thinkingKind: "assessment" }),
+      "sess_1",
+      600,
+    );
+    expect(skippedWhileThinking.active).toBeNull();
+
+    mem = onPetWorkspaceGreeting(mem, idleCtx, "sess_1", 600);
+    expect(mem.active?.source).toBe("greeting");
+    expect(SPEECH_POOLS.greeting).toContain(mem.active?.textKey);
+
+    const greetedAgain = onPetWorkspaceGreeting(mem, idleCtx, "sess_1", 20_000);
+    expect(greetedAgain.active?.id).toBe(mem.active?.id);
+
+    // 3 quick clicks (>= 1.2s apart, within 20s) trigger poke easter egg on the 3rd
+    mem = onPetClicked(mem, idleCtx, 25_000);
+    expect(mem.active?.tone).toBe("guide");
+    mem = onPetClicked(mem, idleCtx, 26_500);
+    expect(mem.active?.tone).toBe("guide");
+    mem = onPetClicked(mem, idleCtx, 28_000);
+    expect(mem.active?.tone).toBe("fun");
+    expect(SPEECH_POOLS.clickPoke).toContain(mem.active?.textKey);
+    expect(PET_RAPID_CLICK_THRESHOLD).toBe(3);
+
+    // 4th click resumes contextual guide
+    mem = onPetClicked(mem, idleCtx, 29_500);
+    expect(mem.active?.tone).toBe("guide");
   });
 });

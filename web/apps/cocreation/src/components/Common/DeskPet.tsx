@@ -31,6 +31,7 @@ import {
   triggerPetReplySuccess,
 } from "../../pet/petEngine";
 import {
+  PET_GREETING_DELAY_MS,
   PET_IDLE_GUIDE_INTERVAL_MS,
   PET_THINKING_SLOW_MS,
   type PetSpeechBubble,
@@ -46,6 +47,7 @@ import {
   onPetThinkingStarted,
   onPetThinkingStillWaiting,
   onPetThrown,
+  onPetWorkspaceGreeting,
   pruneExpiredSpeech,
 } from "../../pet/petSpeechRules";
 import { composerText } from "../../store/chatStore";
@@ -55,7 +57,7 @@ import {
   petVisible,
   petWorkspaceContext,
 } from "../../store/petStore";
-import { language, unityPlayActive } from "../../store/sessionStore";
+import { language, sessionId, unityPlayActive } from "../../store/sessionStore";
 
 interface PetRenderSnapshot {
   pose: PetPose;
@@ -135,6 +137,7 @@ export function DeskPet(): JSX.Element {
   const reaction = petReaction.value;
   const unityPlaying = unityPlayActive.value;
   const lang = language.value;
+  const sid = sessionId.value;
   const speechCtx = petWorkspaceContext.value;
   const draftText = composerText.value;
 
@@ -152,6 +155,7 @@ export function DeskPet(): JSX.Element {
   const timerIdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bubbleExpiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slowThinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const greetingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const lastFrameMsRef = useRef<number>(0);
   const lastStationaryMsRef = useRef<number>(0);
@@ -336,6 +340,10 @@ export function DeskPet(): JSX.Element {
         clearTimeout(slowThinkTimerRef.current);
         slowThinkTimerRef.current = null;
       }
+      if (greetingTimerRef.current !== null) {
+        clearTimeout(greetingTimerRef.current);
+        greetingTimerRef.current = null;
+      }
     };
   }, [cancelTimers, syncLoop]);
 
@@ -436,6 +444,10 @@ export function DeskPet(): JSX.Element {
     const now = nowMs();
     lastActivityMsRef.current = now;
     if (prevKind === "none") {
+      if (greetingTimerRef.current !== null) {
+        clearTimeout(greetingTimerRef.current);
+        greetingTimerRef.current = null;
+      }
       applySpeechMemory(onPetThinkingStarted(speechMemRef.current, speechCtx, now));
       if (slowThinkTimerRef.current !== null) {
         clearTimeout(slowThinkTimerRef.current);
@@ -467,6 +479,27 @@ export function DeskPet(): JSX.Element {
       applySpeechMemory(onPetDeadlineTier(speechMemRef.current, speechCtx, nowMs()));
     }
   }, [speechCtx.deadlineState, speechCtx.deadlineSessionKey, speechCtx, applySpeechMemory]);
+
+  // First-entry workspace greeting once per session if still idle
+  useEffect(() => {
+    if (greetingTimerRef.current !== null) {
+      clearTimeout(greetingTimerRef.current);
+      greetingTimerRef.current = null;
+    }
+    if (!sid) return;
+    greetingTimerRef.current = globalThis.setTimeout(() => {
+      greetingTimerRef.current = null;
+      applySpeechMemory(
+        onPetWorkspaceGreeting(speechMemRef.current, speechCtxRef.current, sid, nowMs()),
+      );
+    }, PET_GREETING_DELAY_MS);
+    return () => {
+      if (greetingTimerRef.current !== null) {
+        clearTimeout(greetingTimerRef.current);
+        greetingTimerRef.current = null;
+      }
+    };
+  }, [sid, applySpeechMemory]);
 
   // Semantic success / failure outcome reactions (jump/sweat + Layer 1 speech)
   useEffect(() => {
@@ -505,6 +538,10 @@ export function DeskPet(): JSX.Element {
     event.preventDefault();
     const now = nowMs();
     lastActivityMsRef.current = now;
+    if (greetingTimerRef.current !== null) {
+      clearTimeout(greetingTimerRef.current);
+      greetingTimerRef.current = null;
+    }
     gestureRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
