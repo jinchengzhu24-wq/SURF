@@ -137,6 +137,8 @@ WALK_VERB_RE = re.compile(
     r"get(?:s|ting)?|detour(?:s|ed|ing)?)\b)",
     re.IGNORECASE,
 )
+# "from B2 …" / "从 B2 …": the anchor that follows is where the player sets off.
+DEPARTURE_BEFORE_ANCHOR_RE = re.compile(r"(?:从|自|由|\bfrom)\s*$", re.IGNORECASE)
 PUSH_VERB_RE = re.compile(
     r"(?:推|送|挪|搬|移|运到|带到|"
     r"\b(?:push(?:es|ed|ing)?|shov(?:e|es|ed|ing)|slid(?:e|es|ing)?|mov(?:e|es|ed|ing)|"

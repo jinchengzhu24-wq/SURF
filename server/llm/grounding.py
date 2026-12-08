@@ -586,6 +586,9 @@ class _AnchorPair:
     tail: str
     start_pt: tuple[int, int]
     end_pt: tuple[int, int]
+    # The anchor right before the pair names the same cell ("B2 must travel from (7,6)"):
+    # the start is the subject of the sentence, not a place someone else leaves from.
+    start_restated: bool = False
 
 
 def _anchor_groups(clause: str, facts: StageMapFacts) -> list[tuple[int, int, tuple[int, int]]]:
@@ -627,6 +630,7 @@ def _anchor_pairs(visible: str, facts: StageMapFacts) -> list[_AnchorPair]:
                         tail=gp.LINK_CONTEXT_BREAK_RE.split(clause[right[1] : tail_to])[0],
                         start_pt=left[2],
                         end_pt=right[2],
+                        start_restated=idx > 0 and groups[idx - 1][2] == left[2],
                     )
                 )
     return pairs
@@ -637,19 +641,39 @@ def _resolve_link_kind(
 ) -> tuple[str, list[tuple[int, int]] | None]:
     """Decide what a link shows on the map: (kind, route cells or None).
 
-    - `push`: the wording pushes a box and the box really can be pushed there now.
-    - `walk`: the wording walks and the cells are connected on foot.
-    - `locate`: everything else, including wording that says the way is blocked and any
-      route that does not exist. It only marks the two cells and never claims a route.
+    - `push`: the link starts on a box, the wording moves it and the box really can be
+      pushed there now. A box never walks: "B1 needs to reach T1" is a push, so a link
+      whose subject is a box is a push route or, failing that, only marks the two cells.
+    - `walk`: the wording walks and the cells are connected on foot. This includes
+      walking away from a box ("walk from B2 to T2", "从 B2 走到 T2"): the box is only
+      where the player sets off, and nothing in the wording pushes it.
+    - `locate`: everything else, including wording that says the way is blocked, any
+      route that does not exist, and a pair whose two anchors sit on different sides of
+      a comma. Such a pair often joins two unrelated places ("… to T1 to loop around its
+      northern edge, and reaching T2 …"), so it keeps its link but never draws an arrow.
+      It only marks the two cells and never claims a route.
     """
+    # The comma inside a restated coordinate ("B2 … from (8,5) east to T2") is not a break.
+    if gp.LINK_CONTEXT_BREAK_RE.search(gp.PROTECT_COORD_COMMA_RE.sub("", pair.between)):
+        return LINK_KIND_LOCATE, None
     if gp.ROUTE_BLOCKED_RE.search(f"{pair.lead}{pair.between}{pair.tail}"):
         return LINK_KIND_LOCATE, None
     action = f"{pair.lead}{pair.between}"
     start_tile = facts.grid.tile_at(pair.start_pt[1] - 1, pair.start_pt[0] - 1)
-    if start_tile == TILE_BOX and gp.PUSH_VERB_RE.search(action):
-        route = find_push_route(facts.grid, pair.start_pt, pair.end_pt)
-        return (LINK_KIND_PUSH, route) if route else (LINK_KIND_LOCATE, None)
-    if gp.WALK_VERB_RE.search(action):
+    pushes, walks = gp.PUSH_VERB_RE.search(action), gp.WALK_VERB_RE.search(action)
+    if start_tile == TILE_BOX:
+        leaves_from_box = (
+            walks
+            and not pushes
+            and not pair.start_restated
+            and gp.DEPARTURE_BEFORE_ANCHOR_RE.search(pair.lead)
+        )
+        if not leaves_from_box:
+            if not (pushes or walks):
+                return LINK_KIND_LOCATE, None
+            route = find_push_route(facts.grid, pair.start_pt, pair.end_pt)
+            return (LINK_KIND_PUSH, route) if route else (LINK_KIND_LOCATE, None)
+    if walks:
         route = find_walk_route(facts.grid, pair.start_pt, pair.end_pt)
         return (LINK_KIND_WALK, route) if route else (LINK_KIND_LOCATE, None)
     return LINK_KIND_LOCATE, None
@@ -734,8 +758,9 @@ def project_coordinate_links(
     Links are decided once, on the original text. A translation keeps map labels (P, B1,
     T1) and coordinates unchanged, so each source link is re-anchored on the pair of the
     same two anchors in the translated body and keeps every other field of the source
-    link. A link whose pair cannot be found is left out; nothing here can fail a
-    translation.
+    link. Among several such pairs the one that reads like the source link wins: same
+    direction and a movement connector first, then same direction, then either order.
+    A link whose pair cannot be found is left out; nothing here can fail a translation.
     """
     visible = str(body or "")
     links = [link for link in (source_links or ()) if isinstance(link, Mapping)]
@@ -743,22 +768,35 @@ def project_coordinate_links(
         return []
     facts = build_stage_facts(grid_or_rows, entity_bindings)
     pairs = _anchor_pairs(visible, facts)
+    moving = [
+        bool(gp.MOVEMENT_RE.search(pair.between)) and not gp.STATIC_BETWEEN_RE.search(pair.between)
+        for pair in pairs
+    ]
     used: set[int] = set()
     occupied: list[tuple[int, int]] = []
     projected: list[dict[str, Any]] = []
     for link in links:
-        ends = {_link_point(link.get("from")), _link_point(link.get("to"))}
-        if None in ends or len(ends) != 2:
+        start, end = _link_point(link.get("from")), _link_point(link.get("to"))
+        if start is None or end is None or start == end:
             continue
-        for idx, pair in enumerate(pairs):
-            if idx in used or {pair.start_pt, pair.end_pt} != ends:
-                continue
-            span = _find_free_span(visible, pair.text, occupied)
+
+        def rank(idx: int, start=start, end=end) -> int | None:
+            pair = pairs[idx]
+            if (pair.start_pt, pair.end_pt) == (start, end):
+                return 0 if moving[idx] else 1
+            return 2 if (pair.start_pt, pair.end_pt) == (end, start) else None
+
+        candidates = sorted(
+            (idx for idx in range(len(pairs)) if idx not in used and rank(idx) is not None),
+            key=lambda idx: (rank(idx), idx),
+        )
+        for idx in candidates:
+            span = _find_free_span(visible, pairs[idx].text, occupied)
             if span is None:
                 continue
             used.add(idx)
             occupied.append(span)
-            projected.append({**dict(link), "text": pair.text})
+            projected.append({**dict(link), "text": pairs[idx].text})
             break
     return projected
 

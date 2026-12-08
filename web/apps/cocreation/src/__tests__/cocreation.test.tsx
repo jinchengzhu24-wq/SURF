@@ -549,6 +549,22 @@ describe("Coordinate route BFS & Chat components", () => {
     // A push route needs its box on the first cell and no other box in the way.
     expect(resolveCoordinateLink(withTile(3, 6, "."), PUSH_LINK)).toBeNull();
     expect(resolveCoordinateLink(withTile(3, 8, "s"), PUSH_LINK)).toBeNull();
+    // A push route may pass its own start cell again (pushed away, then back through):
+    // the box standing there is the box being pushed, not one in the way.
+    const backAndForth: CoordinateLink = {
+      ...PUSH_LINK,
+      path: [
+        [3, 6],
+        [3, 5],
+        [3, 6],
+        [3, 7],
+        [3, 8],
+        [3, 9],
+        [3, 10],
+      ],
+    };
+    expect(resolveCoordinateLink(SAMPLE_ROWS, backAndForth)?.path).toHaveLength(7);
+    expect(resolveCoordinateLink(withTile(3, 6, "."), backAndForth)).toBeNull();
     // Marking two places never depends on the draft.
     expect(resolveCoordinateLink(withTile(3, 4, "#"), LOCATE_LINK)).not.toBeNull();
 

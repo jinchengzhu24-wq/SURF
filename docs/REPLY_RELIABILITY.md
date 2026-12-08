@@ -10,8 +10,8 @@
 - `server/llm/grounding.py` 使用模块级预编译正则对照 `Grid` 快照核验实体、坐标和可达性，不破坏正常正文，不把错误地图句或未验证结论写入回复、记忆、卡片或提案。
 - **地图链接由服务端生成**（2026-12-08）：模型不再输出 `coordinateLinks`。`grounding.py` 的 `extract_coordinate_links` 从已通过校验的正文里找出“两个位置加一个移动类动词”的短语（位置可以是 `P`、`B1`、`T1` 这类地图标签或 `(row, col)` 坐标），每条链接只覆盖这段短语，并带 `kind` 与 `path`：
   - `walk`（走路）：动词是走、绕、前往一类，且玩家在当前地图上确实走得到，`path` 为最短步行路线。
-  - `push`（推箱子）：起点是箱子、动词是推、送、挪一类，且 `find_push_route` 能算出把这一个箱子推到终点的路线（其余箱子视为墙，按最少推动次数求解，上限 20000 个状态、0.5 秒），`path` 为箱子经过的格子。这条路线保证当前地图上推得动，不保证与正文描述的每一步相同。
-  - `locate`（标位置）：其余情况一律降级为只标出两个位置，包括静态描述、带否定或阻挡措辞的句子（挡住、无法、推不到、cannot、blocked 等，见 `_grounding_patterns.py` 的 `ROUTE_BLOCKED_RE`）以及算不出路线的情况。降级不丢链接。
+  - `push`（推箱子）：起点是箱子、句中有任一移动类动词（推、送、挪，也包括“到达”“reach”“travel”这类走路动词，因为箱子只能被推），且 `find_push_route` 能算出把这一个箱子推到终点的路线（其余箱子视为墙，按最少推动次数求解，上限 20000 个状态、0.5 秒），`path` 为箱子经过的格子。这条路线保证当前地图上推得动，不保证与正文描述的每一步相同。箱子作主语的链接不会画成走路路线：推不到就降级为标位置；只有“从 B2 走到 T2”“walk from B2 to T2”这种箱子前有“从 / from”、句中没有推类动词、且前面没有再点名同一个箱子的写法，才按玩家走路处理。路线可以再次经过起点格（先把箱子推开、玩家绕到另一侧、再推回来），前端照常绘制。
+  - `locate`（标位置）：其余情况一律降级为只标出两个位置，包括静态描述、带否定或阻挡措辞的句子（挡住、无法、推不到、cannot、blocked 等，见 `_grounding_patterns.py` 的 `ROUTE_BLOCKED_RE`）算不出路线的情况，以及两个位置分处逗号、分号、冒号、顿号两侧的情况（这类配对经常把两个不相干的位置连在一起；坐标内部的逗号不算）。降级不丢链接。
   - 链接不参与模型输出校验，不会触发重试，也不会让回复失败：`safe_extract_coordinate_links` 捕获任何异常，记日志后按无链接交付正文，并在审计里记 `error: true`。模型旧习惯输出的 `coordinateLinks` / `coordinateLinkTexts` 键由 schema 静默丢弃（`_ChatReplyBase`、`_TranslatedItemBase`），不算 schema 违规。
   - 提示词只保留一条写法建议：描述路线或推动时写出两端的标签或坐标，并用明确的动词连接。
   - 读模型（`read_model/projections.py` 的 `sanitize_turn_guidance`）每次读取会话时按当前规则从正文重新生成链接并带进程内缓存，因此旧消息自动按新规则显示，数据库里已存的 `coordinateLinks` 不再使用也不被改写。
@@ -77,7 +77,7 @@
 ## 局部修复、翻译与必要状态恢复
 
 - **结构化重试**：`call_structured` 仅针对 `LLMValidationError` / `UpstreamLLMError` 在剩余截止时间内重试；限流（429）、5xx 与连接错误在下一次尝试前等待：上游给了 `Retry-After` 就按它等（最多 8 秒），否则按 1/2/4 秒递增并加最多 25% 的抖动（由请求 ID 推出，测试可复现）；等完剩余预算不足 5 秒则不再重试，直接报原错误；超时与格式校验失败不等待；超时后剩余预算少于刚超时那次尝试的时限时不再重试（例如路由 15 秒超时后 20 秒预算只剩约 5 秒，直接改走普通聊天）。429 且上游错误类型为额度用完（`exceeded_current_quota_error` / `insufficient_quota`）时记为不可重试的 `UPSTREAM_QUOTA_EXHAUSTED`。**上游过载快速失败**：每个生产传输层带一个 `UpstreamHealth`（`transport.upstream_health`，DeepSeek 与 Kimi 各自独立），60 秒内有来自 2 个不同请求 ID 的限流、超时或 5xx 且其间没有成功响应时进入快速失败（同一请求自己的多次失败只算一个）：每次尝试上限 30 秒（`DEGRADED_ATTEMPT_TIMEOUT_SECONDS`），上游失败不在本次调用内重试（格式校验的修复重试照常），由浏览器按自己的节奏重发；快速失败中在 30 秒封顶处发生的超时不算新的过载（避免上游只是变慢到 30 多秒时自己卡在快速失败里），因此任何一次上游正常响应或 60 秒内不再出现新的过载即恢复正常预算。进入快速失败时 `server.log` 记一行 `Upstream LLM overload detected …`。开场点评的重试次数与快照兜底不变，但过载期间会因每次尝试封顶、不重试而更快落到快照兜底。有效语义拒绝保持拒绝，内部编程错误直接暴露不吞没。上游理解、要求或操作变化后按依赖重新校验权限、快照、求解与冻结差异。
-- **翻译独立预算**：`TranslationPipeline` 为翻译生成与翻译复核分别分配独立尝试预算（彻底消除旧版共用预算导致的尝试死锁），按 Turn 逐条保存成功项；复核失败保留原文，A/B 题组以整组为单位保持 ID/顺序一致或整组回退。翻译任务不再携带或校验地图链接（已删除 `TRANSLATION_LINKS_COUNT`、`TRANSLATION_LINK_NOT_SUBSTRING`、`TRANSLATION_LINK_UNGROUNDED` 三个失败码）：译文的链接由 `project_coordinate_links` 按原文链接的地图标签和坐标在译文里重新定位，种类与路线沿用原文，定位不到的那一条不显示。
+- **翻译独立预算**：`TranslationPipeline` 为翻译生成与翻译复核分别分配独立尝试预算（彻底消除旧版共用预算导致的尝试死锁），按 Turn 逐条保存成功项；复核失败保留原文，A/B 题组以整组为单位保持 ID/顺序一致或整组回退。翻译任务不再携带或校验地图链接（已删除 `TRANSLATION_LINKS_COUNT`、`TRANSLATION_LINK_NOT_SUBSTRING`、`TRANSLATION_LINK_UNGROUNDED` 三个失败码）：译文的链接由 `project_coordinate_links` 按原文链接的地图标签和坐标在译文里重新定位，种类与路线沿用原文，定位不到的那一条不显示；译文里有多处同时提到这两个位置时，优先取方向相同且带移动类连接词的那一处，其次方向相同，最后才取顺序相反的。
 - **必要状态恢复表**：人工编辑分歧讨论的必要状态技术故障仍有可靠正文时，在同一事务内写入正文与恢复任务到独立索引表 `component_recovery_tasks`（取代旧版写入并扫描 `audit_events` 的方式）。界面在当前 Stage 可见且无并发写操作时可触发 `POST /api/sessions/{session_id}/component-recoveries/{recovery_id}/retry`：总预算 10 秒、模型上限 8 秒、浏览器 12 秒，两次终身尝试，短事务领取租约 15 秒，提交时执行 CAS 校验。`GET` 端点绝不触发模型。
 
 ## 审计与离线验证

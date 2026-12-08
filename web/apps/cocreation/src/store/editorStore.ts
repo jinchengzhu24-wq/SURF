@@ -160,10 +160,16 @@ function isRouteOpen(
   kind: CoordinateLinkKind,
   path: readonly CoordinatePoint[],
 ): boolean {
+  const start = path[0];
   return path.every((point, index) => {
     const tile = rows[point.row - 1][point.column - 1];
     if (tile === " " || tile === "#" || tile === "@") return false;
-    if (kind === "push") return index === 0 ? tile === "s" : tile !== "s";
+    if (kind === "push") {
+      // A push route may pass its own start cell again: the box is pushed away first so
+      // the player can get behind it, then pushed back through where it stood.
+      const isStart = point.row === start.row && point.column === start.column;
+      return isStart ? tile === "s" : tile !== "s";
+    }
     return tile !== "s" || index === 0 || index === path.length - 1;
   });
 }

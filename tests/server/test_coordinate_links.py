@@ -182,6 +182,29 @@ def test_push_route_is_the_real_box_route_not_a_walking_shortcut() -> None:
     assert find_push_route(ROWS, (3, 6), (1, 1)) is None
 
 
+def test_push_route_may_pass_the_start_cell_again() -> None:
+    # Mock browser check 2026-12-08: the player cannot get behind B1 until it has been
+    # pushed away from the doorway, so the real route goes left first and comes back
+    # through the start cell. The workbench must draw this route, not hide the link.
+    rows = [
+        "  ########  ",
+        " ##......## ",
+        " #...###@@# ",
+        "##....#.@@##",
+        "#.......s.t#",
+        "#.@@@###.t.#",
+        "##@@@.#...##",
+        " #@@@.ps..# ",
+        " ##......## ",
+        "  ########  ",
+    ]
+    route = find_push_route(parse_grid(rows), (5, 9), (5, 11))
+    assert route is not None
+    assert route[0] == (5, 9) and route[-1] == (5, 11)
+    assert route.count((5, 9)) == 2
+    assert route == [(5, c) for c in (9, 8, 7, 6, 5, 6, 7, 8, 9, 10, 11)]
+
+
 def test_static_and_blocked_wording_only_marks_the_two_places() -> None:
     for body in (
         "B1 到 T1 的距离比较远。",
@@ -199,10 +222,47 @@ def test_static_and_blocked_wording_only_marks_the_two_places() -> None:
         links = extract_coordinate_links(body, ROWS)
         assert [link["kind"] for link in links] == ["locate"], body
         assert "path" not in links[0], body
+    # Live sample 2026-12-08: two anchors on different sides of a comma are often
+    # unrelated places, so the pair keeps its link but never draws an arrow.
+    for body in (
+        "Head past T1 to loop around its northern edge, and reaching T2 takes a while.",
+        "P 多次绕到其另一侧调整推力方向，先解决 B1。",
+        "Push B2 east first to create space, then maneuver it toward T2.",
+    ):
+        links = extract_coordinate_links(body, ROWS)
+        assert [link["kind"] for link in links] == ["locate"], body
+        assert "path" not in links[0], body
+    assert _kinds("Push B2 east toward T2.") == [("push", "B2 east toward T2")]
     # A route that does not exist is downgraded, not dropped: the link count stays.
     sealed = [row.replace("#....@.@...#", "#....@@@...#") for row in ROWS]
     assert _kinds("Push B1 to T1.", sealed) == [("locate", "B1 to T1")]
     assert _kinds("Walk from P to T1.", sealed) == [("locate", "P to T1")]
+
+
+def test_a_link_that_starts_on_a_box_is_never_a_walking_route() -> None:
+    # Live sample 2026-12-08: "B1 needs to reach T1" was drawn as a blue walking route
+    # starting on the box. A box only moves by being pushed, whatever verb the prose uses.
+    for body in ("B2 needs to reach T2.", "B2 must travel to T2.", "B2 需要到达 T2。"):
+        (link,) = extract_coordinate_links(body, ROWS)
+        assert link["kind"] == "push", body
+        assert [tuple(cell) for cell in link["path"]] == [(8, col) for col in range(5, 11)], body
+    # No push route: mark the two places, never fall back to a walking route.
+    sealed = [row.replace("#....@.@...#", "#....@@@...#") for row in ROWS]
+    assert _kinds("B1 needs to reach T1.", sealed) == [("locate", "B1 needs to reach T1")]
+    # The player still walks to a box, and away from one: "from B2" names where the
+    # player sets off, and nothing in the wording pushes the box.
+    assert _kinds("P needs to reach B2.")[0][0] == "walk"
+    for body in ("你可以从 B2 走到 T2 看看这段路。", "Walk from B2 over to T2."):
+        (link,) = extract_coordinate_links(body, ROWS)
+        assert link["kind"] == "walk", body
+    # "from" after the box as subject, or together with a pushing verb, is still a push.
+    for body in (
+        "B2 must travel from (8,5) east to T2.",
+        "把 B2 从 (8,5) 推到 T2。",
+        "从 B2 推到 T2。",
+    ):
+        (link,) = extract_coordinate_links(body, ROWS)
+        assert link["kind"] == "push", body
 
 
 def test_link_count_matches_the_previous_rules_on_the_probe_sentences() -> None:
@@ -352,6 +412,14 @@ def test_translation_inherits_source_links_by_map_label() -> None:
     assert [link["kind"] for link in projected] == ["walk", "push"]
     assert [link["path"] for link in projected] == [link["path"] for link in source]
     assert [link["kind"] for link in extract_coordinate_links(translated, ROWS)] == ["locate"]
+
+    # Live sample 2026-12-08: an earlier sentence that merely names both places must not
+    # take the link from the sentence that describes the move.
+    (push,) = extract_coordinate_links("把 B2 推到 T2。", ROWS)
+    wordy = "B2 and its goal T2 share a row. Later, B2 is pushed to T2."
+    (kept,) = project_coordinate_links(wordy, ROWS, [push])
+    assert kept["text"] == "B2 is pushed to T2"
+    assert kept["kind"] == "push" and kept["path"] == push["path"]
 
     # A link whose anchors are missing in the translation is dropped; nothing raises.
     partial = project_coordinate_links("Walk from P to B2 first.", ROWS, source)
