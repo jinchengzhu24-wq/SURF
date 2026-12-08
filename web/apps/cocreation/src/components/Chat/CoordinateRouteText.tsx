@@ -1,12 +1,13 @@
 import type { ComponentChildren, JSX } from "preact";
-import { t } from "../../i18n";
+import { t, type TranslationKey } from "../../i18n";
 import {
+  activeCoordinateLink,
   draftRows,
-  findCoordinateRoute,
+  resolveCoordinateLink,
   toggleCoordinateLink,
 } from "../../store/editorStore";
-import { language } from "../../store/sessionStore";
-import type { CoordinateLink } from "../../types";
+import { language, selectedVersionId } from "../../store/sessionStore";
+import type { CoordinateLink, CoordinateLinkKind } from "../../types";
 import { tooltipHandlers } from "../Common/Tooltip";
 
 export interface CoordinateRouteTextProps {
@@ -15,8 +16,15 @@ export interface CoordinateRouteTextProps {
   links?: CoordinateLink[];
 }
 
+const ARIA_LABEL_KEYS: Record<CoordinateLinkKind, TranslationKey> = {
+  walk: "routeAriaLabel",
+  push: "pushRouteAriaLabel",
+  locate: "locateAriaLabel",
+};
+
 interface MatchCandidate {
   link: CoordinateLink;
+  kind: CoordinateLinkKind;
   linkIndex: number;
   start: number;
   end: number;
@@ -30,6 +38,8 @@ export function CoordinateRouteText({
 }: CoordinateRouteTextProps): JSX.Element {
   const lang = language.value;
   const rows = draftRows.value;
+  const active = activeCoordinateLink.value;
+  const versionId = selectedVersionId.value;
   const text = String(body || "");
 
   const candidates: MatchCandidate[] = [];
@@ -38,7 +48,9 @@ export function CoordinateRouteText({
   (Array.isArray(links) ? links : []).forEach((link, linkIndex) => {
     const linkText = String(link?.text || "").trim();
     if (!linkText) return;
-    if (!findCoordinateRoute(rows, link.from, link.to)) return;
+    // A route the current draft blocks is shown as plain text, not as a broken link.
+    const resolved = resolveCoordinateLink(rows, link);
+    if (!resolved) return;
 
     let start = text.indexOf(linkText);
     while (
@@ -51,7 +63,7 @@ export function CoordinateRouteText({
 
     const end = start + linkText.length;
     occupied.push({ start, end });
-    candidates.push({ link, linkIndex, start, end, text: linkText });
+    candidates.push({ link, kind: resolved.kind, linkIndex, start, end, text: linkText });
   });
 
   if (candidates.length === 0) {
@@ -66,26 +78,34 @@ export function CoordinateRouteText({
     if (candidate.start > cursor) {
       nodes.push(text.slice(cursor, candidate.start));
     }
-    const ariaLabel = t(lang, "routeAriaLabel", {
+    const ariaLabel = t(lang, ARIA_LABEL_KEYS[candidate.kind], {
       fromRow: candidate.link.from.row,
       fromColumn: candidate.link.from.column,
       toRow: candidate.link.to.row,
       toColumn: candidate.link.to.column,
     });
+    const isActive = Boolean(
+      active &&
+        active.versionId === versionId &&
+        active.turnId === turnId &&
+        active.linkIndex === candidate.linkIndex,
+    );
     nodes.push(
       <span
         key={`${turnId}:${candidate.linkIndex}:${candidate.start}`}
-        class="coordinate-link"
+        class={`coordinate-link kind-${candidate.kind}${isActive ? " active" : ""}`}
+        data-link-kind={candidate.kind}
         role="button"
         tabIndex={0}
         aria-label={ariaLabel}
+        aria-pressed={isActive}
         onClick={() => toggleCoordinateLink(turnId, candidate.linkIndex, candidate.link)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
           toggleCoordinateLink(turnId, candidate.linkIndex, candidate.link);
         }}
-        {...tooltipHandlers({ kind: "route" })}
+        {...tooltipHandlers({ kind: "route", linkKind: candidate.kind })}
       >
         {candidate.text}
       </span>,

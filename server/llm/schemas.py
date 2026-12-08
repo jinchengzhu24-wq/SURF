@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
@@ -85,16 +86,33 @@ class GridCoordinate(StrictSchema):
     column: int = Field(ge=1, le=12)
 
 
-class CoordinateLinkPayload(StrictSchema):
-    """Visual route highlight connecting two grounded map coordinates.
+class _DropsRetiredFields(StrictSchema):
+    """Strict schema that silently drops fields the model is no longer asked for.
 
-    Optional card flaws (e.g. from == to or >220 chars) are dropped safely by
-    grounding.py so a verified assistantMessage is never discarded.
+    Map links are derived by the server from the validated prose (see
+    `server.llm.grounding.extract_coordinate_links`), so `coordinateLinks` and
+    `coordinateLinkTexts` left the prompts and the schemas. A model that still emits one
+    out of habit must not cost a retry: the key is removed before strict validation.
     """
 
-    text: str = Field(min_length=1, max_length=240)
-    from_coord: GridCoordinate = Field(alias="from")
-    to_coord: GridCoordinate = Field(alias="to")
+    _retired_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_fields(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and not cls._retired_fields.isdisjoint(data):
+            return {key: value for key, value in data.items() if key not in cls._retired_fields}
+        return data
+
+
+class _ChatReplyBase(_DropsRetiredFields):
+    _retired_fields: ClassVar[frozenset[str]] = frozenset({"coordinateLinks", "coordinate_links"})
+
+
+class _TranslatedItemBase(_DropsRetiredFields):
+    _retired_fields: ClassVar[frozenset[str]] = frozenset(
+        {"coordinateLinkTexts", "coordinate_link_texts"}
+    )
 
 
 class UICuePayload(StrictSchema):
@@ -216,13 +234,10 @@ class DesignContextPatchPayload(StrictSchema):
     )
 
 
-class StageOpeningPayload(StrictSchema):
+class StageOpeningPayload(_ChatReplyBase):
     """Focused structured schema for Stage opening observations."""
 
     assistant_message: str = Field(alias="assistantMessage", min_length=1, max_length=8000)
-    coordinate_links: list[CoordinateLinkPayload] = Field(
-        default_factory=list, alias="coordinateLinks", max_length=12
-    )
     assessment: StageAssessmentPayload
 
     @model_validator(mode="after")
@@ -232,7 +247,7 @@ class StageOpeningPayload(StrictSchema):
         return self
 
 
-class OrdinaryChatReplyPayload(StrictSchema):
+class OrdinaryChatReplyPayload(_ChatReplyBase):
     """Focused structured schema for ordinary co-creation chat without active disagreement."""
 
     assistant_message: str = Field(alias="assistantMessage", min_length=1, max_length=8000)
@@ -242,9 +257,6 @@ class OrdinaryChatReplyPayload(StrictSchema):
         default=None, alias="intentConfidence"
     )
     ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
-    coordinate_links: list[CoordinateLinkPayload] = Field(
-        default_factory=list, alias="coordinateLinks", max_length=12
-    )
     design_context_patch: DesignContextPatchPayload | None = Field(
         default=None, alias="designContextPatch"
     )
@@ -264,7 +276,7 @@ class OrdinaryChatWithDisagreementPayload(OrdinaryChatReplyPayload):
     follow_up_question: str | None = Field(default=None, alias="followUpQuestion", max_length=320)
 
 
-class ChatReplyPayload(StrictSchema):
+class ChatReplyPayload(_ChatReplyBase):
     """Backward-compatible native structured chat response envelope."""
 
     assistant_message: str = Field(alias="assistantMessage", min_length=1, max_length=8000)
@@ -277,9 +289,6 @@ class ChatReplyPayload(StrictSchema):
     revision_offer: RevisionOfferPayload | None = Field(default=None, alias="revisionOffer")
     disagreement: DisagreementCardPayload | None = None
     ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
-    coordinate_links: list[CoordinateLinkPayload] = Field(
-        default_factory=list, alias="coordinateLinks", max_length=12
-    )
     assessment: StageAssessmentPayload | None = None
     design_context_patch: DesignContextPatchPayload | None = Field(
         default=None, alias="designContextPatch"
@@ -451,7 +460,7 @@ class TranslatedDisagreementTextPayload(StrictSchema):
     next_question: str | None = Field(default=None, alias="nextQuestion", max_length=300)
 
 
-class TranslatedPlainTurnItemPayload(StrictSchema):
+class TranslatedPlainTurnItemPayload(_TranslatedItemBase):
     """Slim translation payload for plain text turns without cards, cues, or links."""
 
     turn_id: str = Field(alias="turnId", min_length=1, max_length=128)
@@ -470,7 +479,7 @@ class PlainTranslationPayload(StrictSchema):
     translations: list[TranslatedPlainTurnItemPayload] = Field(min_length=1, max_length=32)
 
 
-class TranslatedTurnItemPayload(StrictSchema):
+class TranslatedTurnItemPayload(_TranslatedItemBase):
     turn_id: str = Field(alias="turnId", min_length=1, max_length=128)
     body: str = Field(min_length=1, max_length=8000)
     follow_up_question: str | None = Field(default=None, alias="followUpQuestion")
@@ -481,7 +490,6 @@ class TranslatedTurnItemPayload(StrictSchema):
         default=None, alias="proposalPresentationReason"
     )
     ui_cue_texts: list[str] = Field(default_factory=list, alias="uiCueTexts")
-    coordinate_link_texts: list[str] | None = Field(default=None, alias="coordinateLinkTexts")
     disagreement: TranslatedDisagreementTextPayload | None = None
     proposal_question: TranslatedBinaryQuestionTextPayload | None = Field(
         default=None, alias="proposalQuestion"
@@ -528,7 +536,6 @@ __all__ = [
     "BinaryStrategyPayload",
     "ChallengeReasonReviewPayload",
     "ChatReplyPayload",
-    "CoordinateLinkPayload",
     "DGGuideSummaryPayload",
     "DesignContextPatchPayload",
     "DisagreementCardPayload",

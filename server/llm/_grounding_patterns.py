@@ -125,6 +125,34 @@ STATIC_BETWEEN_RE = re.compile(
     r"|(?:在|位于|靠近|旁边|相邻|左侧|右侧|上方|下方)",
     re.IGNORECASE,
 )
+# --- What a map link shows (REPLY_RELIABILITY.md 「回复与地图事实」) ---
+# A label followed by its own coordinate, "B1 (3,6)", is one anchor.
+ANCHOR_APPOSITION_GAP_RE = re.compile(r"[\s:：]*")
+# The words around a pair that still belong to it stop at the nearest comma.
+LINK_CONTEXT_BREAK_RE = re.compile(r"[,，;；:：、]")
+WALK_VERB_RE = re.compile(
+    r"(?:走|绕|移动|前往|来到|到达|抵达|穿过|经过|沿着|"
+    r"\b(?:walk(?:s|ed|ing)?|go(?:es|ing)?|went|mov(?:e|es|ed|ing)|head(?:s|ed|ing)?|"
+    r"step(?:s|ped|ping)?|run(?:s|ning)?|travel(?:s|l?ed|l?ing)?|reach(?:es|ed|ing)?|"
+    r"get(?:s|ting)?|detour(?:s|ed|ing)?)\b)",
+    re.IGNORECASE,
+)
+PUSH_VERB_RE = re.compile(
+    r"(?:推|送|挪|搬|移|运到|带到|"
+    r"\b(?:push(?:es|ed|ing)?|shov(?:e|es|ed|ing)|slid(?:e|es|ing)?|mov(?:e|es|ed|ing)|"
+    r"bring(?:s|ing)?|brought|get(?:s|ting)?|tak(?:e|es|ing)|send(?:s|ing)?|"
+    r"deliver(?:s|ed|ing)?|nudg(?:e|es|ed|ing))\b)",
+    re.IGNORECASE,
+)
+# Wording that says the way is blocked or cannot be done: never draw a route for it.
+ROUTE_BLOCKED_RE = re.compile(
+    r"(?:挡|堵|隔着|隔开|隔了|无法|不能|不可|没法|没办法|难以|卡住|卡死|死角|够不着|"
+    r"走不|推不|到不|过不|不通|不动|不了|被[^，,。]{0,6}(?:围|困)|"
+    r"\b(?:block(?:s|ed|ing)?|cannot|can\s*not|can['’]?t|unable|impossible|unreachable|"
+    r"no\s+way|not\s+(?:able|possible|reachable)|won['’]?t|doesn['’]?t|don['’]?t|"
+    r"never|stuck|trapped|cut\s+off|sealed|separated)\b)",
+    re.IGNORECASE,
+)
 TRAILING_CONJ_RE = re.compile(
     r"(?:\b(?:and|or|while|then|because|so|but)\b|(?:以及|并且|同时|然后|因此|但是|而且))$",
     re.IGNORECASE,

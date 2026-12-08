@@ -36,7 +36,6 @@ from server.llm.prompts.understanding import (
 )
 from server.llm.schemas import (
     ChatReplyPayload,
-    CoordinateLinkPayload,
     HumanEditEngagementPayload,
     HumanEditEngagementRecoveryPayload,
     IntentClaimPayload,
@@ -190,13 +189,10 @@ def test_chat_and_stage_opening_split_schemas_and_validators() -> None:
     with pytest.raises(ValidationError):
         StageAssessmentPayload.model_validate({"solutionSummary": "Ok", "difficultyOpinion": ""})
 
-    # StageOpeningPayload exposes ONLY assistantMessage, coordinateLinks, required assessment
+    # StageOpeningPayload exposes ONLY assistantMessage and the required assessment
+    # (map links are derived by the server and are no longer a model field)
     opening_schema = StageOpeningPayload.model_json_schema()
-    assert set(opening_schema["properties"]) == {
-        "assistantMessage",
-        "coordinateLinks",
-        "assessment",
-    }
+    assert set(opening_schema["properties"]) == {"assistantMessage", "assessment"}
     assert "assessment" in opening_schema["required"]
     with pytest.raises(ValidationError):
         StageOpeningPayload.model_validate({"assistantMessage": "Hi", "assessment": None})
@@ -261,15 +257,7 @@ def test_chat_and_stage_opening_split_schemas_and_validators() -> None:
     )
     assert parsed_ord.intent_confidence is None
 
-    # CoordinateLinkPayload & PatchQuestionEntry do NOT hard-reject optional flaws (dropped safely)
-    same_pt = CoordinateLinkPayload.model_validate(
-        {"text": "loop", "from": {"row": 2, "column": 2}, "to": {"row": 2, "column": 2}}
-    )
-    assert same_pt.from_coord == same_pt.to_coord
-    long_link = CoordinateLinkPayload.model_validate(
-        {"text": "x" * 230, "from": {"row": 2, "column": 2}, "to": {"row": 3, "column": 3}}
-    )
-    assert len(long_link.text) == 230
+    # PatchQuestionEntry does NOT hard-reject optional flaws (dropped safely)
     unresolved_ev = PatchQuestionEntry.model_validate(
         {"question": "Keep water?", "status": "resolved", "evidenceText": "  "}
     )
@@ -329,7 +317,7 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
     opening = await pipeline.generate_stage_opening(grid, stage_number=2, language="en")
     assert opening.source == "llm"
     opening_props = transport.calls[0]["response_format"]["json_schema"]["schema"]["properties"]
-    assert set(opening_props) == {"assistantMessage", "coordinateLinks", "assessment"}
+    assert set(opening_props) == {"assistantMessage", "assessment"}
 
     reply = await pipeline.generate_chat_reply(
         conversation=[{"role": "user", "content": "Where are P and B1?"}],

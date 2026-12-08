@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/preact";
 import { PROTOCOL_VERSION } from "@sokoban/ui-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCocreationApi, resolveApiPrefix } from "../api/cocreationApi";
@@ -26,7 +26,15 @@ import {
   translationFailures,
 } from "../store/chatStore";
 import { createDeadlineClock } from "../store/deadlineClock";
-import { draftRows, editTile, findCoordinateRoute } from "../store/editorStore";
+import {
+  activeCoordinateLink,
+  draftRows,
+  editTile,
+  findCoordinateRoute,
+  resolveCoordinateLink,
+  selectedTile,
+  toggleCoordinateLink,
+} from "../store/editorStore";
 import {
   activeChallengeState,
   applySession,
@@ -45,7 +53,7 @@ import {
   MAX_ASSESSMENT_AUTO_RETRIES,
   clearAssessmentTimers,
 } from "../store/workflows/versionActions";
-import type { Session, Turn } from "../types";
+import type { CoordinateLink, Session, Turn } from "../types";
 
 const SAMPLE_ROWS = [
   "############",
@@ -101,6 +109,8 @@ afterEach(() => {
   selectedVersionId.value = "";
   composerText.value = "";
   draftRows.value = [];
+  activeCoordinateLink.value = null;
+  selectedTile.value = ".";
   language.value = "en";
 });
 
@@ -441,6 +451,222 @@ describe("Coordinate route BFS & Chat components", () => {
 
     const blocked = findCoordinateRoute(SAMPLE_ROWS, { row: 1, column: 1 }, { row: 3, column: 3 });
     expect(blocked).toBeNull();
+  });
+
+  it("marks the clicked map link as active and clears it on a second click", () => {
+    const s = makeSession();
+    sessionId.value = s.sessionId;
+    selectedVersionId.value = "v1";
+    applySession(s);
+    draftRows.value = SAMPLE_ROWS.slice();
+
+    const turn: Turn = {
+      turnId: "t_links",
+      versionId: "v1",
+      sequence: 1,
+      role: "assistant",
+      content: "Walk from P to B1, then push B1 to T1 along the lane.",
+      language: "en",
+      guidance: {
+        coordinateLinks: [
+          { text: "P to B1", from: { row: 3, column: 3 }, to: { row: 3, column: 6 } },
+          { text: "B1 to T1", from: { row: 3, column: 6 }, to: { row: 3, column: 10 } },
+        ],
+      },
+    };
+    const { container } = render(<AssistantBubble turn={turn} />);
+    const links = () => Array.from(container.querySelectorAll<HTMLElement>(".coordinate-link"));
+    // Only the span between the two map labels is underlined, not the whole sentence.
+    expect(links().map((el) => el.textContent)).toEqual(["P to B1", "B1 to T1"]);
+    expect(links().every((el) => el.getAttribute("aria-pressed") === "false")).toBe(true);
+
+    fireEvent.click(links()[1]);
+    expect(activeCoordinateLink.value).toMatchObject({ turnId: "t_links", linkIndex: 1 });
+    expect(links().map((el) => el.classList.contains("active"))).toEqual([false, true]);
+    expect(links()[1].getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(links()[0]);
+    expect(links().map((el) => el.classList.contains("active"))).toEqual([true, false]);
+
+    fireEvent.click(links()[0]);
+    expect(activeCoordinateLink.value).toBeNull();
+    expect(links().some((el) => el.classList.contains("active"))).toBe(false);
+  });
+
+  // SAMPLE_ROWS row 3: P (3,3), B1 (3,6), T1 (3,10).
+  const WALK_LINK: CoordinateLink = {
+    text: "P to B1",
+    from: { row: 3, column: 3 },
+    to: { row: 3, column: 6 },
+    kind: "walk",
+    path: [
+      [3, 3],
+      [3, 4],
+      [3, 5],
+      [3, 6],
+    ],
+  };
+  const PUSH_LINK: CoordinateLink = {
+    text: "B1 to T1",
+    from: { row: 3, column: 6 },
+    to: { row: 3, column: 10 },
+    kind: "push",
+    path: [
+      [3, 6],
+      [3, 7],
+      [3, 8],
+      [3, 9],
+      [3, 10],
+    ],
+  };
+  const LOCATE_LINK: CoordinateLink = {
+    text: "T1 is far from P",
+    from: { row: 3, column: 10 },
+    to: { row: 3, column: 3 },
+    kind: "locate",
+  };
+
+  function withTile(row: number, column: number, tile: string): string[] {
+    const rows = SAMPLE_ROWS.slice();
+    rows[row - 1] = rows[row - 1].slice(0, column - 1) + tile + rows[row - 1].slice(column);
+    return rows;
+  }
+
+  it("resolves a link by its kind and drops a route the draft really blocks", () => {
+    expect(resolveCoordinateLink(SAMPLE_ROWS, WALK_LINK)).toMatchObject({ kind: "walk" });
+    expect(resolveCoordinateLink(SAMPLE_ROWS, WALK_LINK)?.path).toHaveLength(4);
+    expect(resolveCoordinateLink(SAMPLE_ROWS, PUSH_LINK)?.path).toHaveLength(5);
+    // A locate link only marks its two places.
+    expect(resolveCoordinateLink(SAMPLE_ROWS, LOCATE_LINK)).toEqual({
+      kind: "locate",
+      path: [LOCATE_LINK.from, LOCATE_LINK.to],
+    });
+
+    // An edit away from the route changes nothing; a wall or water on it blocks it.
+    expect(resolveCoordinateLink(withTile(8, 8, "#"), WALK_LINK)).not.toBeNull();
+    expect(resolveCoordinateLink(withTile(3, 4, "#"), WALK_LINK)).toBeNull();
+    expect(resolveCoordinateLink(withTile(3, 8, "@"), PUSH_LINK)).toBeNull();
+    // A push route needs its box on the first cell and no other box in the way.
+    expect(resolveCoordinateLink(withTile(3, 6, "."), PUSH_LINK)).toBeNull();
+    expect(resolveCoordinateLink(withTile(3, 8, "s"), PUSH_LINK)).toBeNull();
+    // Marking two places never depends on the draft.
+    expect(resolveCoordinateLink(withTile(3, 4, "#"), LOCATE_LINK)).not.toBeNull();
+
+    // A route that is not the server's verified one is never drawn.
+    const jump: Array<[number, number]> = [
+      [3, 3],
+      [3, 6],
+    ];
+    expect(resolveCoordinateLink(SAMPLE_ROWS, { ...WALK_LINK, path: jump })).toBeNull();
+    expect(resolveCoordinateLink(SAMPLE_ROWS, { ...WALK_LINK, path: undefined })).toBeNull();
+    expect(
+      resolveCoordinateLink(SAMPLE_ROWS, { ...WALK_LINK, path: WALK_LINK.path!.slice(0, 3) }),
+    ).toBeNull();
+    expect(resolveCoordinateLink(SAMPLE_ROWS, { ...LOCATE_LINK, to: LOCATE_LINK.from })).toBeNull();
+    // A link without a kind (older data) still falls back to a walking route found here.
+    const legacy = { text: "P to B1", from: WALK_LINK.from, to: WALK_LINK.to };
+    expect(resolveCoordinateLink(SAMPLE_ROWS, legacy)).toMatchObject({ kind: "walk" });
+  });
+
+  it("styles and labels each link kind and turns a blocked route back into plain text", () => {
+    const s = makeSession();
+    sessionId.value = s.sessionId;
+    selectedVersionId.value = "v1";
+    applySession(s);
+    draftRows.value = SAMPLE_ROWS.slice();
+
+    const turn: Turn = {
+      turnId: "t_kinds",
+      versionId: "v1",
+      sequence: 1,
+      role: "assistant",
+      content: "Walk from P to B1, push B1 to T1. T1 is far from P though.",
+      language: "en",
+      guidance: { coordinateLinks: [WALK_LINK, PUSH_LINK, LOCATE_LINK] },
+    };
+    const { container } = render(
+      <div>
+        <AssistantBubble turn={turn} />
+        <TooltipOverlay />
+      </div>,
+    );
+    const links = () => Array.from(container.querySelectorAll<HTMLElement>(".coordinate-link"));
+    expect(links().map((el) => el.dataset.linkKind)).toEqual(["walk", "push", "locate"]);
+    expect(links().map((el) => el.className)).toEqual([
+      "coordinate-link kind-walk",
+      "coordinate-link kind-push",
+      "coordinate-link kind-locate",
+    ]);
+    expect(links()[0].getAttribute("aria-label")).toContain("walking route");
+    expect(links()[1].getAttribute("aria-label")).toContain("pushing the box");
+    expect(links()[2].getAttribute("aria-label")).toContain("Mark row 3, column 10");
+
+    fireEvent.focus(links()[1]);
+    expect(container.textContent).toContain(t("en", "help.pushRouteTitle"));
+    fireEvent.blur(links()[1]);
+    fireEvent.focus(links()[2]);
+    expect(container.textContent).toContain(t("en", "help.locateTitle"));
+    fireEvent.blur(links()[2]);
+
+    fireEvent.click(links()[1]);
+    expect(activeCoordinateLink.value).toMatchObject({ kind: "push", linkIndex: 1 });
+    expect(activeCoordinateLink.value?.path).toHaveLength(5);
+
+    // Editing a tile on the push route clears the arrow and un-links only that sentence.
+    act(() => {
+      selectedTile.value = "#";
+      editTile(7, 2);
+    });
+    expect(draftRows.value[2]).toBe("#.p..s.#.t.#");
+    expect(activeCoordinateLink.value).toBeNull();
+    expect(links().map((el) => el.dataset.linkKind)).toEqual(["walk", "locate"]);
+    expect(container.textContent).toContain("push B1 to T1");
+  });
+
+  it("draws a dashed blue walk arrow, a solid red push arrow and amber place marks", () => {
+    const s = makeSession();
+    sessionId.value = s.sessionId;
+    selectedVersionId.value = "v1";
+    applySession(s);
+    draftRows.value = SAMPLE_ROWS.slice();
+    // happy-dom has no layout: give the board and its cells a 40px grid.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const row = Number(this.dataset.row);
+      const column = Number(this.dataset.column);
+      if (row && column) return new DOMRect((column - 1) * 40, (row - 1) * 40, 40, 40);
+      return new DOMRect(0, 0, 480, 400);
+    });
+    const { container } = render(<MapPanel />);
+    const overlay = () => container.querySelector(".map-overlay")!;
+
+    act(() => toggleCoordinateLink("t_kinds", 0, WALK_LINK));
+    let lines = overlay().querySelectorAll("polyline");
+    expect(overlay().querySelector(".map-overlay-route.kind-walk")).not.toBeNull();
+    expect(lines).toHaveLength(2); // white casing + coloured line
+    expect(lines[1].getAttribute("stroke")).toBe("#1d4ed8");
+    expect(lines[1].getAttribute("stroke-dasharray")).toBe("9 7");
+    // Cell centres of (3,3) -> (3,6) on the 40px grid.
+    expect(lines[1].getAttribute("points")).toBe("100,100 140,100 180,100 220,100");
+
+    act(() => toggleCoordinateLink("t_kinds", 1, PUSH_LINK));
+    lines = overlay().querySelectorAll("polyline");
+    expect(overlay().querySelector(".map-overlay-route.kind-push")).not.toBeNull();
+    expect(lines[1].getAttribute("stroke")).toBe("#c92a2a");
+    expect(lines[1].getAttribute("stroke-dasharray")).toBeNull();
+    expect(lines[1].getAttribute("marker-end")).toBe("url(#coordinate-route-arrowhead-push)");
+
+    act(() => toggleCoordinateLink("t_kinds", 2, LOCATE_LINK));
+    expect(overlay().querySelectorAll("polyline")).toHaveLength(0);
+    const places = overlay().querySelectorAll(".map-overlay-place");
+    expect(places).toHaveLength(2);
+    expect(places[0].querySelectorAll("rect")[1].getAttribute("stroke")).toBe("#f59f00");
+    // (3,10) is the first place: its cell box, inset by the stroke.
+    expect(places[0].querySelector("rect")?.getAttribute("x")).toBe("363.5");
+
+    act(() => toggleCoordinateLink("t_kinds", 2, LOCATE_LINK));
+    expect(overlay().querySelector(".map-overlay-place, polyline")).toBeNull();
   });
 
   it("renders clarification cue, v2 revision card, binary choice card, and preserves composer input", () => {

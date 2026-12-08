@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -11,7 +12,9 @@ from typing import Any
 from server.core.grid import (
     DIRECTIONS,
     HEIGHT,
+    MOVE_DELTAS,
     TILE_BOX,
+    TILE_FLOOR,
     TILE_LEGEND,
     TILE_PLAYER,
     TILE_TARGET,
@@ -23,10 +26,21 @@ from server.core.grid import (
     Grid,
     parse_structural_grid,
 )
+from server.core.solver import SolverError, solve_min_pushes
 
 from . import _grounding_patterns as gp
 
 COORDINATE_LINK_LIMIT = 12
+COORDINATE_LINK_TEXT_LIMIT = 220
+LINK_KIND_WALK = "walk"
+LINK_KIND_PUSH = "push"
+LINK_KIND_LOCATE = "locate"
+LINK_KINDS: tuple[str, ...] = (LINK_KIND_WALK, LINK_KIND_PUSH, LINK_KIND_LOCATE)
+# One box on a 12x10 grid: at most ~14k (box, player) states, a few milliseconds.
+PUSH_ROUTE_MAX_STATES = 20_000
+PUSH_ROUTE_DEADLINE_SECONDS = 0.5
+
+logger = logging.getLogger(__name__)
 
 _TERRAIN_NOUN_TOKEN = (
     r"(?:墙体?|墙|地板|空地|水域|水(?![平准位面])|"
@@ -398,38 +412,114 @@ def find_applied_edit_claims(text: str | None) -> list[str]:
     return list(dict.fromkeys(term.strip() for term in found if term.strip()))
 
 
+def _in_bounds(point: tuple[int, int]) -> bool:
+    return 1 <= point[0] <= HEIGHT and 1 <= point[1] <= WIDTH
+
+
+def find_walk_route(
+    grid_or_rows: Grid | Sequence[str],
+    start: tuple[int, int],
+    end: tuple[int, int],
+) -> list[tuple[int, int]] | None:
+    """Shortest walking route between two 1-based (row, col) cells, or None.
+
+    Walls, water and void block the way; so do boxes, except on the two endpoints.
+    """
+    if start == end or not _in_bounds(start) or not _in_bounds(end):
+        return None
+    grid = parse_structural_grid(grid_or_rows)
+
+    def _open(r: int, c: int) -> bool:
+        tile = grid.tile_at(c - 1, r - 1)
+        return tile in WALKABLE_TILES and (tile != TILE_BOX or (r, c) in {start, end})
+
+    if not _open(*start) or not _open(*end):
+        return None
+    queue: deque[tuple[int, int]] = deque([start])
+    previous: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
+    while queue:
+        r, c = queue.popleft()
+        if (r, c) == end:
+            break
+        for dx, dy in DIRECTIONS:
+            nxt = (r + dy, c + dx)
+            if _in_bounds(nxt) and nxt not in previous and _open(*nxt):
+                previous[nxt] = (r, c)
+                queue.append(nxt)
+    if end not in previous:
+        return None
+    route: list[tuple[int, int]] = []
+    cursor: tuple[int, int] | None = end
+    while cursor is not None:
+        route.append(cursor)
+        cursor = previous[cursor]
+    route.reverse()
+    return route
+
+
 def route_exists(
     grid_or_rows: Grid | Sequence[str],
     start: tuple[int, int],
     end: tuple[int, int],
 ) -> bool:
     """BFS walkability check between two 1-based (row, col) endpoints."""
-    if start == end:
-        return False
+    return find_walk_route(grid_or_rows, start, end) is not None
+
+
+def find_push_route(
+    grid_or_rows: Grid | Sequence[str],
+    box: tuple[int, int],
+    destination: tuple[int, int],
+) -> list[tuple[int, int]] | None:
+    """Cells one box really travels when pushed from `box` to `destination`, or None.
+
+    Solved on the current Stage with the player at its current position and only this box
+    moving: every other box stays where it is and blocks the way. The route is therefore
+    always one the player can push right now, which is not necessarily the wording's own
+    route when the text describes a later step of a longer solution.
+    """
+    if box == destination or not _in_bounds(box) or not _in_bounds(destination):
+        return None
     grid = parse_structural_grid(grid_or_rows)
-    sr, sc = start
-    er, ec = end
-    if not (1 <= sr <= HEIGHT and 1 <= sc <= WIDTH and 1 <= er <= HEIGHT and 1 <= ec <= WIDTH):
-        return False
-
-    def _open(r: int, c: int) -> bool:
-        tile = grid.tile_at(c - 1, r - 1)
-        return tile in WALKABLE_TILES and (tile != TILE_BOX or (r, c) in {start, end})
-
-    if not _open(sr, sc) or not _open(er, ec):
-        return False
-    queue: deque[tuple[int, int]] = deque([start])
-    visited: set[tuple[int, int]] = {start}
-    while queue:
-        r, c = queue.popleft()
-        if (r, c) == end:
-            return True
-        for dx, dy in DIRECTIONS:
-            nr, nc = r + dy, c + dx
-            if 1 <= nr <= HEIGHT and 1 <= nc <= WIDTH and (nr, nc) not in visited and _open(nr, nc):
-                visited.add((nr, nc))
-                queue.append((nr, nc))
-    return False
+    if grid.tile_at(box[1] - 1, box[0] - 1) != TILE_BOX:
+        return None
+    if grid.tile_at(destination[1] - 1, destination[0] - 1) not in {TILE_FLOOR, TILE_TARGET}:
+        return None
+    rows: list[str] = []
+    for y, row in enumerate(grid.rows):
+        cells: list[str] = []
+        for x, tile in enumerate(row):
+            here = (y + 1, x + 1)
+            if here == destination:
+                cells.append(TILE_TARGET)
+            elif tile == TILE_BOX and here != box:
+                cells.append(TILE_WALL)
+            elif tile == TILE_TARGET:
+                cells.append(TILE_FLOOR)
+            else:
+                cells.append(tile)
+        rows.append("".join(cells))
+    try:
+        # Fewest pushes, not fewest player steps: that is the shortest way for the box
+        # itself, so the drawn route does not loop where the player would only reposition.
+        solved = solve_min_pushes(
+            rows, max_states=PUSH_ROUTE_MAX_STATES, deadline_seconds=PUSH_ROUTE_DEADLINE_SECONDS
+        )
+    except (SolverError, ValueError):
+        return None
+    if not solved.solvable:
+        return None
+    player = next(
+        (y + 1, x + 1) for y, row in enumerate(rows) for x, tile in enumerate(row)
+        if tile == TILE_PLAYER
+    )
+    route = [box]
+    for move in solved.solution:
+        dx, dy = MOVE_DELTAS[move]
+        player = (player[0] + dy, player[1] + dx)
+        if player == route[-1]:
+            route.append((player[0] + dy, player[1] + dx))
+    return route if route[-1] == destination and len(route) > 1 else None
 
 
 def _anchor_matches(clause: str, facts: StageMapFacts) -> list[tuple[int, int, tuple[int, int]]]:
@@ -453,17 +543,6 @@ def _anchor_matches(clause: str, facts: StageMapFacts) -> list[tuple[int, int, t
     return matches
 
 
-def _is_complete_link_text(value: str) -> bool:
-    text = value.strip()
-    if not text or "\n" in text or "\r" in text or len(text) > 220:
-        return False
-    if len(gp.SENTENCE_PUNCT_RE.findall(text)) > 1:
-        return False
-    if text[0] in ",，、;；:：)）]}】" or text[-1] in ",，、;；:：(（[{【":
-        return False
-    return not gp.TRAILING_CONJ_RE.search(text)
-
-
 def _find_free_span(
     body: str, needle: str, occupied: list[tuple[int, int]]
 ) -> tuple[int, int] | None:
@@ -479,77 +558,234 @@ def _find_free_span(
     return None
 
 
+def _split_spans(text: str, pattern: re.Pattern[str]) -> list[tuple[int, str]]:
+    """Split `text` on `pattern`, keeping each piece's start offset."""
+    pieces: list[tuple[int, str]] = []
+    start = 0
+    for match in pattern.finditer(text):
+        if match.end() <= start:
+            continue
+        pieces.append((start, text[start : match.start()]))
+        start = match.end()
+    pieces.append((start, text[start:]))
+    return pieces
+
+
+@dataclass(frozen=True, slots=True)
+class _AnchorPair:
+    """Two neighbouring map anchors inside one clause of the visible body.
+
+    `text` runs from the first anchor to the second one only. `lead` and `tail` are the
+    words right before and after it (up to the nearest comma or neighbouring anchor); they
+    carry a leading English verb ("push B1 to T1") or a trailing "…被水挡住了".
+    """
+
+    text: str
+    lead: str
+    between: str
+    tail: str
+    start_pt: tuple[int, int]
+    end_pt: tuple[int, int]
+
+
+def _anchor_groups(clause: str, facts: StageMapFacts) -> list[tuple[int, int, tuple[int, int]]]:
+    """Anchors of a clause, with a label and its own coordinate ("B1 (3,6)") as one anchor."""
+    groups: list[tuple[int, int, tuple[int, int]]] = []
+    for s_idx, e_idx, pt in _anchor_matches(clause, facts):
+        if (
+            groups
+            and groups[-1][2] == pt
+            and gp.ANCHOR_APPOSITION_GAP_RE.fullmatch(clause[groups[-1][1] : s_idx])
+        ):
+            groups[-1] = (groups[-1][0], max(groups[-1][1], e_idx), pt)
+        else:
+            groups.append((s_idx, e_idx, pt))
+    return groups
+
+
+def _anchor_pairs(visible: str, facts: StageMapFacts) -> list[_AnchorPair]:
+    """Every pair of neighbouring distinct anchors per clause, in reading order."""
+    pairs: list[_AnchorPair] = []
+    for _, sentence in _split_spans(visible, gp.SENTENCE_SPLIT_RE):
+        for _, clause in _split_spans(sentence, gp.ROUTE_CLAUSE_SPLIT_RE):
+            if not clause.strip():
+                continue
+            groups = _anchor_groups(clause, facts)
+            for idx, (left, right) in enumerate(zip(groups, groups[1:], strict=False)):
+                if left[2] == right[2]:
+                    continue
+                text = clause[left[0] : right[1]]
+                if "\n" in text or "\r" in text or len(text) > COORDINATE_LINK_TEXT_LIMIT:
+                    continue
+                lead_from = groups[idx - 1][1] if idx > 0 else 0
+                tail_to = groups[idx + 2][0] if idx + 2 < len(groups) else len(clause)
+                pairs.append(
+                    _AnchorPair(
+                        text=text,
+                        lead=gp.LINK_CONTEXT_BREAK_RE.split(clause[lead_from : left[0]])[-1],
+                        between=clause[left[1] : right[0]],
+                        tail=gp.LINK_CONTEXT_BREAK_RE.split(clause[right[1] : tail_to])[0],
+                        start_pt=left[2],
+                        end_pt=right[2],
+                    )
+                )
+    return pairs
+
+
+def _resolve_link_kind(
+    pair: _AnchorPair, facts: StageMapFacts
+) -> tuple[str, list[tuple[int, int]] | None]:
+    """Decide what a link shows on the map: (kind, route cells or None).
+
+    - `push`: the wording pushes a box and the box really can be pushed there now.
+    - `walk`: the wording walks and the cells are connected on foot.
+    - `locate`: everything else, including wording that says the way is blocked and any
+      route that does not exist. It only marks the two cells and never claims a route.
+    """
+    if gp.ROUTE_BLOCKED_RE.search(f"{pair.lead}{pair.between}{pair.tail}"):
+        return LINK_KIND_LOCATE, None
+    action = f"{pair.lead}{pair.between}"
+    start_tile = facts.grid.tile_at(pair.start_pt[1] - 1, pair.start_pt[0] - 1)
+    if start_tile == TILE_BOX and gp.PUSH_VERB_RE.search(action):
+        route = find_push_route(facts.grid, pair.start_pt, pair.end_pt)
+        return (LINK_KIND_PUSH, route) if route else (LINK_KIND_LOCATE, None)
+    if gp.WALK_VERB_RE.search(action):
+        route = find_walk_route(facts.grid, pair.start_pt, pair.end_pt)
+        return (LINK_KIND_WALK, route) if route else (LINK_KIND_LOCATE, None)
+    return LINK_KIND_LOCATE, None
+
+
+def _link_record(
+    text: str,
+    start_pt: tuple[int, int],
+    end_pt: tuple[int, int],
+    kind: str,
+    route: list[tuple[int, int]] | None,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "text": text,
+        "from": {"row": start_pt[0], "column": start_pt[1]},
+        "to": {"row": end_pt[0], "column": end_pt[1]},
+        "kind": kind,
+    }
+    if route:
+        record["path"] = [[row, column] for row, column in route]
+    return record
+
+
+def _link_point(raw: Any) -> tuple[int, int] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    row, column = raw.get("row"), raw.get("column")
+    if isinstance(row, bool) or isinstance(column, bool):
+        return None
+    if isinstance(row, int) and isinstance(column, int):
+        return (row, column)
+    return None
+
+
 def extract_coordinate_links(
     body: str,
     grid_or_rows: Grid | Sequence[str],
-    candidate_links: Sequence[Mapping[str, Any]] | None = None,
     entity_bindings: Mapping[str, Any] | None = None,
     *,
     limit: int = COORDINATE_LINK_LIMIT,
 ) -> list[dict[str, Any]]:
-    """Filter candidate links and recover grounded movement links from visible prose."""
+    """Derive map links from validated visible prose (the model no longer emits them).
+
+    A link is two distinct map anchors in one clause joined by a movement connector. Its
+    `kind` says what the map shows for it (see `_resolve_link_kind`); `walk` and `push`
+    links carry the verified route as `path`. This runs only after the body passed its own
+    validation and never raises a model-retryable error.
+    """
     visible = str(body or "")
     if not visible.strip():
         return []
     facts = build_stage_facts(grid_or_rows, entity_bindings)
     accepted: list[dict[str, Any]] = []
     occupied: list[tuple[int, int]] = []
-    seen: set[tuple[str, int, int, int, int]] = set()
-
-    def _try_add(text: str, start_pt: tuple[int, int], end_pt: tuple[int, int]) -> None:
-        if len(accepted) >= limit or start_pt == end_pt or not _is_complete_link_text(text):
-            return
-        if not route_exists(facts.grid, start_pt, end_pt):
-            return
-        anchors = _anchor_matches(text, facts)
-        dedup_pts: list[tuple[int, int]] = []
-        for _, _, pt in anchors:
-            if not dedup_pts or dedup_pts[-1] != pt:
-                dedup_pts.append(pt)
-        if len(dedup_pts) != 2 or dedup_pts[0] != start_pt or dedup_pts[-1] != end_pt:
-            return
-        between = text[anchors[0][1] : anchors[-1][0]]
-        if gp.STATIC_BETWEEN_RE.search(between) or not gp.MOVEMENT_RE.search(between):
-            return
-        key = (text, start_pt[0], start_pt[1], end_pt[0], end_pt[1])
+    seen: set[tuple[str, tuple[int, int], tuple[int, int]]] = set()
+    for pair in _anchor_pairs(visible, facts):
+        if len(accepted) >= limit:
+            break
+        if gp.STATIC_BETWEEN_RE.search(pair.between) or not gp.MOVEMENT_RE.search(pair.between):
+            continue
+        key = (pair.text, pair.start_pt, pair.end_pt)
         if key in seen:
-            return
-        span = _find_free_span(visible, text, occupied)
+            continue
+        span = _find_free_span(visible, pair.text, occupied)
         if span is None:
-            return
+            continue
+        kind, route = _resolve_link_kind(pair, facts)
         occupied.append(span)
         seen.add(key)
-        accepted.append(
-            {
-                "text": text,
-                "from": {"row": start_pt[0], "column": start_pt[1]},
-                "to": {"row": end_pt[0], "column": end_pt[1]},
-            }
-        )
-
-    for raw in candidate_links or ():
-        if not isinstance(raw, Mapping):
-            continue
-        src, dst = raw.get("from"), raw.get("to")
-        if not isinstance(src, Mapping) or not isinstance(dst, Mapping):
-            continue
-        sr, sc, er, ec = src.get("row"), src.get("column"), dst.get("row"), dst.get("column")
-        if all(isinstance(v, int) and not isinstance(v, bool) for v in (sr, sc, er, ec)):
-            _try_add(str(raw.get("text") or "").strip(), (sr, sc), (er, ec))
-
-    for sentence in gp.SENTENCE_SPLIT_RE.split(visible):
-        for clause in gp.ROUTE_CLAUSE_SPLIT_RE.split(sentence):
-            piece = clause.strip()
-            if not piece:
-                continue
-            collapsed: list[tuple[int, int, tuple[int, int]]] = []
-            for s_idx, e_idx, pt in _anchor_matches(piece, facts):
-                if collapsed and collapsed[-1][2] == pt:
-                    collapsed[-1] = (collapsed[-1][0], max(collapsed[-1][1], e_idx), pt)
-                else:
-                    collapsed.append((s_idx, e_idx, pt))
-            for left, right in zip(collapsed, collapsed[1:], strict=False):
-                raw_snip = piece if len(collapsed) == 2 else piece[left[0] : right[1]]
-                _try_add(raw_snip.strip(" ,，;；"), left[2], right[2])
-
+        accepted.append(_link_record(pair.text, pair.start_pt, pair.end_pt, kind, route))
     return accepted
+
+
+def project_coordinate_links(
+    body: str,
+    grid_or_rows: Grid | Sequence[str],
+    source_links: Sequence[Mapping[str, Any]] | None,
+    entity_bindings: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Carry the source turn's links over to a translated body.
+
+    Links are decided once, on the original text. A translation keeps map labels (P, B1,
+    T1) and coordinates unchanged, so each source link is re-anchored on the pair of the
+    same two anchors in the translated body and keeps every other field of the source
+    link. A link whose pair cannot be found is left out; nothing here can fail a
+    translation.
+    """
+    visible = str(body or "")
+    links = [link for link in (source_links or ()) if isinstance(link, Mapping)]
+    if not visible.strip() or not links:
+        return []
+    facts = build_stage_facts(grid_or_rows, entity_bindings)
+    pairs = _anchor_pairs(visible, facts)
+    used: set[int] = set()
+    occupied: list[tuple[int, int]] = []
+    projected: list[dict[str, Any]] = []
+    for link in links:
+        ends = {_link_point(link.get("from")), _link_point(link.get("to"))}
+        if None in ends or len(ends) != 2:
+            continue
+        for idx, pair in enumerate(pairs):
+            if idx in used or {pair.start_pt, pair.end_pt} != ends:
+                continue
+            span = _find_free_span(visible, pair.text, occupied)
+            if span is None:
+                continue
+            used.add(idx)
+            occupied.append(span)
+            projected.append({**dict(link), "text": pair.text})
+            break
+    return projected
+
+
+def safe_extract_coordinate_links(
+    body: str,
+    grid_or_rows: Grid | Sequence[str],
+    entity_bindings: Mapping[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """`extract_coordinate_links` for a reply that is already validated.
+
+    Links are an optional decoration: any failure here is logged with its traceback and
+    reported as `(no links, True)` so the caller still delivers the body and records the
+    failure in its audit payload instead of retrying the model.
+    """
+    try:
+        return extract_coordinate_links(body, grid_or_rows, entity_bindings), False
+    except Exception:
+        logger.exception("Coordinate link extraction failed; delivering the reply without links")
+        return [], True
+
+
+def coordinate_link_stats(links: Sequence[Any], *, error: bool) -> dict[str, Any]:
+    """Counts-only audit record of a reply's links (no text, no coordinates)."""
+    kinds = dict.fromkeys(LINK_KINDS, 0)
+    for link in links:
+        kind = link.get("kind") if isinstance(link, Mapping) else None
+        if kind in kinds:
+            kinds[kind] += 1
+    return {"count": len(links), "error": bool(error), "kinds": kinds}

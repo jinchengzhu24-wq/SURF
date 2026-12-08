@@ -3,18 +3,36 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+import json
+import logging
+from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import Any
 
 from server.core.grid import map_fingerprint
 from server.domain.sessions import to_public_guidance
 from server.i18n.messages import get_message
-from server.llm.grounding import extract_coordinate_links, sanitize_visible_text
+from server.llm.grounding import (
+    extract_coordinate_links,
+    project_coordinate_links,
+    sanitize_visible_text,
+)
 from server.persistence.models import ConversationTurnRecord, LevelVersionRecord
+
+logger = logging.getLogger(__name__)
 
 
 def clone_json_dict(value: Mapping[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(dict(value))
+
+
+@lru_cache(maxsize=4096)
+def _derived_links(
+    body: str, rows: tuple[str, ...], bindings_key: str | None
+) -> tuple[dict[str, Any], ...]:
+    """Links of one (body, Stage) pair; a session read repeats the same pairs every time."""
+    bindings = json.loads(bindings_key) if bindings_key is not None else None
+    return tuple(extract_coordinate_links(body, rows, bindings))
 
 
 def sanitize_turn_guidance(
@@ -24,18 +42,33 @@ def sanitize_turn_guidance(
     entity_bindings: Mapping[str, Any] | None,
     *,
     include_dashboard_node: bool = True,
+    source_links: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Sanitize turn guidance via canonical PublicTurnGuidance and recheck coordinate links."""
+    """Sanitize turn guidance via canonical PublicTurnGuidance and derive its map links.
+
+    Links always come from the visible body and the turn's own Stage rows, never from the
+    stored guidance, so older turns follow the current rules too. A translated body passes
+    the source turn's `source_links`: those are carried over by map label instead of being
+    re-detected in the other language. Any failure leaves the turn without links.
+    """
     guidance = to_public_guidance(raw_guidance, include_dashboard_node=include_dashboard_node)
+    links: list[dict[str, Any]] = []
     if rows:
         try:
-            links = extract_coordinate_links(
-                body, rows, guidance.get("coordinateLinks"), entity_bindings
-            )
+            if source_links is None:
+                bindings_key = (
+                    json.dumps(entity_bindings, sort_keys=True, default=str)
+                    if entity_bindings is not None
+                    else None
+                )
+                links = copy.deepcopy(list(_derived_links(body, tuple(rows), bindings_key)))
+            else:
+                links = project_coordinate_links(body, rows, source_links, entity_bindings)
         except ValueError:
+            links = []  # stored rows that are not a valid 12x10 grid
+        except Exception:
+            logger.exception("Coordinate link projection failed; turn shown without links")
             links = []
-    else:
-        links = []
     if links:
         guidance["coordinateLinks"] = links
     else:

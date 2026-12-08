@@ -283,6 +283,38 @@ def _model_attempts(records: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _coordinate_link_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Server-derived map links per delivered reply (counts only).
+
+    Only outcomes carrying `coordinateLinks` (written since links are derived by the
+    server) are counted. `errors` are replies delivered without links because the
+    derivation itself failed, so a silently vanished feature shows up here.
+    """
+    by_task: dict[str, dict[str, int]] = {}
+    kinds = {"walk": 0, "push": 0, "locate": 0}
+    for item in records:
+        stats = item.get("coordinateLinks")
+        if not item.get("_success") or not isinstance(stats, dict):
+            continue
+        bucket = by_task.setdefault(
+            str(item.get("_rawTask") or "?"),
+            {"replies": 0, "repliesWithLinks": 0, "links": 0, "errors": 0},
+        )
+        count = _safe_nonneg_int(stats.get("count"))
+        bucket["replies"] += 1
+        bucket["repliesWithLinks"] += int(count > 0)
+        bucket["links"] += count
+        bucket["errors"] += int(stats.get("error") is True)
+        for kind, amount in _safe_dict(stats.get("kinds")).items():
+            if kind in kinds:
+                kinds[kind] += _safe_nonneg_int(amount)
+    total = {
+        key: sum(bucket[key] for bucket in by_task.values())
+        for key in ("replies", "repliesWithLinks", "links", "errors")
+    }
+    return {**total, "kinds": kinds, "byTask": dict(sorted(by_task.items()))}
+
+
 def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str, Any]:
     requests: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
     skipped: Counter[str] = Counter()
@@ -469,6 +501,7 @@ def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str,
             )
             for raw_task in sorted({item["_rawTask"] for item in all_records})
         },
+        "coordinateLinks": _coordinate_link_stats(all_records),
         "byTask": {
             task: {
                 "logicalRequests": sum(item["task"] == task for item in last),
@@ -609,6 +642,14 @@ def render_text(report: dict[str, Any]) -> str:
             f"- {task}：{first.get('passed', 0)}/{first.get('tracked', 0)}（{rate_text}）；"
             f"未记录 {first.get('untracked', 0)}；尝试次数分布 "
             f"{attempts.get('attemptsHistogram', {})}；常见失败 {codes_text}"
+        )
+    links = report.get("coordinateLinks") or {}
+    kinds = links.get("kinds") or {}
+    if links.get("replies"):
+        lines.append(
+            f"地图链接（服务端生成）：{links['repliesWithLinks']}/{links['replies']} 条回复带链接，"
+            f"共 {links['links']} 条（走路 {kinds.get('walk', 0)}、推箱子 {kinds.get('push', 0)}、"
+            f"标位置 {kinds.get('locate', 0)}）；生成出错 {links['errors']} 次"
         )
     lines.append("优先检查的三类问题（按最终未交付正文数排序）：")
     for item in report["topIssues"]:

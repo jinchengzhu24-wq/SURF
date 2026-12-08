@@ -7,8 +7,8 @@ import {
   discardDraft,
   draftRows,
   editTile,
-  findCoordinateRoute,
   isDirty,
+  isSelectionDrawable,
   validationError,
 } from "../../store/editorStore";
 import {
@@ -29,6 +29,7 @@ import {
   restoreSelectedStage,
   saveManualStage,
 } from "../../store/workflows";
+import type { CoordinateLinkKind } from "../../types";
 import { TechnicalDetails } from "../Common/TechnicalDetails";
 import { hideTooltip, showTooltip, tooltipHandlers } from "../Common/Tooltip";
 import { FinalActions } from "./FinalActions";
@@ -39,8 +40,18 @@ import { TilePalette } from "./TilePalette";
 interface RouteOverlayGeometry {
   width: number;
   height: number;
+  kind: CoordinateLinkKind;
+  /** Cell centres of the route, for the walk and push arrows. */
   points: string;
+  /** Cell boxes of the two marked places, for a locate link. */
+  cells: Array<{ x: number; y: number; width: number; height: number }>;
 }
+
+/** Arrow colours per link kind; each keeps 3:1 against every tile through its casing. */
+const ROUTE_STYLE: Record<"walk" | "push", { color: string; dash?: string; marker: string }> = {
+  walk: { color: "#1d4ed8", dash: "9 7", marker: "coordinate-route-arrowhead-walk" },
+  push: { color: "#c92a2a", marker: "coordinate-route-arrowhead-push" },
+};
 
 export function MapPanel(): JSX.Element | null {
   const s = session.value;
@@ -60,8 +71,7 @@ export function MapPanel(): JSX.Element | null {
         setRouteOverlay(null);
         return;
       }
-      const route = findCoordinateRoute(rows, activeLink.from, activeLink.to);
-      if (!route) {
+      if (!isSelectionDrawable(rows, activeLink)) {
         activeCoordinateLink.value = null;
         setRouteOverlay(null);
         return;
@@ -72,7 +82,8 @@ export function MapPanel(): JSX.Element | null {
         return;
       }
       const coords: string[] = [];
-      for (const pt of route) {
+      const cells: RouteOverlayGeometry["cells"] = [];
+      for (const pt of activeLink.path) {
         const cell = board.querySelector<HTMLElement>(
           `[data-row="${pt.row}"][data-column="${pt.column}"]`,
         );
@@ -84,20 +95,34 @@ export function MapPanel(): JSX.Element | null {
         coords.push(
           `${rect.left + rect.width / 2 - boardRect.left},${rect.top + rect.height / 2 - boardRect.top}`,
         );
+        cells.push({
+          x: rect.left - boardRect.left,
+          y: rect.top - boardRect.top,
+          width: rect.width,
+          height: rect.height,
+        });
       }
       setRouteOverlay({
         width: boardRect.width,
         height: boardRect.height,
+        kind: activeLink.kind,
         points: coords.join(" "),
+        cells,
       });
     };
 
     computeOverlay();
     const frame = window.requestAnimationFrame(computeOverlay);
     window.addEventListener("resize", computeOverlay);
+    // The board also resizes when the page layout changes without a window resize.
+    const board = boardRef.current;
+    const observer =
+      board && typeof ResizeObserver !== "undefined" ? new ResizeObserver(computeOverlay) : null;
+    if (board && observer) observer.observe(board);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", computeOverlay);
+      observer?.disconnect();
     };
   }, [activeLink, rows, vid]);
 
@@ -246,11 +271,37 @@ export function MapPanel(): JSX.Element | null {
                 focusable="false"
                 viewBox={routeOverlay ? `0 0 ${routeOverlay.width} ${routeOverlay.height}` : undefined}
               >
-                {routeOverlay ? (
-                  <>
+                {routeOverlay && routeOverlay.kind === "locate"
+                  ? routeOverlay.cells.map((cell, index) => (
+                      <g key={index} class="map-overlay-place">
+                        <rect
+                          x={cell.x + 3.5}
+                          y={cell.y + 3.5}
+                          width={Math.max(0, cell.width - 7)}
+                          height={Math.max(0, cell.height - 7)}
+                          rx="3"
+                          fill="none"
+                          stroke="#2b1d00"
+                          stroke-width="7"
+                        />
+                        <rect
+                          x={cell.x + 3.5}
+                          y={cell.y + 3.5}
+                          width={Math.max(0, cell.width - 7)}
+                          height={Math.max(0, cell.height - 7)}
+                          rx="3"
+                          fill="rgba(245, 159, 0, 0.22)"
+                          stroke="#f59f00"
+                          stroke-width="4"
+                        />
+                      </g>
+                    ))
+                  : null}
+                {routeOverlay && routeOverlay.kind !== "locate" ? (
+                  <g class={`map-overlay-route kind-${routeOverlay.kind}`}>
                     <defs>
                       <marker
-                        id="coordinate-route-arrowhead"
+                        id={ROUTE_STYLE[routeOverlay.kind].marker}
                         viewBox="0 0 20 20"
                         refX="18"
                         refY="10"
@@ -261,7 +312,7 @@ export function MapPanel(): JSX.Element | null {
                       >
                         <path
                           d="M 1 1 L 19 10 L 1 19 L 5.5 10 Z"
-                          fill="#e03131"
+                          fill={ROUTE_STYLE[routeOverlay.kind].color}
                           stroke="#ffffff"
                           stroke-width="1.5"
                           stroke-linejoin="round"
@@ -271,14 +322,22 @@ export function MapPanel(): JSX.Element | null {
                     <polyline
                       points={routeOverlay.points}
                       fill="none"
-                      stroke="#e03131"
+                      stroke="#ffffff"
+                      stroke-width="9"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <polyline
+                      points={routeOverlay.points}
+                      fill="none"
+                      stroke={ROUTE_STYLE[routeOverlay.kind].color}
                       stroke-width="5"
                       stroke-linecap="round"
                       stroke-linejoin="round"
-                      stroke-dasharray="7 5"
-                      marker-end="url(#coordinate-route-arrowhead)"
+                      stroke-dasharray={ROUTE_STYLE[routeOverlay.kind].dash}
+                      marker-end={`url(#${ROUTE_STYLE[routeOverlay.kind].marker})`}
                     />
-                  </>
+                  </g>
                 ) : null}
               </svg>
             </div>

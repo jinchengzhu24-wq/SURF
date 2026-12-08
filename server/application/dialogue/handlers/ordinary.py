@@ -93,6 +93,7 @@ class OrdinaryChatHandler:
             }
             patch: dict[str, Any] | None = None
             model, attempts_used, latency_ms = "deterministic", 0, 0
+            link_stats: dict[str, Any] | None = None
         else:
             if self._chat_pipeline is None:
                 raise ConflictError("LLM_UNAVAILABLE", "error.configuration")
@@ -127,6 +128,7 @@ class OrdinaryChatHandler:
             model = chat_res.model
             attempts_used = chat_res.attempts_used
             latency_ms = chat_res.latency_ms
+            link_stats = dict(chat_res.link_stats)
             attempt_failures = (*attempt_failures, *chat_res.attempt_failures)
 
         now_iso = self._clock.utc_now()
@@ -261,6 +263,7 @@ class OrdinaryChatHandler:
                     "attemptsUsed": attempts_used,
                     "latencyMs": latency_ms,
                     **attempt_failures_field(attempt_failures),
+                    **({"coordinateLinks": link_stats} if link_stats is not None else {}),
                     **(
                         {"routingFallback": {"code": routing_fallback_code}}
                         if routing_fallback_code is not None

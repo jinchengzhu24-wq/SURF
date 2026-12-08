@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { localStore, storageKeys, type UnsavedMapDraft } from "../storage/safeStorage";
 import type {
   CoordinateLink,
+  CoordinateLinkKind,
   CoordinateLinkSelection,
   CoordinatePoint,
   StageVersion,
@@ -114,6 +115,106 @@ export function findCoordinateRoute(
     key = previous.get(key) ?? null;
   }
   return path.reverse();
+}
+
+export interface ResolvedCoordinateLink {
+  kind: CoordinateLinkKind;
+  path: CoordinatePoint[];
+}
+
+function isMapShaped(rows: readonly string[]): boolean {
+  return (
+    Array.isArray(rows) &&
+    rows.length === MAP_HEIGHT &&
+    rows.every((row) => typeof row === "string" && row.length === MAP_WIDTH)
+  );
+}
+
+function readLinkPath(link: CoordinateLink): CoordinatePoint[] | null {
+  if (!Array.isArray(link.path) || link.path.length < 2) return null;
+  const path: CoordinatePoint[] = [];
+  for (const cell of link.path) {
+    if (!Array.isArray(cell) || cell.length !== 2) return null;
+    const point = normalizeCoordinatePoint({ row: cell[0], column: cell[1] });
+    if (!point) return null;
+    const previous = path[path.length - 1];
+    if (
+      previous &&
+      Math.abs(previous.row - point.row) + Math.abs(previous.column - point.column) !== 1
+    ) {
+      return null;
+    }
+    path.push(point);
+  }
+  return path;
+}
+
+/**
+ * Whether the server's route can still be drawn on these rows. The route was verified on
+ * the saved Stage; an unsaved edit only matters when it really blocks the route: a wall,
+ * water or void cell on it, another box in the way, or (for a push) the box no longer
+ * standing on the first cell.
+ */
+function isRouteOpen(
+  rows: readonly string[],
+  kind: CoordinateLinkKind,
+  path: readonly CoordinatePoint[],
+): boolean {
+  return path.every((point, index) => {
+    const tile = rows[point.row - 1][point.column - 1];
+    if (tile === " " || tile === "#" || tile === "@") return false;
+    if (kind === "push") return index === 0 ? tile === "s" : tile !== "s";
+    return tile !== "s" || index === 0 || index === path.length - 1;
+  });
+}
+
+/**
+ * What to draw for a link on the given rows, or null when the link cannot be shown (it is
+ * then rendered as plain text).
+ * - `locate` marks the two places and is always available.
+ * - `walk` and `push` draw the server's verified route while it is still open.
+ * - A link without a kind (older data) falls back to a walking route found here.
+ */
+export function resolveCoordinateLink(
+  rows: readonly string[],
+  link: CoordinateLink | null | undefined,
+): ResolvedCoordinateLink | null {
+  if (!link || !isMapShaped(rows)) return null;
+  const from = normalizeCoordinatePoint(link.from);
+  const to = normalizeCoordinatePoint(link.to);
+  if (!from || !to || (from.row === to.row && from.column === to.column)) return null;
+
+  if (link.kind === "locate") return { kind: "locate", path: [from, to] };
+  if (link.kind === "walk" || link.kind === "push") {
+    const path = readLinkPath(link);
+    const first = path?.[0];
+    const last = path?.[path.length - 1];
+    if (
+      !path ||
+      !first ||
+      !last ||
+      first.row !== from.row ||
+      first.column !== from.column ||
+      last.row !== to.row ||
+      last.column !== to.column ||
+      !isRouteOpen(rows, link.kind, path)
+    ) {
+      return null;
+    }
+    return { kind: link.kind, path };
+  }
+  const legacyRoute = findCoordinateRoute(rows, from, to);
+  return legacyRoute ? { kind: "walk", path: legacyRoute } : null;
+}
+
+/** Whether an already selected link can still be drawn on the given rows. */
+export function isSelectionDrawable(
+  rows: readonly string[],
+  selection: CoordinateLinkSelection,
+): boolean {
+  if (!isMapShaped(rows) || selection.path.length < 2) return false;
+  if (selection.path.some((point) => !normalizeCoordinatePoint(point))) return false;
+  return selection.kind === "locate" || isRouteOpen(rows, selection.kind, selection.path);
 }
 
 export function resetDraftFromVersion(version: StageVersion | null = selectedVersion.value): void {
@@ -233,15 +334,16 @@ export function toggleCoordinateLink(turnId: string, linkIndex: number, link: Co
     activeCoordinateLink.value = null;
     return;
   }
-  if (findCoordinateRoute(draftRows.value, link.from, link.to)) {
-    activeCoordinateLink.value = {
-      versionId: vid,
-      turnId,
-      linkIndex,
-      from: { ...link.from },
-      to: { ...link.to },
-    };
-  } else {
-    activeCoordinateLink.value = null;
-  }
+  const resolved = resolveCoordinateLink(draftRows.value, link);
+  activeCoordinateLink.value = resolved
+    ? {
+        versionId: vid,
+        turnId,
+        linkIndex,
+        from: { ...link.from },
+        to: { ...link.to },
+        kind: resolved.kind,
+        path: resolved.path,
+      }
+    : null;
 }

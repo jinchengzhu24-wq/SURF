@@ -167,13 +167,14 @@ def project_translations(
             if not isinstance(raw_tr, Mapping):
                 continue
             body = str(raw_tr.get("body") or "")
+            src_g = public_guidance_by_turn.get(turn.turn_id, {})
             tr_g = sanitize_turn_guidance(
                 raw_tr.get("guidance") if isinstance(raw_tr.get("guidance"), Mapping) else {},
                 body,
                 rows,
                 bindings,
+                source_links=list(src_g.get("coordinateLinks") or ()),
             )
-            src_g = public_guidance_by_turn.get(turn.turn_id, {})
             src_dis = src_g.get("disagreement")
             tr_dis = tr_g.get("disagreement")
             if (

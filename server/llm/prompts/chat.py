@@ -44,9 +44,10 @@ _CHAT_CORE_RULES = (
     "targets, and outer shell are fixed. Never claim an edit was applied or saved.\n"
     "Difficulty & intent: frame difficulty as your personal perspective ('in my view' / "
     "'在我看来'), never as a solver fact.\n"
-    "Coordinate links: emit coordinateLinks ONLY for concise movement clauses (<=220 chars) in "
-    "assistantMessage connecting two distinct real map anchors with an explicit motion connector; "
-    "text must be an exact verbatim substring of assistantMessage."
+    "Routes: when you describe a route or a push, name both ends with their map labels (P, B1, "
+    "T1) or (row, col) coordinates and join them with an explicit verb (walk to / push to; "
+    "走到 / 推到), e.g. 'push B1 to T1' or '把 B1 推到 T1', so the interface can show it on the "
+    "map. Do not output any separate list of routes or links."
 )
 
 _STAGE_OPENING_RULES = (

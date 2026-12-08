@@ -58,6 +58,19 @@ uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
 
 其中 `npm --prefix web run build` 会同时构建 `@sokoban/dashboard`（输出 `web/dist/dashboard`）、`@sokoban/cocreation`（输出 `web/dist/cocreation`）、`@sokoban/survey`（输出 `web/dist/survey`）、`@sokoban/tutorial`（输出 `web/dist/tutorial`），并把 `@sokoban/webgl-bridge` 产出到 `Assets/WebGLTemplates/SokobanPixel/TemplateData/sokoban-bridge.js`。
 
+想快速试用尚未提交的本地改动时，用根目录的 [dev.ps1](dev.ps1) 一条命令完成构建、启动并打开浏览器。它包装了[浏览器 E2E 启动器](tests/e2e_browser/README.md)：每次使用全新的临时数据库（不读写 `server/data/`），默认使用模拟模型（零付费调用），端口随机分配并在终端打印；改完代码后重新执行即可（会先停掉上一次的服务）。
+
+```powershell
+.\dev.ps1                 # 构建前端 → 启动（模拟模型）→ 打开共创工作台
+.\dev.ps1 -NoBuild        # 只改了后端时跳过前端构建
+.\dev.ps1 -Live           # 使用 .env 中的真实模型（付费调用，启动前需输入 yes 确认）
+.\dev.ps1 -Page dashboard # 打开其他页面：game、cocreation、dashboard、survey、tutorial
+.\dev.ps1 -Status         # 查看运行状态与入口地址
+.\dev.ps1 -Stop           # 停止
+```
+
+模拟模型返回固定的测试回复，只能验证界面与流程；需要观察真实回复内容时使用 `-Live`。`/game/` 在该模式下是替身页面，不加载真实 WebGL 构建。
+
 如需将历史 JSONL 研究日志或旧版共创 SQLite 数据导入统一数据库，运行独立迁移 CLI：
 
 ```powershell

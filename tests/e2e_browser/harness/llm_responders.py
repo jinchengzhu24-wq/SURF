@@ -337,7 +337,6 @@ def respond_stage_opening(payload: Mapping[str, Any]) -> dict[str, Any]:
             "This Stage is ready. The route is readable and every box has a clear lane.",
             "这个 Stage 已就绪。路线清晰，每个箱子都有明确的推动通道。",
         ),
-        "coordinateLinks": [],
         "assessment": _assessment(payload),
     }
 
@@ -374,7 +373,6 @@ def respond_ordinary_chat(payload: Mapping[str, Any]) -> dict[str, Any]:
         "intentDecision": {"classification": "none", "claims": [], "cardText": ""},
         "intentConfidence": None,
         "uiCues": [],
-        "coordinateLinks": [],
         "designContextPatch": None,
     }
 

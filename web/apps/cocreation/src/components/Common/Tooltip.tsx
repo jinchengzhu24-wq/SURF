@@ -65,6 +65,7 @@ export type TooltipDescriptor =
     }
   | {
       kind: "route";
+      linkKind?: "walk" | "push" | "locate";
     };
 
 interface ActiveTooltip {
@@ -200,6 +201,20 @@ function resolveTooltipContent(descriptor: TooltipDescriptor): {
     };
   }
   if (descriptor.kind === "route") {
+    if (descriptor.linkKind === "push") {
+      return {
+        title: t(lang, "help.pushRouteTitle"),
+        body: t(lang, "help.pushRouteBody"),
+        status: "",
+      };
+    }
+    if (descriptor.linkKind === "locate") {
+      return {
+        title: t(lang, "help.locateTitle"),
+        body: t(lang, "help.locateBody"),
+        status: "",
+      };
+    }
     return {
       title: t(lang, "help.routeTitle"),
       body: t(lang, "help.routeBody"),

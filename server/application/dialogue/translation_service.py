@@ -93,8 +93,6 @@ def _build_translation_item(
         # strips non-translatable IDs/statuses before the LLM call and TranslationPipeline
         # merges translated text back onto this authoritative object.
         item["disagreement"] = dict(guidance["disagreement"])
-    if isinstance(guidance.get("coordinateLinks"), list) and guidance["coordinateLinks"]:
-        item["coordinateLinks"] = list(guidance["coordinateLinks"])
     if version is not None:
         item["stageRows"] = list(version.rows)
         if version.entity_bindings is not None:
@@ -158,17 +156,9 @@ def _apply_translated_guidance(
         else:
             tr_guidance["disagreement"] = dict(tr["disagreement"])
 
-    src_links = list(src_guidance.get("coordinateLinks") or ())
-    tr_link_texts = list(tr.get("coordinateLinkTexts") or ())
-    tr_body = str(tr.get("body") or "")
-    if src_links and len(tr_link_texts) == len(src_links):
-        tr_guidance["coordinateLinks"] = [
-            {**dict(link), "text": txt}
-            for link, txt in zip(src_links, tr_link_texts, strict=True)
-            if isinstance(txt, str) and txt.strip() and txt in tr_body
-        ]
-    elif src_links:
-        tr_guidance["coordinateLinks"] = []
+    # Map links are not translated: the read model carries the source turn's links over
+    # to the translated body by map label (`project_coordinate_links`).
+    tr_guidance.pop("coordinateLinks", None)
 
     return tr_guidance
 

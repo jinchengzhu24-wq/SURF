@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from server.core.clock import Clock
@@ -114,6 +114,7 @@ def _record_reply_outcome_tx(
     request_id: str,
     now_iso: str,
     attempt_failures: Iterable[AttemptFailure] = (),
+    link_stats: Mapping[str, Any] | None = None,
 ) -> None:
     append_audit_event_tx(
         conn,
@@ -132,6 +133,7 @@ def _record_reply_outcome_tx(
             "latencyMs": latency_ms,
             "requestId": request_id,
             **attempt_failures_field(attempt_failures),
+            **({"coordinateLinks": dict(link_stats)} if link_stats is not None else {}),
         },
         now_iso,
     )
@@ -606,6 +608,7 @@ async def assess_version_impl(
                         request_id=req_id,
                         now_iso=now_iso,
                         attempt_failures=opening_res.attempt_failures,
+                        link_stats=opening_res.link_stats,
                     )
                     _emit_opening_sync_tx(
                         conn,

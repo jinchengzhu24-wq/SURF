@@ -82,10 +82,19 @@ export interface CoordinatePoint {
   column: number;
 }
 
+/**
+ * What a map link shows: a walking route, the real route of one pushed box, or only the
+ * two places it mentions. Decided by the server; a link without a kind is an older one.
+ */
+export type CoordinateLinkKind = "walk" | "push" | "locate";
+
 export interface CoordinateLink {
   text: string;
   from: CoordinatePoint;
   to: CoordinatePoint;
+  kind?: CoordinateLinkKind;
+  /** Verified route as `[row, column]` cells from `from` to `to` (walk and push only). */
+  path?: Array<[number, number]>;
 }
 
 export type GuidanceCueType =
@@ -485,6 +494,9 @@ export interface CoordinateLinkSelection {
   linkIndex: number;
   from: CoordinatePoint;
   to: CoordinatePoint;
+  kind: CoordinateLinkKind;
+  /** Cells to draw: the route for walk and push, the two places for locate. */
+  path: CoordinatePoint[];
 }
 
 export interface FeedbackResponse {

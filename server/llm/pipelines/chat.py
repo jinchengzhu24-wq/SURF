@@ -18,8 +18,9 @@ from server.core.llm_client import (
 from server.i18n.messages import get_message, normalize_language
 from server.llm.grounding import (
     build_stage_facts,
-    extract_coordinate_links,
+    coordinate_link_stats,
     find_internal_player_terms,
+    safe_extract_coordinate_links,
     sanitize_visible_text,
     validate_visible_language,
     verify_grounding,
@@ -57,6 +58,8 @@ class ChatPipelineResult:
     usage: dict[str, int | None] = field(default_factory=dict)
     # Failed model attempts before this result (L13).
     attempt_failures: tuple[AttemptFailure, ...] = ()
+    # Counts-only record of the server-derived map links: {"count": int, "error": bool}.
+    link_stats: dict[str, Any] = field(default_factory=lambda: {"count": 0, "error": False})
 
 
 def _latest_user_message(conversation: Sequence[Mapping[str, Any]]) -> str:
@@ -153,13 +156,12 @@ def _sanitize_and_project_guidance(
     latest_user: str,
     entity_bindings: Mapping[str, Any] | None,
     stage_opening: bool,
-) -> dict[str, Any]:
-    raw_links = [link.model_dump(by_alias=True) for link in payload.coordinate_links]
-    links = extract_coordinate_links(
-        body, grid, candidate_links=raw_links, entity_bindings=entity_bindings
-    )
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    # Links are derived from the validated body; a failure drops them, never the reply.
+    links, link_error = safe_extract_coordinate_links(body, grid, entity_bindings)
+    link_stats = coordinate_link_stats(links, error=link_error)
     if stage_opening:
-        return _empty_opening_guidance(links)
+        return _empty_opening_guidance(links), link_stats
 
     # Isolate optional card failures so a verified body is never discarded for a bad card.
     intent_hypothesis: str | None = None
@@ -232,7 +234,7 @@ def _sanitize_and_project_guidance(
     }
     if intent_decision_dict is not None:
         guidance["_intentDecision"] = intent_decision_dict
-    return guidance
+    return guidance, link_stats
 
 
 def _validate_chat_body[T: ChatSchemaType](
@@ -284,7 +286,7 @@ class ChatPipeline:
     def _result_from_opening(
         self, res: Any, body: str, grid: Grid, locale: str, bindings: Mapping[str, Any] | None
     ) -> ChatPipelineResult:
-        guidance = _sanitize_and_project_guidance(
+        guidance, link_stats = _sanitize_and_project_guidance(
             res.parsed,
             body=body,
             grid=grid,
@@ -311,6 +313,7 @@ class ChatPipeline:
             "llm",
             res.usage,
             res.attempt_failures,
+            link_stats,
         )
 
     async def generate_stage_opening(
@@ -436,7 +439,7 @@ class ChatPipeline:
             request_id=request_id,
         )
         body = sanitize_visible_text(result.parsed.assistant_message, locale)
-        guidance = _sanitize_and_project_guidance(
+        guidance, link_stats = _sanitize_and_project_guidance(
             result.parsed,
             body=body,
             grid=grid,
@@ -463,4 +466,5 @@ class ChatPipeline:
             "llm",
             result.usage,
             result.attempt_failures,
+            link_stats,
         )

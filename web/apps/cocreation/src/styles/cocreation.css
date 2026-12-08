@@ -1366,15 +1366,26 @@
     text-transform: uppercase;
   }
 
+  /*
+   * Map links. The text colour, underline colour and underline style all follow what the
+   * link draws on the map (MapPanel ROUTE_STYLE): walk = blue dashed arrow, push = red
+   * solid arrow, locate = amber marks. Text colours keep at least 4.5:1 on the assistant
+   * bubble (#f0ede3) and on the active tint; the underline style tells the kinds apart
+   * without relying on colour.
+   */
   .coordinate-link {
+    --link-text: #8f2d22;
+    --link-mark: #c92a2a;
+    --link-tint: rgba(201, 42, 42, 0.16);
     display: inline;
     padding: 0;
     border: 0;
-    color: #8f2d22;
+    color: var(--link-text);
     background: transparent;
     font: inherit;
     font-weight: 800;
     text-decoration: underline;
+    text-decoration-color: var(--link-mark);
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
     cursor: pointer;
@@ -1382,9 +1393,36 @@
     -webkit-box-decoration-break: clone;
   }
 
+  .coordinate-link.kind-walk {
+    --link-text: #1b4f9c;
+    --link-mark: #1d4ed8;
+    --link-tint: rgba(29, 78, 216, 0.16);
+    text-decoration-style: dashed;
+  }
+
+  .coordinate-link.kind-push {
+    text-decoration-style: solid;
+  }
+
+  .coordinate-link.kind-locate {
+    --link-text: #7a4f00;
+    --link-mark: #f59f00;
+    --link-tint: rgba(245, 159, 0, 0.2);
+    text-decoration-style: dotted;
+    text-decoration-thickness: 3px;
+  }
+
   .coordinate-link:hover,
   .coordinate-link:focus-visible {
-    color: #a51d1d;
+    background: var(--link-tint);
+    border-radius: 3px;
+  }
+
+  /* The link that is currently drawn on the map. */
+  .coordinate-link.active {
+    background: var(--link-tint);
+    border-radius: 3px;
+    box-shadow: 0 0 0 2px var(--link-tint);
   }
 
   /* Guidance cues (including clarification!) */

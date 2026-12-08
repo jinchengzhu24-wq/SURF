@@ -10,7 +10,6 @@ from server.core.clock import SYSTEM_CLOCK, Clock
 from server.core.llm_client import LLMTransport, LLMValidationError, call_structured
 from server.i18n.messages import normalize_language
 from server.llm.grounding import (
-    extract_coordinate_links,
     sanitize_visible_text,
     validate_visible_language,
     verify_grounding,
@@ -241,41 +240,7 @@ def _validate_item(
             raw.get("disagreement"), source.get("disagreement"), tid, locale
         )
 
-    src_links = list(source.get("coordinateLinks") or [])
     stage_rows, bindings = source.get("stageRows"), source.get("entityBindings")
-    if src_links:
-        tr_links = raw.get("coordinateLinkTexts")
-        if not isinstance(tr_links, list) or len(tr_links) != len(src_links):
-            actual = len(tr_links) if isinstance(tr_links, list) else type(tr_links).__name__
-            raise LLMValidationError(
-                "TRANSLATION_LINKS_COUNT",
-                f"{tid}.coordinateLinkTexts count mismatch: expected {len(src_links)}, "
-                f"got {actual}.",
-            )
-        norm_links: list[str] = []
-        for idx, (lt, sl) in enumerate(zip(tr_links, src_links, strict=True)):
-            clean = _validate_text(lt, sl.get("text"), f"{tid}.coordinateLinkTexts[{idx}]", locale)
-            if not clean or clean not in out["body"]:
-                raise LLMValidationError(
-                    "TRANSLATION_LINK_NOT_SUBSTRING",
-                    f"{tid}.coordinateLinkTexts[{idx}] {clean!r} must appear verbatim in "
-                    f"translated {tid}.body.",
-                )
-            if stage_rows and "from" in sl and "to" in sl:
-                grounded = extract_coordinate_links(
-                    out["body"],
-                    stage_rows,
-                    candidate_links=[{"text": clean, "from": sl["from"], "to": sl["to"]}],
-                    entity_bindings=bindings,
-                )
-                if not any(g["text"] == clean for g in grounded):
-                    raise LLMValidationError(
-                        "TRANSLATION_LINK_UNGROUNDED",
-                        f"{tid}.coordinateLinkTexts[{idx}] {clean!r} failed endpoint grounding: "
-                        f"must connect from={sl['from']} to={sl['to']} with a motion connector.",
-                    )
-            norm_links.append(clean)
-        out["coordinateLinkTexts"] = norm_links
 
     if stage_rows:
         labeled_texts: list[tuple[str, str]] = [(f"{tid}.body", out["body"])]

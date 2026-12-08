@@ -15,7 +15,6 @@ _STRUCTURED_KEYS: tuple[str, ...] = (
     "proposalOfferRationale",
     "proposalPresentationReason",
     "proposalSummary",
-    "coordinateLinks",
     "disagreement",
     "proposalQuestion",
     "proposalVerifiedActions",
@@ -34,7 +33,7 @@ _PLAIN_TRANSLATION_SYSTEM = (
     "'body': str}]}).\n"
     "Rules: Preserve meaning, uncertainty, direct first/second-person voice, paragraph breaks, "
     "and tone. Never add advice, claims, or explanations. Keep every turnId unchanged and keep "
-    "visible map labels (P, B1, B2, T1, T2, Stage) intact."
+    "visible map labels (P, B1, B2, T1, T2, Stage) and (row, col) coordinates intact."
 )
 
 _TRANSLATION_SYSTEM = (
@@ -43,15 +42,13 @@ _TRANSLATION_SYSTEM = (
     "Rules: Preserve meaning, uncertainty, direct first/second-person voice, paragraph breaks, "
     "tone, and relative appeal of options. Never add advice, claims, or explanations. "
     "Keep every turnId unchanged and keep every null field null. Preserve array lengths and "
-    "ordering for uiCueTexts, coordinateLinkTexts, and proposalVerifiedActions.\n"
+    "ordering for uiCueTexts and proposalVerifiedActions.\n"
     "When proposalQuestion is present, return ONLY question, note, and choices ([{'choiceId': str, "
     "'label': str}]) keeping each choiceId unchanged and preserving the choices as one indivisible "
     "group (do not add metadata IDs, letters, or status fields).\n"
     "When disagreement is present, return ONLY userPosition, aiPosition, coreDisagreement, and "
     "nextQuestion (keeping null fields null; do not add status, subject, or ID metadata).\n"
-    "When coordinateLinks is present, return coordinateLinkTexts in the exact same order; EVERY "
-    "string MUST be a verbatim character-for-character substring of your translated body and keep "
-    "the same map endpoints. Keep visible map labels (P, B1, B2, T1, T2, Stage) intact."
+    "Keep visible map labels (P, B1, B2, T1, T2, Stage) and (row, col) coordinates intact."
 )
 
 _VERIFICATION_SYSTEM = (
@@ -108,16 +105,6 @@ def strip_translation_prompt_metadata(
         out["proposalOfferSummary"] = item["proposalSummary"]
     if "proposalVerifiedActions" in item:
         out["proposalVerifiedActions"] = item["proposalVerifiedActions"]
-    if item.get("coordinateLinks"):
-        out["coordinateLinks"] = [
-            {
-                "text": str(link.get("text") or ""),
-                **({"from": link["from"]} if "from" in link else {}),
-                **({"to": link["to"]} if "to" in link else {}),
-            }
-            for link in item["coordinateLinks"]
-            if isinstance(link, Mapping)
-        ]
     pq = item.get("proposalQuestion")
     if isinstance(pq, Mapping):
         out["proposalQuestion"] = {

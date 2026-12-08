@@ -494,7 +494,6 @@ def make_translation_json(session_payload: dict[str, Any], target_language: str 
             or isinstance(guidance.get("proposalOffer"), dict)
             or guidance.get("proposalQuestion")
             or guidance.get("disagreement")
-            or guidance.get("coordinateLinks")
         )
         item: dict[str, Any] = {
             "turnId": turn["turnId"],
