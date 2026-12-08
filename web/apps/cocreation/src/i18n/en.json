@@ -474,5 +474,8 @@
   "errors.REQUEST_FAILED": "The request failed before receiving a valid server response. Please retry.",
   "errors.INVALID_JSON": "The server returned an unreadable JSON response. Retry safely without creating a duplicate.",
   "errors.NETWORK_ERROR": "Network connection failed before reaching the server. Check your connection and retry.",
-  "errors.UNSAFE_NAVIGATION_URL": "The play destination URL was blocked for safety."
+  "errors.UNSAFE_NAVIGATION_URL": "The play destination URL was blocked for safety.",
+  "petToggleLabel": "Pet",
+  "petToggleHide": "Hide desktop fox",
+  "petToggleShow": "Show desktop fox"
 }

@@ -244,6 +244,7 @@ export const storageKeys = {
   unsavedMap: (sessionId: string) => `unsavedMap:${sessionId}`,
   progressPanel: (sessionId: string, versionId: string) =>
     `progress:${sessionId}:${versionId || "none"}`,
+  petVisible: () => "petVisible",
 };
 
 export function readValidatedPendingMessage(

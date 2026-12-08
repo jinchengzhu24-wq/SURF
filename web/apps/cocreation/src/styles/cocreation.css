@@ -2738,6 +2738,228 @@
     border-top: 2px solid var(--ui-help-border);
     transform: translateX(-50%) rotate(45deg);
   }
+
+  /* Topbar desktop pet toggle */
+  .pet-toggle-btn {
+    display: inline-flex;
+    min-height: 38px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    border: 2px solid var(--stone-dark);
+    border-radius: var(--radius-pixel);
+    color: #3f3830;
+    background: #dcd7cb;
+    box-shadow:
+      inset 0 0 0 2px #ece8df,
+      2px 2px 0 #3d3228;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background-color 120ms ease, transform 80ms ease;
+  }
+
+  .pet-toggle-btn.is-on {
+    color: #3e2412;
+    background: #f5d393;
+    box-shadow:
+      inset 0 0 0 2px #fbe5b8,
+      2px 2px 0 #3d3228;
+  }
+
+  .pet-toggle-btn:hover {
+    filter: brightness(1.04);
+  }
+
+  .pet-toggle-btn:active {
+    transform: translate(1px, 1px);
+  }
+
+  .pet-toggle-btn:focus-visible {
+    outline: 2px solid #ffdd89;
+    outline-offset: 2px;
+  }
+
+  .pet-toggle-icon {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 auto;
+    image-rendering: pixelated;
+    background-repeat: no-repeat;
+    background-size: 88px 22px;
+    background-position: 0 0;
+  }
+
+  .pet-toggle-btn:not(.is-on) .pet-toggle-icon {
+    filter: grayscale(0.85) opacity(0.65);
+  }
+
+  /* Desktop fox pet overlay */
+  .desk-pet-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .desk-pet-layer.is-hidden {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .desk-pet-body {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 66px;
+    height: 64px;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    will-change: transform;
+  }
+
+  .desk-pet-body.is-dragging {
+    cursor: grabbing;
+  }
+
+  .desk-pet-layer.is-hidden .desk-pet-body {
+    pointer-events: none;
+  }
+
+  .desk-pet-actor {
+    position: relative;
+    width: 66px;
+    height: 64px;
+    transform-origin: center bottom;
+  }
+
+  .desk-pet-actor.is-facing-left {
+    transform: scaleX(-1);
+  }
+
+  .desk-pet-actor.is-failure-shake {
+    animation: desk-pet-shake 350ms ease-out 1;
+  }
+
+  .desk-pet-actor.is-facing-left.is-failure-shake {
+    animation: desk-pet-shake-left 350ms ease-out 1;
+  }
+
+  .desk-pet-sprite {
+    display: block;
+    width: 66px;
+    height: 64px;
+    image-rendering: pixelated;
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 3px 2px rgba(24, 20, 16, 0.35));
+  }
+
+  .desk-pet-sprite--idle {
+    background-image: var(--pet-idle-img);
+    background-size: 264px 64px;
+    animation: desk-pet-idle 0.72s steps(4) infinite;
+  }
+
+  .desk-pet-sprite--run {
+    background-image: var(--pet-run-img);
+    background-size: 396px 64px;
+    animation: desk-pet-run 0.45s steps(6) infinite;
+  }
+
+  .desk-pet-sprite--jump-up,
+  .desk-pet-sprite--drag {
+    background-image: var(--pet-jump-img);
+    background-size: 132px 64px;
+    background-position: 0 0;
+  }
+
+  .desk-pet-sprite--jump-down {
+    background-image: var(--pet-jump-img);
+    background-size: 132px 64px;
+    background-position: -66px 0;
+  }
+
+  .desk-pet-sprite--failure {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 66px;
+    height: 72px;
+    background-image: var(--pet-sweat-img);
+    background-size: 66px 72px;
+    background-position: 0 0;
+  }
+
+  @keyframes desk-pet-idle {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: -264px 0;
+    }
+  }
+
+  @keyframes desk-pet-run {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: -396px 0;
+    }
+  }
+
+  @keyframes desk-pet-shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    20% {
+      transform: translateX(-4px);
+    }
+    45% {
+      transform: translateX(4px);
+    }
+    70% {
+      transform: translateX(-3px);
+    }
+    85% {
+      transform: translateX(2px);
+    }
+  }
+
+  @keyframes desk-pet-shake-left {
+    0%,
+    100% {
+      transform: scaleX(-1) translateX(0);
+    }
+    20% {
+      transform: scaleX(-1) translateX(-4px);
+    }
+    45% {
+      transform: scaleX(-1) translateX(4px);
+    }
+    70% {
+      transform: scaleX(-1) translateX(-3px);
+    }
+    85% {
+      transform: scaleX(-1) translateX(2px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .desk-pet-sprite,
+    .desk-pet-actor.is-failure-shake,
+    .desk-pet-actor.is-facing-left.is-failure-shake {
+      animation: none;
+    }
+  }
 }
 
 @layer responsive {

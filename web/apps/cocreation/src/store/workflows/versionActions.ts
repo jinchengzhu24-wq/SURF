@@ -20,6 +20,7 @@ import {
   resetDraftFromVersion,
   validationError,
 } from "../editorStore";
+import { notifyPetReplyFailure, notifyPetReplySuccess } from "../petStore";
 import {
   applySession,
   canEditSelected,
@@ -192,6 +193,7 @@ export async function ensureAssessment(versionId: string): Promise<void> {
     assessmentRetryCounts.delete(versionId);
     assessmentIdempotencyKeys.delete(versionId);
     setAssessmentFailure(versionId, null);
+    notifyPetReplySuccess();
     hideGlobalNotice();
     clearReplyNotice();
     void ensureVisibleTranslations();
@@ -202,10 +204,14 @@ export async function ensureAssessment(versionId: string): Promise<void> {
       // Keep retrying in the background, but tell the player at once and offer a manual retry.
       const autoRetrying = scheduleAssessmentRetry(versionId);
       setAssessmentFailure(versionId, { error: err, autoRetrying });
+      if (!autoRetrying) {
+        notifyPetReplyFailure();
+      }
       return;
     }
     setAssessmentFailure(versionId, null);
     if (!isDeadlineExpired.value) {
+      notifyPetReplyFailure();
       showError(err, () => void ensureAssessment(versionId), { versionId });
     }
   } finally {

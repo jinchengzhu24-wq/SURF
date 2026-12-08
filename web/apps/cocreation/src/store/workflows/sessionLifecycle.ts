@@ -7,6 +7,7 @@ import {
   stopChatTimer,
 } from "../chatStore";
 import { deadlineClock } from "../deadlineClock";
+import { resetPetReaction } from "../petStore";
 import {
   activeCoordinateLink,
   clearUnsavedMapDraft,
@@ -355,6 +356,7 @@ export function destroyWorkflows(): void {
   cancelBinaryRefreshTimer();
   cancelComponentRecoveryTimer();
   clearTranslationRetryTimer();
+  resetPetReaction();
   deadlineClock.destroy();
   destroyBridge();
 }

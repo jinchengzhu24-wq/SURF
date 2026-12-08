@@ -1,11 +1,15 @@
 import type { JSX } from "preact";
+import playerIdleImg from "../../assets/pet/player-idle.png";
 import { t } from "../../i18n";
+import { petVisible, togglePetVisible } from "../../store/petStore";
 import { headerStatus, language } from "../../store/sessionStore";
 import { DeadlineBadge } from "./DeadlineBadge";
 
 export function Topbar(): JSX.Element {
   const lang = language.value;
   const status = headerStatus.value;
+  const showPet = petVisible.value;
+  const petToggleTitle = t(lang, showPet ? "petToggleHide" : "petToggleShow");
 
   return (
     <header class="topbar">
@@ -19,6 +23,22 @@ export function Topbar(): JSX.Element {
         </div>
       </div>
       <div class="topbar-actions">
+        <button
+          type="button"
+          class={`pet-toggle-btn${showPet ? " is-on" : ""}`}
+          data-testid="pet-toggle-btn"
+          aria-pressed={showPet}
+          aria-label={petToggleTitle}
+          title={petToggleTitle}
+          onClick={togglePetVisible}
+        >
+          <span
+            class="pet-toggle-icon"
+            style={{ backgroundImage: `url(${playerIdleImg})` }}
+            aria-hidden="true"
+          />
+          <span>{t(lang, "petToggleLabel")}</span>
+        </button>
         <DeadlineBadge />
         <div class={`prototype-status ${status.state}`}>
           <span class="status-dot" aria-hidden="true" />

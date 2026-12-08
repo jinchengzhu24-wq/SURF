@@ -19,6 +19,7 @@ import {
   stopChatTimer,
 } from "../chatStore";
 import { isDirty, resetDraftFromVersion } from "../editorStore";
+import { notifyPetReplyFailure, notifyPetReplySuccess } from "../petStore";
 import {
   applySession,
   binaryFlowActive,
@@ -125,6 +126,9 @@ export async function submitBinaryAction(action: PendingBinaryAction): Promise<v
           });
     applySession(updated);
     clearBinaryPendingState();
+    if (action.kind !== "cancel") {
+      notifyPetReplySuccess();
+    }
     void ensureVisibleTranslations();
   } catch (error) {
     let err = asStructuredError(error);
@@ -132,13 +136,18 @@ export async function submitBinaryAction(action: PendingBinaryAction): Promise<v
     chatStatus.value = "error";
     const isBusy = Boolean(err.code && BINARY_BUSY_ERROR_CODES.has(err.code));
     const isStale = Boolean(err.code && BINARY_STALE_ERROR_CODES.has(err.code));
+    let committed = false;
     try {
       const latest = await api.getSession(sid);
       applySession(latest);
       err = recoverMessageFailure(err, latest, action);
       chatError.value = err;
       if (isBinaryActionCommitted(latest, action)) {
+        committed = true;
         clearBinaryPendingState();
+        if (action.kind !== "cancel") {
+          notifyPetReplySuccess();
+        }
       } else if (isStale || (!err.retryable && !isBusy)) {
         persistPendingBinary(null);
       }
@@ -146,6 +155,9 @@ export async function submitBinaryAction(action: PendingBinaryAction): Promise<v
       if (isStale || (!err.retryable && !isBusy)) {
         persistPendingBinary(null);
       }
+    }
+    if (!committed) {
+      notifyPetReplyFailure();
     }
   } finally {
     stopChatTimer();
@@ -234,6 +246,8 @@ async function refreshBinarySessionLightweight(): Promise<void> {
   }
 
   const previousVersionId = session.value?.currentVersionId;
+  const previousFlowStatus = session.value?.proposalFlowState?.status;
+  const hadPendingBinary = Boolean(pendingBinary.value);
   applySession(latest);
 
   if (pendingBinary.value && isBinaryActionCommitted(latest, pendingBinary.value)) {
@@ -250,6 +264,21 @@ async function refreshBinarySessionLightweight(): Promise<void> {
     }
   } else if (pendingBinary.value && chatError.value) {
     chatError.value = recoverMessageFailure(chatError.value, latest, pendingBinary.value);
+  }
+
+  if (previousFlowStatus === "planning") {
+    const nextStatus = latest.proposalFlowState?.status;
+    if (
+      nextStatus === "proposal_ready" ||
+      (hadPendingBinary &&
+        nextStatus !== "cancelled" &&
+        nextStatus !== "planning" &&
+        nextStatus !== "retry_pending")
+    ) {
+      notifyPetReplySuccess();
+    } else if (nextStatus === "retry_pending") {
+      notifyPetReplyFailure();
+    }
   }
 
   const pm = pendingMessage.value;

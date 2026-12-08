@@ -11,6 +11,7 @@ import {
 } from "./store/sessionStore";
 import { destroyWorkflows, initializeSession } from "./store/workflows";
 import { ChatPanel } from "./components/Chat/ChatPanel";
+import { DeskPet } from "./components/Common/DeskPet";
 import { FinalizeModal } from "./components/Common/FinalizeModal";
 import { TechnicalDetails } from "./components/Common/TechnicalDetails";
 import { TooltipOverlay } from "./components/Common/Tooltip";
@@ -96,6 +97,7 @@ export function App(): JSX.Element {
 
       <FinalizeModal />
       <TooltipOverlay />
+      {workspaceActive ? <DeskPet /> : null}
     </div>
   );
 }

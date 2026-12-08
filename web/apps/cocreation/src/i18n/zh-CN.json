@@ -474,5 +474,8 @@
   "errors.REQUEST_FAILED": "请求未能获得有效的服务器响应，请重试。",
   "errors.INVALID_JSON": "服务器返回了无法解析的 JSON 响应，可安全重试且不会产生重复记录。",
   "errors.NETWORK_ERROR": "网络连接失败，未能连上服务器。请检查网络后重试。",
-  "errors.UNSAFE_NAVIGATION_URL": "出于安全限制，已拦截该试玩链接。"
+  "errors.UNSAFE_NAVIGATION_URL": "出于安全限制，已拦截该试玩链接。",
+  "petToggleLabel": "桌宠",
+  "petToggleHide": "隐藏桌面小狐狸",
+  "petToggleShow": "显示桌面小狐狸"
 }

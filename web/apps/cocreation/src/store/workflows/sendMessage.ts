@@ -13,6 +13,7 @@ import {
   recoverMessageFailure, setComposerText, setProposalMode, showReplyNotice,
   startChatTimer, stopChatTimer,
 } from "../chatStore";
+import { notifyPetReplyFailure, notifyPetReplySuccess } from "../petStore";
 import {
   activeChallengeState, applySession, binaryFlowActive, busy, canEditSelected,
   hideGlobalNotice, isDeadlineExpired, language, latestRevisionOfferTurnId,
@@ -204,6 +205,7 @@ function finishPendingMessageSuccess(cardAction: boolean): void {
   clearPendingMessage();
   chatStatus.value = "idle";
   chatError.value = null;
+  notifyPetReplySuccess();
 }
 
 /**
@@ -335,6 +337,7 @@ function showMessageFailure(err: StructuredErrorLike, autoRetried: boolean): voi
   chatAutoRetryExhausted.value = autoRetried && Boolean(err.retryable && pendingMessage.value);
   chatStatus.value = "error";
   chatError.value = err;
+  notifyPetReplyFailure();
 }
 
 /** Cancelled automatic retry: nothing was committed, the text returns to the composer. */
