@@ -2855,8 +2855,8 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 132px;
-    height: 128px;
+    width: 116px;
+    height: 112px;
     pointer-events: auto;
     cursor: grab;
     touch-action: none;
@@ -2874,8 +2874,8 @@
 
   .desk-pet-actor {
     position: relative;
-    width: 132px;
-    height: 128px;
+    width: 116px;
+    height: 112px;
     transform-origin: center bottom;
   }
 
@@ -2893,47 +2893,140 @@
 
   .desk-pet-sprite {
     display: block;
-    width: 132px;
-    height: 128px;
+    width: 116px;
+    height: 112px;
     image-rendering: pixelated;
     background-repeat: no-repeat;
-    filter: drop-shadow(0 5px 3px rgba(24, 20, 16, 0.38));
+    filter: drop-shadow(0 4px 3px rgba(24, 20, 16, 0.36));
   }
 
   .desk-pet-sprite--idle {
     background-image: var(--pet-idle-img);
-    background-size: 528px 128px;
+    background-size: 464px 112px;
     animation: desk-pet-idle 0.72s steps(4) infinite;
   }
 
   .desk-pet-sprite--run {
     background-image: var(--pet-run-img);
-    background-size: 792px 128px;
+    background-size: 696px 112px;
     animation: desk-pet-run 0.45s steps(6) infinite;
   }
 
   .desk-pet-sprite--jump-up,
   .desk-pet-sprite--drag {
     background-image: var(--pet-jump-img);
-    background-size: 264px 128px;
+    background-size: 232px 112px;
     background-position: 0 0;
   }
 
   .desk-pet-sprite--jump-down {
     background-image: var(--pet-jump-img);
-    background-size: 264px 128px;
-    background-position: -132px 0;
+    background-size: 232px 112px;
+    background-position: -116px 0;
   }
 
   .desk-pet-sprite--failure {
     position: absolute;
     bottom: 0;
     left: 0;
-    width: 132px;
-    height: 144px;
+    width: 116px;
+    height: 126px;
     background-image: var(--pet-sweat-img);
-    background-size: 132px 144px;
+    background-size: 116px 126px;
     background-position: 0 0;
+  }
+
+  .desk-pet-bubble {
+    --pet-bubble-bg: var(--paper);
+    --pet-bubble-border: var(--wood-dark);
+    --pet-bubble-bevel: #fff9ea;
+    --pet-bubble-shadow: rgba(52, 31, 18, 0.38);
+    --pet-bubble-ink: var(--ink);
+    position: fixed;
+    top: 0;
+    left: 0;
+    max-width: min(248px, calc(100vw - 24px));
+    padding: 8px 11px;
+    border: 2px solid var(--pet-bubble-border);
+    border-radius: var(--radius-pixel);
+    color: var(--pet-bubble-ink);
+    background: var(--pet-bubble-bg);
+    box-shadow:
+      inset 0 0 0 2px var(--pet-bubble-bevel),
+      3px 3px 0 var(--pet-bubble-shadow);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.45;
+    pointer-events: none;
+    will-change: transform;
+    animation: desk-pet-bubble-in 160ms ease-out;
+  }
+
+  .desk-pet-bubble p {
+    margin: 0;
+    white-space: normal;
+  }
+
+  .desk-pet-bubble[data-tone="thinking"] {
+    --pet-bubble-bg: #fbf3dc;
+    --pet-bubble-border: #6c4a1e;
+    --pet-bubble-bevel: #fff7df;
+    --pet-bubble-shadow: rgba(52, 31, 18, 0.36);
+  }
+
+  .desk-pet-bubble[data-tone="success"] {
+    --pet-bubble-bg: #eef6e1;
+    --pet-bubble-border: #2f5e1e;
+    --pet-bubble-bevel: #f9fdf2;
+    --pet-bubble-shadow: rgba(35, 58, 25, 0.36);
+  }
+
+  .desk-pet-bubble[data-tone="warning"] {
+    --pet-bubble-bg: #fcece4;
+    --pet-bubble-border: #8f3a27;
+    --pet-bubble-bevel: #fff7f2;
+    --pet-bubble-shadow: rgba(72, 29, 20, 0.36);
+    --pet-bubble-ink: #542117;
+  }
+
+  .desk-pet-bubble[data-tone="fun"] {
+    --pet-bubble-bg: #fff6de;
+    --pet-bubble-border: #7a4c1d;
+    --pet-bubble-bevel: #fffdf4;
+    --pet-bubble-shadow: rgba(52, 31, 18, 0.36);
+  }
+
+  .desk-pet-bubble::after {
+    content: "";
+    position: absolute;
+    left: var(--bubble-tail-x, 50%);
+    width: 10px;
+    height: 10px;
+    background: var(--pet-bubble-bg);
+  }
+
+  .desk-pet-bubble[data-placement="above"]::after {
+    bottom: -7px;
+    border-right: 2px solid var(--pet-bubble-border);
+    border-bottom: 2px solid var(--pet-bubble-border);
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  .desk-pet-bubble[data-placement="below"]::after {
+    top: -7px;
+    border-left: 2px solid var(--pet-bubble-border);
+    border-top: 2px solid var(--pet-bubble-border);
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  @keyframes desk-pet-bubble-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   @keyframes desk-pet-idle {
@@ -2941,7 +3034,7 @@
       background-position: 0 0;
     }
     to {
-      background-position: -528px 0;
+      background-position: -464px 0;
     }
   }
 
@@ -2950,7 +3043,7 @@
       background-position: 0 0;
     }
     to {
-      background-position: -792px 0;
+      background-position: -696px 0;
     }
   }
 
@@ -2960,16 +3053,16 @@
       transform: translateX(0);
     }
     20% {
-      transform: translateX(-6px);
+      transform: translateX(-5px);
     }
     45% {
-      transform: translateX(6px);
+      transform: translateX(5px);
     }
     70% {
-      transform: translateX(-4px);
+      transform: translateX(-3px);
     }
     85% {
-      transform: translateX(3px);
+      transform: translateX(2px);
     }
   }
 
@@ -2979,21 +3072,22 @@
       transform: scaleX(-1) translateX(0);
     }
     20% {
-      transform: scaleX(-1) translateX(-6px);
+      transform: scaleX(-1) translateX(-5px);
     }
     45% {
-      transform: scaleX(-1) translateX(6px);
+      transform: scaleX(-1) translateX(5px);
     }
     70% {
-      transform: scaleX(-1) translateX(-4px);
+      transform: scaleX(-1) translateX(-3px);
     }
     85% {
-      transform: scaleX(-1) translateX(3px);
+      transform: scaleX(-1) translateX(2px);
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .desk-pet-sprite,
+    .desk-pet-bubble,
     .desk-pet-actor.is-failure-shake,
     .desk-pet-actor.is-facing-left.is-failure-shake {
       animation: none;

@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { Topbar } from "../components/Workspace/Topbar";
+import { t } from "../i18n";
 import { localStore, storageKeys } from "../storage/safeStorage";
 import {
   assessingVersionIds,
@@ -12,10 +13,12 @@ import {
   composerText,
   setComposerText,
 } from "../store/chatStore";
+import { draftRows, validationError } from "../store/editorStore";
 import { petVisible, resetPetReaction, setPetVisible } from "../store/petStore";
 import {
   applySession,
   busy,
+  finalizeModalOpen,
   formalStandaloneBlocked,
   language,
   selectedVersionId,
@@ -84,7 +87,10 @@ afterEach(() => {
   chatStatus.value = "idle";
   chatError.value = null;
   busy.value = false;
+  finalizeModalOpen.value = false;
   formalStandaloneBlocked.value = false;
+  validationError.value = null;
+  draftRows.value = [];
   resetPetReaction();
   setPetVisible(true);
   localStore.remove(storageKeys.petVisible());
@@ -110,7 +116,7 @@ describe("DeskPet workspace integration", () => {
     expect(screen.getByTestId("desk-pet-layer")).toBeTruthy();
   });
 
-  it("toggles visibility via Topbar without resetting position or ongoing run state", () => {
+  it("toggles visibility via Topbar without resetting position, running pose, or bubble", async () => {
     vi.spyOn(workflows, "initializeSession").mockResolvedValue();
     setActiveWorkspaceSession();
     chatStatus.value = "waiting";
@@ -120,9 +126,15 @@ describe("DeskPet workspace integration", () => {
     const pet = screen.getByTestId("desk-pet");
     const toggleBtn = screen.getByTestId("pet-toggle-btn");
 
+    await waitFor(() => {
+      expect(pet.getAttribute("data-pose")).toBe("run");
+      expect(screen.getByTestId("desk-pet-bubble").textContent).toBe(
+        t("zh-CN", "petSpeech.thinkChat"),
+      );
+    });
+
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
     expect(layer.getAttribute("data-hidden")).toBe("false");
-    expect(pet.getAttribute("data-pose")).toBe("run");
 
     const beforeTransform = pet.style.transform;
     fireEvent.click(toggleBtn);
@@ -153,7 +165,7 @@ describe("DeskPet workspace integration", () => {
     expect(screen.getByTestId("pet-toggle-btn").textContent).toContain("桌宠");
   });
 
-  it("links sendMessage thinking, reply jump, and non-retryable failure", async () => {
+  it("links sendMessage thinking, reply jump, and non-retryable failure with speech bubbles", async () => {
     vi.spyOn(workflows, "initializeSession").mockResolvedValue();
     const s = setActiveWorkspaceSession();
     render(<App />);
@@ -171,6 +183,7 @@ describe("DeskPet workspace integration", () => {
     const pendingSend = workflows.sendMessage();
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("run");
+      expect(screen.getByTestId("desk-pet-bubble").getAttribute("data-tone")).toBe("thinking");
     });
 
     resolveReply({
@@ -195,9 +208,10 @@ describe("DeskPet workspace integration", () => {
     await pendingSend;
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("jump_up");
+      expect(screen.getByTestId("desk-pet-bubble").getAttribute("data-tone")).toBe("success");
     });
 
-    // Non-retryable failure triggers sweat pose
+    // Non-retryable failure triggers sweat pose and warning speech
     vi.spyOn(api, "sendMessage").mockRejectedValueOnce({
       code: "INVALID_REQUEST",
       message: "Bad request",
@@ -207,6 +221,9 @@ describe("DeskPet workspace integration", () => {
     await workflows.sendMessage();
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("failure");
+      expect(screen.getByTestId("desk-pet-bubble").textContent).toBe(
+        t("zh-CN", "petSpeech.replyFailure"),
+      );
     });
   });
 
@@ -227,6 +244,9 @@ describe("DeskPet workspace integration", () => {
     const pendingAssessment = workflows.ensureAssessment("v1");
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("run");
+      expect(screen.getByTestId("desk-pet-bubble").textContent).toBe(
+        t("zh-CN", "petSpeech.thinkAssessment"),
+      );
     });
 
     resolveAssessment({
@@ -241,6 +261,9 @@ describe("DeskPet workspace integration", () => {
     await pendingAssessment;
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("jump_up");
+      expect(screen.getByTestId("desk-pet-bubble").textContent).toBe(
+        t("zh-CN", "petSpeech.replyReady"),
+      );
     });
 
     // Non-retryable opening assessment error triggers failure sweat
@@ -269,5 +292,57 @@ describe("DeskPet workspace integration", () => {
     await waitFor(() => {
       expect(pet.getAttribute("data-pose")).toBe("failure");
     });
+  });
+
+  it("shows a contextual guide bubble on click without triggering drag", async () => {
+    vi.spyOn(workflows, "initializeSession").mockResolvedValue();
+    setActiveWorkspaceSession();
+    draftRows.value = [SAMPLE_ROWS[0], "#.##.......#", ...SAMPLE_ROWS.slice(2)];
+
+    render(<App />);
+    const pet = screen.getByTestId("desk-pet");
+
+    fireEvent.pointerDown(pet, { pointerId: 1, button: 0, clientX: 500, clientY: 500 });
+    fireEvent.pointerUp(pet, { pointerId: 1, button: 0, clientX: 502, clientY: 501 });
+
+    await waitFor(() => {
+      const bubble = screen.getByTestId("desk-pet-bubble");
+      expect(bubble.getAttribute("data-source")).toBe("click");
+      expect(bubble.textContent).toBe(t("zh-CN", "petSpeech.guideSaveDraft"));
+    });
+    expect(pet.getAttribute("data-pose")).toBe("idle");
+  });
+
+  it("triggers fixed 30s idle guide only when user is inactive and not typing", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(workflows, "initializeSession").mockResolvedValue();
+    setActiveWorkspaceSession();
+    render(<App />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByTestId("desk-pet-bubble")).toBeNull();
+
+    // Typing resets activity and suppresses idle guide
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    await act(async () => {
+      setComposerText("thinking of a wall");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(screen.queryByTestId("desk-pet-bubble")).toBeNull();
+
+    // After 30s of true inactivity since typing, idle guide appears
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    const bubble = screen.getByTestId("desk-pet-bubble");
+    expect(bubble.getAttribute("data-source")).toBe("guide");
+    expect(bubble.getAttribute("data-tone")).toBe("guide");
   });
 });
