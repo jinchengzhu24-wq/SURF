@@ -10,7 +10,7 @@ AI_Exchange/
 # Secrets, local databases, logs, and research outputs
 .env
 .env.*
-SERVER.md
+docs/archive/logic/
 *.db
 *.db-wal
 *.db-shm
@@ -61,7 +61,6 @@ tests/
 docs/
 README.md
 AGENTS.md
-Nodes.md
 
 # Preserve web static assets (e.g. favicon.png) even though root *.png is ignored
 !web/**/*.png

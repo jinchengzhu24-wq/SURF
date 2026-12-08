@@ -94,11 +94,9 @@ crashlytics-build.properties
 # Unity WebGL build output
 /WebGLBuild/
 
-# Local documentation
+# Local documentation (personal reading copies; SERVER.md, NODES.md, STRATEGY.md live here)
 /AI_Exchange/
-/SERVER.md
-/Nodes.md
-/Draft_question.md
+/docs/archive/logic/
 
 # Local image assets
 /共创流程图.png

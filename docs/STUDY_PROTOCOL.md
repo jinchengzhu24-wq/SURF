@@ -63,7 +63,7 @@ Matchmaking Dashboard（`/frontend/`）提供双标签工作台：`Matches & Ses
 
 ## 演示与公网入口
 
-- 直接进入 `/cocreation/` 创建独立 `algorithm_demo` 会话。`server/core/generator.py` 沿用两箱、两目标、水域、结构模板和反向拉箱思路，生成可解的 10×12 Draft。重生成只替换候选，显式进入才固化 Stage 1。Demo 无正式期限、无在线房间同步或匹配记录，采用 **TTL 过期清理**（`delete_expired_demo_sessions`），不误删其他并发用户的活跃 Demo，也绝不触碰正式研究数据。
+- 直接进入 `/cocreation/` 创建独立 `algorithm_demo` 会话。`server/core/generator.py` 沿用两箱、两目标、水域、结构模板和反向拉箱思路，生成可解的 12×10 Draft。重生成只替换候选，显式进入才固化 Stage 1。Demo 无正式期限、无在线房间同步或匹配记录，采用 **TTL 过期清理**（`delete_expired_demo_sessions`），不误删其他并发用户的活跃 Demo，也绝不触碰正式研究数据。
 - [deploy/nginx-sokoban.conf](../deploy/nginx-sokoban.conf) 以 `https://sokobanaidemo.top` 的 `/game/`、`/frontend/`、`/cocreation/`、`/survey/`、`/tutorial/` 为公开路径，统一反向代理至单个上游 `127.0.0.1:8000`（`/cocreation/` 与 `/api/` 保留 135 秒 LLM 超时，`/survey`、`/tutorial` 及旧 PDF 兼容重定向保留原始查询参数与 `no-cache` 头），并对 `X-Forwarded-Proto` 按可信代理白名单加固。直接访问 `/survey/` 可进入独立双语预览/测试模式（`entrySource="standalone"`），不污染正式匹配研究导出。
 - 游戏页 `DATA DASHBOARD` 按钮通过原生 `<dialog>` 验证密码（`POST /verify-dashboard-password`）后新标签页打开 `/frontend/`。大厅静态房间码输入由 `web/apps/webgl-bridge`（`ResizeObserver`）与 `BrowserNavigation.jslib` 同步，生成码只读可选中，加入码可粘贴并归一化为六位字母数字。共创网页保留中英文两套界面。
 

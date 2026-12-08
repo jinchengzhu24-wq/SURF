@@ -1,10 +1,10 @@
-# 8010 入口语义评测
+# 共创入口语义评测
 
-本文件说明独立入口语义评测的覆盖、离线验收和采样方法。工作台运行契约见 [8010 回复可靠性](../../docs/REPLY_RELIABILITY.md)。
+本文件说明独立入口语义评测的覆盖、离线验收和采样方法。工作台运行契约见 [共创回复可靠性](../../docs/REPLY_RELIABILITY.md)。
 
 ## 当前覆盖
 
-`turn_understanding_v1.json` 包含 41 个明确标为 `synthetic` 的合成案例和两张可解地图：中英文评价、意图、难度愿望路由（`routeTarget` 预期）、标签解释、思路询问、明确/模糊修改、Proposal 按钮、三问主题中的短回答、保护实体、改变方向及 Stage 切换。
+`turn_understanding_v1.json` 包含 47 个明确标为 `synthetic` 的合成案例和两张可解地图：中英文评价、意图、难度与空间方向愿望路由（`routeTarget` 预期）、标签解释、思路询问、明确/模糊修改、Proposal 按钮、三问主题中的短回答、保护实体、改变方向及 Stage 切换。
 
 运行入口复用生产 `classify_turn_understanding`，只检查表达行为、所指元素和修改属性的理解。Stage 切换案例检查当前快照构造及入口分类，**不证明完整回复一定纠正了历史坐标**。不满意案例是独立评价，不模拟活跃质疑流程。完整正文、橙卡、分歧、方案授权/执行仍由既有回归和人工复核覆盖。
 
@@ -28,7 +28,6 @@ pytest tests/server/test_semantic_eval.py tests/server/test_reliability_report.p
   "suiteHash": "validate 返回的完整 suiteHash",
   "repeats": 3,
   "model": "kimi-k2.6",
-  "sourceHash": "按路径排序拼接 cocreation/llm/ 顶层 *.py 的字节后计算的 SHA-256",
   "runs": [
     {
       "caseId": "zh_crowded",
@@ -46,7 +45,7 @@ pytest tests/server/test_semantic_eval.py tests/server/test_reliability_report.p
 }
 ```
 
-这只是格式示例，不是实测结果。运行错误用 `errorCode` 记录，缺失样本留在总分母，不能只挑成功输出计算。拒绝未知案例、重复样本和套件不一致的数据；同案例重复测量报告不稳定表现。比较需使用同一套件及相同重复次数，报告逐案例退化/改善和模型、代码来源信息。
+这只是格式示例，不是实测结果。`score` 只校验 `suiteHash`、案例和重复次数；模型名与代码版本（例如 commit 哈希）可以作为附加字段记录，工具不校验。运行错误用 `errorCode` 记录，缺失样本留在总分母，不能只挑成功输出计算。拒绝未知案例、重复样本和套件不一致的数据；同案例重复测量报告不稳定表现。比较需使用同一套件及相同重复次数，报告逐案例退化/改善和模型、代码来源信息。
 
 ```powershell
 python -m server.tools.semantic_eval score server/evaluations/runs/baseline.json
@@ -54,11 +53,11 @@ python -m server.tools.semantic_eval score server/evaluations/runs/baseline.json
 
 ## 可选真实 Kimi 采样
 
-有本轮明确授权时才运行 `run --live`。它使用进程环境中的 8010 Kimi 配置调用提供商，不读取 8000 的 DeepSeek 配置。该工具不访问工作台 HTTP、会话或 SQLite，不改变地图，也不把研究评测预期发给模型。
+有本轮明确授权时才运行 `run --live`。它使用进程环境中的共创 Kimi 配置（`COCREATION_LLM_*`）调用提供商，不读取 DG 的 DeepSeek 配置（`DEEPSEEK_*`）。该工具不访问工作台 HTTP、会话或 SQLite，不改变地图，也不把研究评测预期发给模型。
 
 ```powershell
 New-Item -ItemType Directory -Force server/evaluations/runs
 python -m server.tools.semantic_eval run --live --repeats 3 --output server/evaluations/runs/baseline.json
 ```
 
-41 案例重复三次意味着 123 次逻辑分类请求，生产函数内部还可能重试，产生真实费用与耗时。输出路径必须不存在；每完成一个样本保存一次，中断后已有结果可离线评分。运行结果目录已加入 Git 忽略。采样分数用于比较同一套件的入口理解，线上交付与语义质量另行复核。旧采样需先核对套件哈希与重复次数。
+47 个案例重复三次意味着 141 次逻辑分类请求，生产函数内部还可能重试，产生真实费用与耗时。输出路径必须不存在；每完成一个样本保存一次，中断后已有结果可离线评分。运行结果目录已加入 Git 忽略。采样分数用于比较同一套件的入口理解，线上交付与语义质量另行复核。旧采样需先核对套件哈希与重复次数。
