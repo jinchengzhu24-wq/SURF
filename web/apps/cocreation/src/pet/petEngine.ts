@@ -1,16 +1,16 @@
-export const PET_SPRITE_WIDTH = 66;
-export const PET_SPRITE_HEIGHT = 64;
-export const PET_TOP_INSET = 18;
-export const PET_SIDE_INSET = 6;
+export const PET_SPRITE_WIDTH = 132;
+export const PET_SPRITE_HEIGHT = 128;
+export const PET_TOP_INSET = 36;
+export const PET_SIDE_INSET = 12;
 
-export const PET_GRAVITY = 1500;
-export const PET_WALL_RESTITUTION = 0.4;
-export const PET_FLOOR_RESTITUTION = 0.28;
-export const PET_FLOOR_BOUNCE_SLEEP_VY = 90;
-export const PET_FLOOR_FRICTION = 1050;
+export const PET_GRAVITY = 3200;
+export const PET_WALL_RESTITUTION = 0.32;
+export const PET_FLOOR_RESTITUTION = 0.22;
+export const PET_FLOOR_BOUNCE_SLEEP_VY = 140;
+export const PET_FLOOR_FRICTION = 1800;
 export const PET_STOP_VX = 8;
-export const PET_MAX_THROW_SPEED = 1400;
-export const PET_JUMP_SPEED = 480;
+export const PET_MAX_THROW_SPEED = 1800;
+export const PET_JUMP_SPEED = 860;
 
 export const PET_RUN_CYCLE_MS = 450;
 export const PET_RUN_CYCLES = 4;

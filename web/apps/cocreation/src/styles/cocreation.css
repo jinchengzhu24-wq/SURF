@@ -2757,6 +2757,7 @@
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 800;
+    line-height: 1;
     cursor: pointer;
     transition: background-color 120ms ease, transform 80ms ease;
   }
@@ -2783,14 +2784,14 @@
   }
 
   .pet-toggle-icon {
-    display: inline-block;
-    width: 22px;
+    display: block;
+    width: 21px;
     height: 22px;
     flex: 0 0 auto;
     image-rendering: pixelated;
     background-repeat: no-repeat;
-    background-size: 88px 22px;
-    background-position: 0 0;
+    background-size: 132px 32px;
+    background-position: -3px -10px;
   }
 
   .pet-toggle-btn:not(.is-on) .pet-toggle-icon {
@@ -2816,8 +2817,8 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 66px;
-    height: 64px;
+    width: 132px;
+    height: 128px;
     pointer-events: auto;
     cursor: grab;
     touch-action: none;
@@ -2835,8 +2836,8 @@
 
   .desk-pet-actor {
     position: relative;
-    width: 66px;
-    height: 64px;
+    width: 132px;
+    height: 128px;
     transform-origin: center bottom;
   }
 
@@ -2854,46 +2855,46 @@
 
   .desk-pet-sprite {
     display: block;
-    width: 66px;
-    height: 64px;
+    width: 132px;
+    height: 128px;
     image-rendering: pixelated;
     background-repeat: no-repeat;
-    filter: drop-shadow(0 3px 2px rgba(24, 20, 16, 0.35));
+    filter: drop-shadow(0 5px 3px rgba(24, 20, 16, 0.38));
   }
 
   .desk-pet-sprite--idle {
     background-image: var(--pet-idle-img);
-    background-size: 264px 64px;
+    background-size: 528px 128px;
     animation: desk-pet-idle 0.72s steps(4) infinite;
   }
 
   .desk-pet-sprite--run {
     background-image: var(--pet-run-img);
-    background-size: 396px 64px;
+    background-size: 792px 128px;
     animation: desk-pet-run 0.45s steps(6) infinite;
   }
 
   .desk-pet-sprite--jump-up,
   .desk-pet-sprite--drag {
     background-image: var(--pet-jump-img);
-    background-size: 132px 64px;
+    background-size: 264px 128px;
     background-position: 0 0;
   }
 
   .desk-pet-sprite--jump-down {
     background-image: var(--pet-jump-img);
-    background-size: 132px 64px;
-    background-position: -66px 0;
+    background-size: 264px 128px;
+    background-position: -132px 0;
   }
 
   .desk-pet-sprite--failure {
     position: absolute;
     bottom: 0;
     left: 0;
-    width: 66px;
-    height: 72px;
+    width: 132px;
+    height: 144px;
     background-image: var(--pet-sweat-img);
-    background-size: 66px 72px;
+    background-size: 132px 144px;
     background-position: 0 0;
   }
 
@@ -2902,7 +2903,7 @@
       background-position: 0 0;
     }
     to {
-      background-position: -264px 0;
+      background-position: -528px 0;
     }
   }
 
@@ -2911,7 +2912,7 @@
       background-position: 0 0;
     }
     to {
-      background-position: -396px 0;
+      background-position: -792px 0;
     }
   }
 
@@ -2921,16 +2922,16 @@
       transform: translateX(0);
     }
     20% {
-      transform: translateX(-4px);
+      transform: translateX(-6px);
     }
     45% {
-      transform: translateX(4px);
+      transform: translateX(6px);
     }
     70% {
-      transform: translateX(-3px);
+      transform: translateX(-4px);
     }
     85% {
-      transform: translateX(2px);
+      transform: translateX(3px);
     }
   }
 
@@ -2940,16 +2941,16 @@
       transform: scaleX(-1) translateX(0);
     }
     20% {
-      transform: scaleX(-1) translateX(-4px);
+      transform: scaleX(-1) translateX(-6px);
     }
     45% {
-      transform: scaleX(-1) translateX(4px);
+      transform: scaleX(-1) translateX(6px);
     }
     70% {
-      transform: scaleX(-1) translateX(-3px);
+      transform: scaleX(-1) translateX(-4px);
     }
     85% {
-      transform: scaleX(-1) translateX(2px);
+      transform: scaleX(-1) translateX(3px);
     }
   }
 
