@@ -49,7 +49,6 @@ class ChatPipelineResult:
     move: str
     guidance: dict[str, Any]
     assessment: dict[str, Any] | None = None
-    design_context_patch: dict[str, Any] | None = None
     model: str = ""
     attempts_used: int = 0
     request_id: str = ""
@@ -60,6 +59,12 @@ class ChatPipelineResult:
     attempt_failures: tuple[AttemptFailure, ...] = ()
     # Counts-only record of the server-derived map links: {"count": int, "error": bool}.
     link_stats: dict[str, Any] = field(default_factory=lambda: {"count": 0, "error": False})
+    # Raw optional `usedNotes` ids; the caller maps them to notes and ignores unknown ones.
+    used_notes: tuple[str, ...] = ()
+
+
+def _note_refs(payload: Any) -> tuple[str, ...]:
+    return tuple(str(ref).strip() for ref in getattr(payload, "used_notes", ()) or ())
 
 
 def _latest_user_message(conversation: Sequence[Mapping[str, Any]]) -> str:
@@ -298,7 +303,6 @@ class ChatPipeline:
             "observe_stage",
             guidance,
             assessment,
-            None,
             res.model,
             res.attempts_used,
             res.request_id,
@@ -307,6 +311,7 @@ class ChatPipeline:
             res.usage,
             res.attempt_failures,
             link_stats,
+            _note_refs(res.parsed),
         )
 
     async def generate_stage_opening(
@@ -316,7 +321,7 @@ class ChatPipeline:
         stage_number: int = 1,
         language: str = "en",
         solver_metrics: Mapping[str, Any] | None = None,
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
         change_summary: Mapping[str, Any] | None = None,
         entity_bindings: Mapping[str, Any] | None = None,
         deadline: float | None = None,
@@ -331,7 +336,7 @@ class ChatPipeline:
             language=locale,
             stage_number=stage_number,
             solver_metrics=solver_metrics,
-            design_context=design_context,
+            design_notes=design_notes,
             change_summary=change_summary,
         )
         started = self.clock.perf_counter()
@@ -363,7 +368,6 @@ class ChatPipeline:
                 "observe_stage",
                 _empty_opening_guidance([]),
                 assessment,
-                None,
                 self.model,
                 exc.attempts_used,
                 exc.request_id or request_id,
@@ -387,7 +391,8 @@ class ChatPipeline:
         language: str = "en",
         solver_metrics: Mapping[str, Any] | None = None,
         play_summary: Mapping[str, Any] | None = None,
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
+        stage_number: int | None = None,
         active_disagreement: Mapping[str, Any] | None = None,
         routing_hint: Mapping[str, Any] | None = None,
         entity_bindings: Mapping[str, Any] | None = None,
@@ -415,7 +420,8 @@ class ChatPipeline:
             language=locale,
             solver_metrics=solver_metrics,
             play_summary=play_summary,
-            design_context=design_context,
+            design_notes=design_notes,
+            stage_number=stage_number,
             routing_hint=routing_hint,
             active_disagreement=active_disagreement,
         )
@@ -445,17 +451,11 @@ class ChatPipeline:
             entity_bindings=entity_bindings,
             stage_opening=False,
         )
-        patch = (
-            result.parsed.design_context_patch.model_dump(by_alias=True)
-            if result.parsed.design_context_patch is not None
-            else None
-        )
         return ChatPipelineResult(
             body,
             result.parsed.move,
             guidance,
             None,
-            patch,
             result.model,
             result.attempts_used,
             result.request_id,
@@ -464,4 +464,5 @@ class ChatPipeline:
             result.usage,
             result.attempt_failures,
             link_stats,
+            _note_refs(result.parsed),
         )

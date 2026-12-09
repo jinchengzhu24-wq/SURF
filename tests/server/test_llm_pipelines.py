@@ -116,7 +116,6 @@ def _chat_payload(
         "intentConfidence": intent_confidence,
         "uiCues": [],
         "coordinateLinks": [],
-        "designContextPatch": None,
     }
 
 

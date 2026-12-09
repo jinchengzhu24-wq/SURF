@@ -33,6 +33,7 @@ from server.core.solver import (
     solve_min_pushes,
     solve_min_steps,
 )
+from server.domain.notes import prompt_note_texts
 from server.domain.proposals import (
     EDITABLE_OPERATORS,
     EFFECT_OPERATORS,
@@ -459,7 +460,7 @@ class ProposalPipeline:
         grid_or_rows: Grid | Sequence[str],
         language: str = "en",
         selected_choices: Sequence[Mapping[str, Any]] = (),
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
         entity_bindings: Mapping[str, Any] | None = None,
         deadline: float | None = None,
         request_id: str = "",
@@ -477,7 +478,7 @@ class ProposalPipeline:
             stage_snapshot=snapshot,
             language=language,
             selected_choices=selected_choices,
-            design_context=design_context,
+            design_notes=design_notes,
         )
         holder: dict[str, Any] = {}
 
@@ -488,7 +489,7 @@ class ProposalPipeline:
                 ),
                 designer_turns,
                 snapshot,
-                design_context=design_context,
+                note_texts=prompt_note_texts(design_notes),
             )
             record = validate_requirement_record(normalized_payload, designer_turns, snapshot)
             issues = preflight_requirements(grid.rows, record)
@@ -529,7 +530,7 @@ class ProposalPipeline:
         requirements: Mapping[str, Any] | None = None,
         precompiled_strategies: Sequence[Mapping[str, Any]] | None = None,
         language: str = "en",
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
         preserved_components: Sequence[str] = (),
         excluded_hint: str = "",
         entity_bindings: Mapping[str, Any] | None = None,
@@ -560,7 +561,7 @@ class ProposalPipeline:
             authorized_brief=authorized_brief,
             requirements=requirements,
             language=language,
-            design_context=design_context,
+            design_notes=design_notes,
             preserved_components=preserved_components,
             excluded_hint=excluded_hint,
         )
@@ -632,7 +633,7 @@ class ProposalPipeline:
         binary_promises: Sequence[Mapping[str, Any]] = (),
         excluded_fingerprints: Sequence[str] | set[str] = (),
         preserved_components: Sequence[str] = (),
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
         entity_bindings: Mapping[str, Any] | None = None,
         language: str = "en",
         deadline: float | None = None,
@@ -659,7 +660,7 @@ class ProposalPipeline:
                 designer_turns=designer_turns,
                 grid_or_rows=base_grid,
                 language=locale,
-                design_context=design_context,
+                design_notes=design_notes,
                 entity_bindings=entity_bindings,
                 deadline=deadline,
                 request_id=request_id,
@@ -679,7 +680,7 @@ class ProposalPipeline:
                     precompiled_strategies, resolved_record
                 ),
                 language=locale,
-                design_context=design_context,
+                design_notes=design_notes,
                 preserved_components=preserved_components,
                 entity_bindings=entity_bindings,
                 deadline=deadline,

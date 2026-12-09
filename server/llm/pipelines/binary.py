@@ -20,6 +20,7 @@ from server.core.llm_client import (
 )
 from server.core.solver import SolverError, SolveResult, solve_min_steps
 from server.core.space_features import space_features
+from server.domain.notes import prompt_note_texts
 from server.domain.proposals import (
     BinaryError,
     BinaryPromise,
@@ -547,7 +548,7 @@ class BinaryDiscoveryPipeline:
         question_count: int = 0,
         selected_choices: Sequence[Mapping[str, Any]] = (),
         verified_initial_requirements: Mapping[str, Any] | None = None,
-        design_context: Mapping[str, Any] | None = None,
+        design_notes: Sequence[Mapping[str, Any]] = (),
         entity_bindings: Mapping[str, Any] | None = None,
         language: str = "en",
         deadline: float | None = None,
@@ -578,7 +579,7 @@ class BinaryDiscoveryPipeline:
             question_count=question_count,
             selected_choices=selected_choices,
             verified_initial_requirements=verified_initial_requirements,
-            design_context=design_context,
+            design_notes=design_notes,
             language=locale,
             question_limit=question_limit,
             preset_direction=direction if preset else None,
@@ -861,7 +862,7 @@ class BinaryDiscoveryPipeline:
                         step["initialRequirements"],
                         list(initial_designer_turns)[:1],
                         snapshot,
-                        design_context=design_context,
+                        note_texts=prompt_note_texts(design_notes),
                     )
                     initial_req = validate_requirement_record(
                         normalized_req, list(initial_designer_turns)[:1], snapshot
@@ -1265,7 +1266,7 @@ class BinaryDiscoveryPipeline:
                     question_count=question_count,
                     selected_choices=selected_choices,
                     verified_initial_requirements=verified_initial_requirements,
-                    design_context=design_context,
+                    design_notes=design_notes,
                     language=locale,
                     verified_feasible_options=_menu_options(upfront_menu, upfront_base),
                     question_limit=question_limit,

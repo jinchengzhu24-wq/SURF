@@ -21,6 +21,8 @@ def _build_binary_discovery_system(
     lines = [
         "You are the Policy-2 Sokoban co-creation binary discovery planner. Return ONLY JSON "
         "matching the active schema in the requested responseLanguage.",
+        "designNotes are the player's earlier decisions (stage = where recorded); do not offer a "
+        "rejected_ai_change again or a branch that undoes a player_goal.",
         "Permissions: ONLY water (@) and internal walls (# in editableInternalWallCells) may be "
         "edited. Player, boxes, targets, and outer_shell are strictly FIXED by the "
         "platform. In strategy.preserve, list ONLY 'water' and/or 'walls' when needed (never "
@@ -117,7 +119,7 @@ def _build_binary_discovery_system(
         lines.append(
             "initialRequirements rule: for action='ask' or action='plan', populate "
             "initialRequirements using ONLY initialDesignerTurns with verbatim sourceTurnId/"
-            "evidenceSpan (NEVER copy text from designContext into evidenceSpan). OMIT clauses "
+            "evidenceSpan (NEVER copy text from designNotes into evidenceSpan). OMIT clauses "
             "that merely keep platform-locked entities (player, boxes, "
             "targets, outer_shell) fixed — NEVER remap them onto component='wall' or "
             "property='change_scope'. Use property='change_scope' ONLY when the designer gives an "
@@ -158,7 +160,7 @@ def build_binary_discovery_messages(
     question_count: int,
     selected_choices: Sequence[Mapping[str, Any]] = (),
     verified_initial_requirements: Mapping[str, Any] | None = None,
-    design_context: Mapping[str, Any] | None = None,
+    design_notes: Sequence[Mapping[str, Any]] = (),
     language: str = "en",
     verified_feasible_options: Sequence[Mapping[str, Any]] = (),
     question_limit: int = 3,
@@ -195,7 +197,7 @@ def build_binary_discovery_messages(
             else None
         ),
         "initialDesignerTurns": [dict(t) for t in list(initial_designer_turns)[:1]],
-        "designContext": dict(design_context or {}),
+        "designNotes": [dict(note) for note in design_notes],
     }
     if options:
         payload["verifiedFeasibleOptions"] = options

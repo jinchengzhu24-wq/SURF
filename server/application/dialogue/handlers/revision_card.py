@@ -11,6 +11,7 @@ from server.application.sessions import (
     append_audit_event_tx,
     solve_stage_async,
 )
+from server.application.sessions.design_notes import proposal_prompt_notes
 from server.core.clock import Clock
 from server.core.grid import GridValidationError, map_fingerprint
 from server.core.llm_client import attempt_failure_records
@@ -329,7 +330,9 @@ class RevisionCardHandler:
                 authorized_brief=brief,
                 designer_turns=user_turns or [{"id": uuid.uuid4().hex, "content": brief}],
                 excluded_fingerprints=excluded_fps,
-                design_context=current_ver.design_context,
+                design_notes=proposal_prompt_notes(
+                    read_model.design_notes, read_model.versions, current_ver.version_id
+                ),
                 entity_bindings=current_ver.entity_bindings,
                 language=session.language,
                 deadline=deadline,

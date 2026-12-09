@@ -18,8 +18,10 @@ from server.application.sessions import (
 )
 from server.application.sessions.design_notes import (
     challenge_review_notes,
+    proposal_prompt_notes,
     record_challenge_reason_tx,
     record_proposal_decision_tx,
+    related_note_badge,
 )
 from server.application.sessions.disagreements import AI_CHALLENGE
 from server.core.clock import Clock
@@ -600,7 +602,9 @@ class ChallengeHandler:
                         authorized_brief=brief,
                         designer_turns=user_turns,
                         excluded_fingerprints=excluded_fps,
-                        design_context=current_ver.design_context,
+                        design_notes=proposal_prompt_notes(
+                            read_model.design_notes, read_model.versions, current_ver.version_id
+                        ),
                         entity_bindings=current_ver.entity_bindings,
                         language=session.language,
                         deadline=deadline,
@@ -743,18 +747,19 @@ class ChallengeHandler:
         else:
             if self._understanding_pipeline is None:
                 raise ConflictError("LLM_UNAVAILABLE", "error.configuration")
+            review_notes = challenge_review_notes(
+                read_model.design_notes,
+                lineage=version_lineage(
+                    current_ver.version_id,
+                    {v.version_id: v.parent_version_id for v in read_model.versions},
+                ),
+                exclude_source_ref=challenge.challenge_id,
+            )
             try:
                 review = await self._understanding_pipeline.review_challenge_reason(
                     user_reason=user_text,
                     proposal_summary=proposal_summary,
-                    design_notes=challenge_review_notes(
-                        read_model.design_notes,
-                        lineage=version_lineage(
-                            current_ver.version_id,
-                            {v.version_id: v.parent_version_id for v in read_model.versions},
-                        ),
-                        exclude_source_ref=challenge.challenge_id,
-                    ),
+                    design_notes=[note.text for note in review_notes],
                     language=session.language,
                     deadline=deadline,
                     request_id=request_id or idempotency_key,
@@ -779,6 +784,9 @@ class ChallengeHandler:
                 raise
             next_status = "awaiting_choice"
             assistant_text = review.reply
+            # The note a primary/secondary relation refers to is shown as a badge under the
+            # reply; an invalid or missing index only drops the badge.
+            related_badge = related_note_badge(review.related_note, review_notes, review.relation)
             reviews.append(
                 {
                     "reasonTurnId": user_turn_id,
@@ -787,6 +795,8 @@ class ChallengeHandler:
                     "merit": review.merit,
                     "comparison": review.comparison,
                     "reply": review.reply,
+                    "notesCompared": len(review_notes),
+                    "relatedNoteId": related_badge["noteId"] if related_badge else None,
                     "createdAt": now_iso,
                 }
             )
@@ -834,6 +844,7 @@ class ChallengeHandler:
                 "challengeState": challenge_state,
                 "challengeCardSchemaVersion": CHALLENGE_CARD_SCHEMA_VERSION,
                 "challengeCard": challenge_card,
+                **({"sourceNotes": [related_badge]} if related_badge else {}),
             }
             model = self._understanding_pipeline.model
             attempts_used = review.attempts_used

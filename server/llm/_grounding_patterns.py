@@ -199,6 +199,9 @@ INTERNAL_TERM_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
         "mapFacts": ("当前地图事实", "current map facts"),
         "mapFingerprint": ("当前地图", "current map"),
         "designContextPatch": ("设计进度", "design progress"),
+        # Rewritten, not rejected: a leaked notes key never costs a retry.
+        "designNotes": ("之前的想法", "earlier ideas"),
+        "usedNotes": ("之前的想法", "earlier ideas"),
         "coordinateLinks": ("路线端点", "route endpoints"),
         "stageSnapshot": ("当前地图快照", "current Stage snapshot"),
     }.items()

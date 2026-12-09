@@ -86,7 +86,6 @@ def _chat_payload(message: str, **extra: Any) -> dict[str, Any]:
         "intentDecision": {"classification": "none", "claims": [], "cardText": ""},
         "intentConfidence": None,
         "uiCues": [],
-        "designContextPatch": None,
         **extra,
     }
 

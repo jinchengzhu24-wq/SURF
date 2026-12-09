@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from server.application.sessions import RoomSyncWriter, append_audit_event_tx
+from server.application.sessions.design_notes import proposal_prompt_notes
 from server.core.clock import Clock
 from server.core.grid import parse_grid
 from server.domain.errors import ConflictError, NotFoundError, ValidationError
+from server.domain.notes import prompt_note_texts
 from server.domain.proposals import normalize_requirement_record, validate_requirement_record
 from server.domain.proposals.directions import preset_requirement_envelope
 from server.i18n.messages import normalize_language
@@ -27,6 +30,7 @@ def _preset_requirements(
     direction: str,
     initial_turns: list[dict[str, Any]],
     language: str,
+    design_notes: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Verified initial requirement of a direction-button topic (no model involved)."""
     snapshot = build_stage_facts(
@@ -36,7 +40,7 @@ def _preset_requirements(
         preset_requirement_envelope(direction, initial_turns[0], language),
         initial_turns,
         snapshot,
-        design_context=current_ver.design_context,
+        note_texts=prompt_note_texts(design_notes),
     )
     return validate_requirement_record(raw, initial_turns, snapshot)
 
@@ -98,7 +102,15 @@ class BinaryDiscoveryHandler:
         turn_id_hint = f"user_{uuid.uuid4().hex[:12]}"
         initial_turns = [{"id": turn_id_hint, "content": user_text}]
         preset_req = (
-            _preset_requirements(current_ver, preset_direction, initial_turns, session.language)
+            _preset_requirements(
+                current_ver,
+                preset_direction,
+                initial_turns,
+                session.language,
+                proposal_prompt_notes(
+                    read_model.design_notes, read_model.versions, current_ver.version_id
+                ),
+            )
             if preset_direction is not None
             else None
         )
@@ -109,7 +121,9 @@ class BinaryDiscoveryHandler:
             question_count=0,
             selected_choices=(),
             verified_initial_requirements=preset_req,
-            design_context=current_ver.design_context,
+            design_notes=proposal_prompt_notes(
+                read_model.design_notes, read_model.versions, current_ver.version_id
+            ),
             entity_bindings=current_ver.entity_bindings,
             language=session.language,
             deadline=deadline,
@@ -234,7 +248,9 @@ class BinaryDiscoveryHandler:
             question_count=len(next_choices),
             selected_choices=next_choices,
             verified_initial_requirements=verified_req,
-            design_context=current_ver.design_context,
+            design_notes=proposal_prompt_notes(
+                read_model.design_notes, read_model.versions, current_ver.version_id
+            ),
             entity_bindings=current_ver.entity_bindings,
             language=session.language,
             deadline=deadline,

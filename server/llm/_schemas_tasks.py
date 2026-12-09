@@ -146,6 +146,18 @@ class ChallengeReasonReviewPayload(StrictSchema):
     merit: Literal["reasonable", "not_yet_reasonable", "unclear"]
     comparison: str = Field(min_length=1, max_length=800)
     reply: str = Field(min_length=1, max_length=400)
+    # 1-based designNotes entry the relation refers to; optional, checked by the server.
+    related_note: int | None = Field(default=None, alias="relatedNote")
+
+    @field_validator("related_note", mode="before")
+    @classmethod
+    def _lenient_related_note(cls, value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int | str):
+            return None
+        try:
+            return int(str(value).strip().lstrip("nN#"))
+        except ValueError:
+            return None
 
     @model_validator(mode="after")
     def _validate_non_blank(self) -> ChallengeReasonReviewPayload:

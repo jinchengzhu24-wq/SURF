@@ -455,6 +455,48 @@ describe("Coordinate route BFS & Chat components", () => {
     expect(blocked).toBeNull();
   });
 
+  it("shows the design notes a reply relied on as source badges under the bubble", () => {
+    applySession(makeSession());
+    const turn: Turn = {
+      turnId: "t_sources",
+      versionId: "v1",
+      sequence: 1,
+      role: "assistant",
+      content: "Keeping the lane open fits what you asked for.",
+      language: "en",
+      guidance: {
+        sourceNotes: [
+          {
+            noteId: "n1",
+            kind: "confirmed_intent",
+            stage: 1,
+            text: "Keep the lane <b>open</b>",
+            relation: "used",
+          },
+          {
+            noteId: "n2",
+            kind: "challenge_reason",
+            stage: 2,
+            text: "The pool slows the start",
+            relation: "related",
+          },
+        ],
+      },
+    };
+    const { container } = render(<AssistantBubble turn={turn} />);
+    const items = Array.from(container.querySelectorAll(".source-notes .source-note"));
+    expect(items.map((el) => el.textContent)).toEqual([
+      "Source: Stage 1Keep the lane <b>open</b>",
+      "Related to your Stage 2 ideaThe pool slows the start",
+    ]);
+    // Note text is rendered as text, never as markup.
+    expect(container.querySelector(".source-note b")).toBeNull();
+
+    const plain: Turn = { ...turn, turnId: "t_plain", guidance: {} };
+    const { container: plainContainer } = render(<AssistantBubble turn={plain} />);
+    expect(plainContainer.querySelector(".source-notes")).toBeNull();
+  });
+
   it("marks the clicked map link as active and clears it on a second click", () => {
     const s = makeSession();
     sessionId.value = s.sessionId;

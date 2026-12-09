@@ -46,7 +46,6 @@ from server.llm.schemas import (
     ManualEditReviewWithConflictPayload,
     OrdinaryChatReplyPayload,
     OrdinaryChatWithDisagreementPayload,
-    PatchQuestionEntry,
     PlainTranslationPayload,
     StageAssessmentPayload,
     StageOpeningPayload,
@@ -193,14 +192,20 @@ def test_chat_and_stage_opening_split_schemas_and_validators() -> None:
     # StageOpeningPayload exposes ONLY assistantMessage and the required assessment
     # (map links are derived by the server and are no longer a model field)
     opening_schema = StageOpeningPayload.model_json_schema()
-    assert set(opening_schema["properties"]) == {"assistantMessage", "assessment"}
+    assert set(opening_schema["properties"]) == {"assistantMessage", "assessment", "usedNotes"}
     assert "assessment" in opening_schema["required"]
     with pytest.raises(ValidationError):
         StageOpeningPayload.model_validate({"assistantMessage": "Hi", "assessment": None})
 
     # OrdinaryChatReplyPayload omits dead fields and narrows move enum
     ord_schema = OrdinaryChatReplyPayload.model_json_schema()
-    for forbidden in ("revisionOffer", "assessment", "disagreement", "followUpQuestion"):
+    for forbidden in (
+        "revisionOffer",
+        "assessment",
+        "disagreement",
+        "followUpQuestion",
+        "designContextPatch",
+    ):
         assert forbidden not in ord_schema["properties"]
     assert "intentDecision" in ord_schema["required"]
     assert set(ord_schema["properties"]["move"]["enum"]) == {
@@ -258,12 +263,6 @@ def test_chat_and_stage_opening_split_schemas_and_validators() -> None:
     )
     assert parsed_ord.intent_confidence is None
 
-    # PatchQuestionEntry does NOT hard-reject optional flaws (dropped safely)
-    unresolved_ev = PatchQuestionEntry.model_validate(
-        {"question": "Keep water?", "status": "resolved", "evidenceText": "  "}
-    )
-    assert unresolved_ev.status == "resolved"
-
 
 async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_issues() -> None:
     grid = parse_grid(SAMPLE_ROWS)
@@ -288,7 +287,6 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
                 "intentConfidence": None,
                 "uiCues": [],
                 "coordinateLinks": [],
-                "designContextPatch": None,
             },
             # 3. Ordinary chat attempt 2 succeeds
             {
@@ -298,7 +296,6 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
                 "intentConfidence": None,
                 "uiCues": [],
                 "coordinateLinks": [],
-                "designContextPatch": None,
             },
             # 4. Ordinary chat with active disagreement accepts followUpQuestion
             {
@@ -309,7 +306,6 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
                 "intentConfidence": None,
                 "uiCues": [],
                 "coordinateLinks": [],
-                "designContextPatch": None,
             },
         ]
     )
@@ -318,7 +314,7 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
     opening = await pipeline.generate_stage_opening(grid, stage_number=2, language="en")
     assert opening.source == "llm"
     opening_props = transport.calls[0]["response_format"]["json_schema"]["schema"]["properties"]
-    assert set(opening_props) == {"assistantMessage", "assessment"}
+    assert set(opening_props) == {"assistantMessage", "assessment", "usedNotes"}
 
     reply = await pipeline.generate_chat_reply(
         conversation=[{"role": "user", "content": "Where are P and B1?"}],

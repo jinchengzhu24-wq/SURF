@@ -15,7 +15,7 @@ from server.domain.errors import (
     NotFoundError,
 )
 from server.domain.memory import ensure_design_context
-from server.domain.notes import version_lineage
+from server.domain.notes import carry_over_notes, version_lineage
 from server.domain.proposals import BINARY_ACTIVE_STATUSES
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.llm.pipelines.chat import ChatPipeline
@@ -36,7 +36,13 @@ from ..config import (
     next_version_number_tx,
     solve_stage_async,
 )
-from ..design_notes import append_carry_over, carry_over_text, confirmed_directions
+from ..design_notes import (
+    append_carry_over,
+    build_prompt_notes,
+    carry_over_text,
+    confirmed_directions,
+    resolve_used_notes,
+)
 from ..lifecycle.tokens import is_deadline_expired, request_digest, utc_plus_seconds_iso
 from ._manual_review import (
     build_disagreement_payload,
@@ -119,6 +125,7 @@ def _record_reply_outcome_tx(
     now_iso: str,
     attempt_failures: Iterable[AttemptFailure] = (),
     link_stats: Mapping[str, Any] | None = None,
+    used_notes: Mapping[str, int] | None = None,
 ) -> None:
     append_audit_event_tx(
         conn,
@@ -138,6 +145,7 @@ def _record_reply_outcome_tx(
             "requestId": request_id,
             **attempt_failures_field(attempt_failures),
             **({"coordinateLinks": dict(link_stats)} if link_stats is not None else {}),
+            **({"usedNotes": dict(used_notes)} if used_notes is not None else {}),
         },
         now_iso,
     )
@@ -453,22 +461,21 @@ async def assess_version_impl(
         conflict_decision = None
         solver_delta: dict[str, Any] = {}
         opening_res = None
+        session_notes = sessions_repo.list_design_notes(session_id)
+        lineage = version_lineage(
+            version.version_id,
+            {v.version_id: v.parent_version_id for v in sessions_repo.list_versions(session_id)},
+        )
+        prompt_notes = build_prompt_notes(
+            session_notes, lineage=lineage, with_ids=True, include_questions=True
+        )
         try:
             if use_manual_review:
                 assert understanding_pipeline is not None
                 conflict_decision, review_res, solver_delta = await run_manual_edit_review(
                     understanding_pipeline,
                     version=version,
-                    directions=confirmed_directions(
-                        sessions_repo.list_design_notes(session_id),
-                        lineage=version_lineage(
-                            version.version_id,
-                            {
-                                v.version_id: v.parent_version_id
-                                for v in sessions_repo.list_versions(session_id)
-                            },
-                        ),
-                    ),
+                    directions=confirmed_directions(session_notes, lineage=lineage),
                     parent=parent,
                     change_summary=change_summary,
                     language=session.language,
@@ -483,7 +490,7 @@ async def assess_version_impl(
                     stage_number=version.version_number,
                     language=session.language,
                     solver_metrics=version.solver,
-                    design_context=version.design_context,
+                    design_notes=prompt_notes.entries,
                     change_summary=change_summary,
                     entity_bindings=version.entity_bindings,
                     deadline=deadline,
@@ -526,10 +533,9 @@ async def assess_version_impl(
                 if cur_session.current_version_id != version_id:
                     raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
                 seq = _next_turn_seq_tx(conn, session_id)
+                notes_now = list_design_notes_tx(conn, session_id)
                 carry_over = carry_over_text(
-                    list_design_notes_tx(conn, session_id),
-                    stage_number=ver.version_number,
-                    language=cur_session.language,
+                    notes_now, stage_number=ver.version_number, language=cur_session.language
                 )
                 if review_res is not None and conflict_decision is not None:
                     opening_text = append_carry_over(review_res.opening_message, carry_over)
@@ -581,6 +587,20 @@ async def assess_version_impl(
                 else:
                     assert opening_res is not None
                     opening_text = append_carry_over(opening_res.assistant_message, carry_over)
+                    # Notes already restated in the carry-over lines get no second badge.
+                    used_notes = resolve_used_notes(
+                        opening_res.used_notes,
+                        prompt_notes,
+                        skip_note_ids={
+                            n.note_id
+                            for n in carry_over_notes(notes_now, stage_number=ver.version_number)
+                        },
+                    )
+                    opening_guidance = (
+                        {**opening_res.guidance, "sourceNotes": used_notes.badges}
+                        if used_notes.badges
+                        else dict(opening_res.guidance)
+                    )
                     assessment_payload = opening_res.assessment or {
                         "solutionSummary": "",
                         "difficultyOpinion": "",
@@ -601,7 +621,7 @@ async def assess_version_impl(
                             idempotency_key,
                             opening_text,
                             cur_session.language,
-                            dump_json(opening_res.guidance),
+                            dump_json(opening_guidance),
                             opening_res.model,
                             opening_res.attempts_used,
                             opening_res.latency_ms,
@@ -631,6 +651,7 @@ async def assess_version_impl(
                         now_iso=now_iso,
                         attempt_failures=opening_res.attempt_failures,
                         link_stats=opening_res.link_stats,
+                        used_notes=None if is_fallback else used_notes.audit(),
                     )
                     _emit_opening_sync_tx(
                         conn,
@@ -640,7 +661,7 @@ async def assess_version_impl(
                         stage_number=ver.version_number,
                         opening_turn_id=opening_turn_id,
                         opening_text=opening_text,
-                        cards=build_turn_cards(opening_res.guidance),
+                        cards=build_turn_cards(opening_guidance),
                         now_iso=now_iso,
                     )
             if operational_repo is not None:

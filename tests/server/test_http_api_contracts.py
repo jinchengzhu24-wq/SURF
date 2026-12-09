@@ -578,23 +578,19 @@ async def test_cocreation_api_parity_demo_ttl_and_full_dialogue_stage_contracts(
 
         # Question & intent-hypothesis feedback (seed a visible_output open question as ordinary
         # chat omits followUpQuestion unless resolving an active disagreement)
-        from server.domain.memory import add_open_question, ensure_design_context
-        from server.persistence.database import dump_json
+        from server.application.sessions.design_notes import record_open_question_tx
 
         with bundle.container.db.write_tx() as conn:
             v3_rec = bundle.container.sessions_repo.get_version(sid, v3)
             assert v3_rec is not None
-            q_ctx = add_open_question(
-                ensure_design_context(v3_rec.design_context),
-                "Do you prefer a wider center?",
-                stage_id=v3,
+            record_open_question_tx(
+                conn,
+                session_id=sid,
                 turn_id=msg1.json()["turns"][-1]["turnId"],
-                source_kind="visible_output",
-            )
-            conn.execute(
-                "UPDATE level_versions SET design_context_json = ? "
-                "WHERE session_id = ? AND version_id = ?",
-                (dump_json(q_ctx.to_wire_dict()), sid, v3),
+                question="Do you prefer a wider center?",
+                origin_version_id=v3,
+                origin_stage_number=v3_rec.version_number,
+                now_iso=v3_rec.created_at,
             )
         refreshed_v3 = (await client.get(f"/api/sessions/{sid}")).json()
         v3_ctx = next(pc for pc in refreshed_v3["progressContexts"] if pc["versionId"] == v3)

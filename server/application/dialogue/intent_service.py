@@ -13,10 +13,13 @@ from server.application.sessions import (
     append_audit_event_tx,
     request_digest,
 )
-from server.application.sessions.design_notes import record_intent_feedback_tx
+from server.application.sessions.design_notes import (
+    record_intent_feedback_tx,
+    set_open_question_status_tx,
+)
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.domain.errors import ConflictError, IdempotencyConflictError
-from server.domain.memory import apply_question_feedback, resolve_intent_hypothesis
+from server.domain.memory import resolve_intent_hypothesis
 from server.persistence.database import SQLiteDatabase, dump_json
 from server.persistence.repositories.operational_repo import OperationalRepository
 from server.persistence.repositories.sessions_repo import SessionsRepository
@@ -64,7 +67,7 @@ class IntentService:
         base_version_id: str,
         idempotency_key: str,
     ) -> dict[str, Any]:
-        """Ignore or restore an open question in the current Stage DesignContext."""
+        """Ignore or restore a question the AI asked (an `open_question` design note)."""
         require_browser_session(
             self._sessions_repo,
             session_id,
@@ -107,20 +110,14 @@ class IntentService:
                 _, cur_ver = require_current_version_tx(
                     conn, session_id, base_version_id, clock=self._clock
                 )
-                next_ctx, changed = apply_question_feedback(
-                    cur_ver.design_context,
-                    question_id,
-                    action,
-                    stage_id=cur_ver.version_id,
-                    changed_at=now_iso,
-                )
-                if not changed:
+                if not set_open_question_status_tx(
+                    conn,
+                    session_id=session_id,
+                    note_id=question_id,
+                    action=action,
+                    now_iso=now_iso,
+                ):
                     raise ConflictError("QUESTION_FEEDBACK_STALE", "error.version_conflict")
-                conn.execute(
-                    "UPDATE level_versions SET design_context_json = ? "
-                    "WHERE session_id = ? AND version_id = ?",
-                    (dump_json(next_ctx.to_wire_dict()), session_id, cur_ver.version_id),
-                )
                 append_audit_event_tx(
                     conn,
                     session_id,

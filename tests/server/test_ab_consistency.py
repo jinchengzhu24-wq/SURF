@@ -94,13 +94,10 @@ async def _run(rows: Any, text: str, responses: list[Any], **kwargs: Any) -> Any
 async def test_earlier_harder_topic_does_not_conflict_with_an_easier_request() -> None:
     rows = generate_demo_level(seed=3).rows
     text = "这次想让这关简单一点"
-    # The design context remembers a confirmed harder decision from the previous topic.
-    context = {
-        "confirmedDirections": [{"statement": "设计的更难一点", "kind": "harder"}],
-        "summary": "上一轮把关卡改难了",
-    }
+    # A design note remembers the player's harder goal from the previous topic.
+    notes = [{"stage": 1, "kind": "player_goal", "text": "设计的更难一点"}]
     step = _ask([_doomed("A", 3), _doomed("B", 5)], _record(text, "decrease", "easier"))
-    result, _ = await _run(rows, text, [step, json.loads(json.dumps(step))], design_context=context)
+    result, _ = await _run(rows, text, [step, json.loads(json.dumps(step))], design_notes=notes)
     codes = [failure.code for failure in result.attempt_failures]
     assert "REQUIREMENT_DIRECTION_CONFLICT" not in codes
     goals = {

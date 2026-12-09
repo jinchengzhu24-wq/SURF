@@ -27,13 +27,7 @@ from server.domain.errors import (
     NotFoundError,
     ValidationError,
 )
-from server.domain.memory import (
-    add_open_question,
-    apply_design_context_patch,
-    ensure_design_context,
-    merge_intent_hypothesis,
-    validate_design_context_patch,
-)
+from server.domain.memory import ensure_design_context, merge_intent_hypothesis
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.i18n.messages import format_verified_diff_summary, get_message
 from server.llm.grounding import (
@@ -235,8 +229,14 @@ def build_play_summary(
     }
 
 
-def serialize_turns_for_llm(turns: Sequence[ConversationTurnRecord]) -> list[dict[str, Any]]:
-    """Serialize conversation history for ChatPipeline without leaking internal keys."""
+def serialize_turns_for_llm(
+    turns: Sequence[ConversationTurnRecord], stage_by_version: Mapping[str, int] | None = None
+) -> list[dict[str, Any]]:
+    """Serialize conversation history for ChatPipeline without leaking internal keys.
+
+    `stageNumber` tells the model which Stage each turn was said on.
+    """
+    stages = stage_by_version or {}
     return [
         {
             "turnId": t.turn_id,
@@ -244,6 +244,7 @@ def serialize_turns_for_llm(turns: Sequence[ConversationTurnRecord]) -> list[dic
             "content": t.content,
             "language": t.language,
             "versionId": t.version_id,
+            "stageNumber": stages.get(t.version_id),
             "guidance": dict(t.guidance or {}),
             "createdAt": t.created_at,
         }
@@ -375,77 +376,25 @@ def build_proposal_offer_and_binding(
     return offer, binding
 
 
-def _normalize_patch_for_memory(patch: Mapping[str, Any]) -> dict[str, Any]:
-    normalized = dict(patch)
-    if isinstance(patch.get("goals"), list):
-        normalized["goals"] = [
-            {**item, "goal": item.get("goal") or item.get("text")}
-            if isinstance(item, Mapping)
-            else item
-            for item in patch["goals"]
-        ]
-    if isinstance(patch.get("constraints"), list):
-        normalized["constraints"] = [
-            {**item, "constraint": item.get("constraint") or item.get("text")}
-            if isinstance(item, Mapping)
-            else item
-            for item in patch["constraints"]
-        ]
-    return normalized
-
-
-def apply_turn_context_patch(
+def apply_turn_intent_hypothesis(
     design_context: Mapping[str, Any] | None,
     *,
-    patch: Mapping[str, Any] | None,
     version_id: str,
     user_turn_id: str,
     assistant_turn_id: str,
-    user_text: str,
     guidance: dict[str, Any],
     evidence_ids: Sequence[str] | None = None,
     semantic_claims: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Apply optional DesignContext patch, open question, and intent hypothesis safely."""
+    """Record the reply's tentative intent card so the player can confirm or revise it.
+
+    This is the only model-derived entry the Stage DesignContext still receives: the card is
+    shown to the player and becomes a design note only once they confirm it. Model-inferred
+    goals, constraints and open questions are no longer written anywhere.
+    """
     state = ensure_design_context(design_context)
     intent_audit: dict[str, Any] | None = None
-    extra_hyp = ""
-    if isinstance(patch, Mapping):
-        raw_patch = dict(patch)
-        extra_questions = list(raw_patch.pop("newOpenQuestions", ()) or ())
-        extra_hyp = str(raw_patch.pop("intentHypothesis", "") or "").strip()
-        try:
-            validated = validate_design_context_patch(_normalize_patch_for_memory(raw_patch))
-            state = apply_design_context_patch(
-                state,
-                validated,
-                user_text=user_text,
-                stage_id=version_id,
-                turn_id=user_turn_id,
-            )
-        except ValueError:
-            pass
-        for q_text in extra_questions:
-            clean_q = str(q_text or "").strip()
-            if clean_q:
-                state = add_open_question(
-                    state,
-                    clean_q,
-                    stage_id=version_id,
-                    turn_id=assistant_turn_id,
-                )
-
-    follow_up = str(guidance.get("followUpQuestion") or "").strip()
-    if follow_up:
-        state = add_open_question(
-            state,
-            follow_up,
-            stage_id=version_id,
-            turn_id=assistant_turn_id,
-            source_kind="visible_output",
-        )
-
-    hyp_stmt = (extra_hyp or str(guidance.get("intentHypothesis") or "")).strip()
+    hyp_stmt = str(guidance.get("intentHypothesis") or "").strip()
     if hyp_stmt:
         resolved_evidence_ids = (
             [str(eid) for eid in evidence_ids if str(eid).strip()]

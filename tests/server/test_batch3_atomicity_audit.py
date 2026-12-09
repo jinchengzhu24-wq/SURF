@@ -12,8 +12,7 @@ from server.application.analytics._cocreation_projection import (
     build_authoritative_player_projection,
     load_formal_session_bundles,
 )
-from server.domain.memory import add_open_question, ensure_design_context
-from server.persistence.database import dump_json
+from server.application.sessions.design_notes import record_open_question_tx
 from tests.conftest import (
     ALT_ROWS,
     BASE_ROWS,
@@ -283,17 +282,14 @@ async def test_atomic_idempotency_dialogue_orchestrator_proposals_and_intents(
     with bundle.container.db.write_tx() as conn:
         v1_rec = bundle.container.sessions_repo.get_version(sid, v1)
         assert v1_rec is not None
-        q_ctx = add_open_question(
-            ensure_design_context(v1_rec.design_context),
-            "Keep the bottom open?",
-            stage_id=v1,
+        record_open_question_tx(
+            conn,
+            session_id=sid,
             turn_id=chat_payload["turns"][-1]["turnId"],
-            source_kind="visible_output",
-        )
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ?",
-            (dump_json(q_ctx.to_wire_dict()), sid, v1),
+            question="Keep the bottom open?",
+            origin_version_id=v1,
+            origin_stage_number=v1_rec.version_number,
+            now_iso=v1_rec.created_at,
         )
     refreshed = await bundle.container.session_read_model_service.get_session_payload(sid)
 

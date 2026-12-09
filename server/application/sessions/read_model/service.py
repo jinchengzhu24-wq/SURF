@@ -247,7 +247,6 @@ class SessionReadModelService:
             )
 
         ev_idx = index_audit_events(events)
-        turn_created_at = {t.turn_id: t.created_at for t in read_model.turns}
         raw_content_by_turn = {t.turn_id: t.content for t in read_model.turns}
         (
             translated_content_by_turn,
@@ -326,11 +325,8 @@ class SessionReadModelService:
             "progressContexts": [
                 build_progress_context(
                     v,
-                    context=contexts_by_version.get(v.version_id, {}),
                     notes=read_model.design_notes,
-                    stage_numbers=stage_numbers,
                     parent_by_version=parent_by_version,
-                    turn_created_at=turn_created_at,
                 )
                 for v in read_model.versions
             ],

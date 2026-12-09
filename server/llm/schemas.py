@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, ClassVar, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from ._schemas_proposals import (
     AutomaticBindingPayload,
@@ -106,7 +106,11 @@ class _DropsRetiredFields(StrictSchema):
 
 
 class _ChatReplyBase(_DropsRetiredFields):
-    _retired_fields: ClassVar[frozenset[str]] = frozenset({"coordinateLinks", "coordinate_links"})
+    # designContextPatch: model-inferred memory writes were removed (design notes are written
+    # only by player actions); a habitual leftover key must not cost a retry.
+    _retired_fields: ClassVar[frozenset[str]] = frozenset(
+        {"coordinateLinks", "coordinate_links", "designContextPatch", "design_context_patch"}
+    )
 
 
 class _TranslatedItemBase(_DropsRetiredFields):
@@ -213,28 +217,25 @@ class DisagreementCardPayload(StrictSchema):
     resolution: Literal["user", "ai", "compromise", "retain_current"] | None = None
 
 
-class PatchTextEntry(StrictSchema):
-    text: str = Field(min_length=1, max_length=400)
-    evidence_text: str = Field(default="", alias="evidenceText", max_length=400)
+def _lenient_note_refs(value: Any) -> list[str | int]:
+    """Keep only scalar ids: `usedNotes` is optional, so a malformed value costs no retry."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str | int) and not isinstance(item, bool)]
 
 
-class PatchQuestionEntry(StrictSchema):
-    """Open-question patch entry (missing evidenceText on resolved is dropped in questions.py)."""
+class _CitesNotes(_ChatReplyBase):
+    """Reply that may cite the compact designNotes it relied on (validated by the server)."""
 
-    question: str = Field(min_length=1, max_length=400)
-    status: Literal["open", "resolved"] = "open"
-    evidence_text: str = Field(default="", alias="evidenceText", max_length=400)
+    used_notes: list[str | int] = Field(default_factory=list, alias="usedNotes")
 
-
-class DesignContextPatchPayload(StrictSchema):
-    goals: list[PatchTextEntry] = Field(default_factory=list, max_length=4)
-    constraints: list[PatchTextEntry] = Field(default_factory=list, max_length=4)
-    open_questions: list[PatchQuestionEntry] = Field(
-        default_factory=list, alias="openQuestions", max_length=4
-    )
+    @field_validator("used_notes", mode="before")
+    @classmethod
+    def _drop_malformed_refs(cls, value: Any) -> list[str | int]:
+        return _lenient_note_refs(value)
 
 
-class StageOpeningPayload(_ChatReplyBase):
+class StageOpeningPayload(_CitesNotes):
     """Focused structured schema for Stage opening observations."""
 
     assistant_message: str = Field(alias="assistantMessage", min_length=1, max_length=8000)
@@ -247,7 +248,7 @@ class StageOpeningPayload(_ChatReplyBase):
         return self
 
 
-class OrdinaryChatReplyPayload(_ChatReplyBase):
+class OrdinaryChatReplyPayload(_CitesNotes):
     """Focused structured schema for ordinary co-creation chat without active disagreement."""
 
     assistant_message: str = Field(alias="assistantMessage", min_length=1, max_length=8000)
@@ -257,9 +258,6 @@ class OrdinaryChatReplyPayload(_ChatReplyBase):
         default=None, alias="intentConfidence"
     )
     ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
-    design_context_patch: DesignContextPatchPayload | None = Field(
-        default=None, alias="designContextPatch"
-    )
 
     @model_validator(mode="after")
     def _validate_reply(self) -> OrdinaryChatReplyPayload:
@@ -290,9 +288,6 @@ class ChatReplyPayload(_ChatReplyBase):
     disagreement: DisagreementCardPayload | None = None
     ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
     assessment: StageAssessmentPayload | None = None
-    design_context_patch: DesignContextPatchPayload | None = Field(
-        default=None, alias="designContextPatch"
-    )
 
 
 class RequestedChangeRecord(StrictSchema):
@@ -537,7 +532,6 @@ __all__ = [
     "ChallengeReasonReviewPayload",
     "ChatReplyPayload",
     "DGGuideSummaryPayload",
-    "DesignContextPatchPayload",
     "DisagreementCardPayload",
     "EditableOpName",
     "EditableTileChar",
@@ -565,8 +559,6 @@ __all__ = [
     "OrdinaryChatMove",
     "OrdinaryChatReplyPayload",
     "OrdinaryChatWithDisagreementPayload",
-    "PatchQuestionEntry",
-    "PatchTextEntry",
     "PlainTranslationPayload",
     "PreserveKey",
     "ProposalFailureAnalysisPayload",

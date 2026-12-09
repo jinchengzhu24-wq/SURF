@@ -6,13 +6,15 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from server.application.sessions.design_notes import project_design_notes
+from server.application.sessions.design_notes import (
+    project_design_notes,
+    project_question_records,
+)
 from server.application.sessions.disagreements import (
     active_disagreement_payload,
     find_active_disagreement,
 )
 from server.core.clock import parse_iso
-from server.domain.memory import ensure_design_context
 from server.domain.notes import version_lineage
 from server.domain.proposals import BINARY_ACTIVE_STATUSES, BinaryDiscoveryState
 from server.persistence.models import (
@@ -45,18 +47,13 @@ def serialize_play_attempt(attempt: PlayAttemptRecord) -> dict[str, Any]:
 def build_progress_context(
     version: LevelVersionRecord,
     *,
-    context: Mapping[str, Any],
     notes: Sequence[DesignNoteRecord],
-    stage_numbers: Mapping[str, int],
     parent_by_version: Mapping[str, str | None],
-    turn_created_at: Mapping[str, str],
 ) -> dict[str, Any]:
-    """Progress drawer for one Stage: session design notes plus this Stage's open questions."""
-    state = ensure_design_context(context)
+    """Progress drawer for one Stage: session design notes and the AI's questions.
 
-    def _stage_num(vid: str | None) -> int:
-        return stage_numbers.get(vid or "", version.version_number)
-
+    Both come from the session's design notes; a Stage's own DesignContext is no longer read.
+    """
     return {
         "versionId": version.version_id,
         "stageNumber": version.version_number,
@@ -64,34 +61,7 @@ def build_progress_context(
         "designNotes": project_design_notes(
             notes, lineage=version_lineage(version.version_id, parent_by_version)
         ),
-        "questionRecords": [
-            {
-                "questionId": q.id,
-                "question": q.question,
-                "status": (
-                    "answered"
-                    if q.status == "answered"
-                    else "ignored"
-                    if q.status == "ignored"
-                    else "unanswered"
-                ),
-                "askedAtStageNumber": _stage_num(q.source_stage_id),
-                "answeredAtStageNumber": (
-                    _stage_num(q.answered_at_stage_id) if q.answered_at_stage_id else None
-                ),
-                "ignoredAtStageNumber": (
-                    _stage_num(q.ignored_at_stage_id) if q.ignored_at_stage_id else None
-                ),
-                "sourceTurnId": q.source_turn_id,
-                "answeredByTurnId": q.resolved_by_turn_id,
-                "updatedAt": q.ignored_at
-                or turn_created_at.get(
-                    q.resolved_by_turn_id or q.updated_from_turn_id or q.source_turn_id or ""
-                ),
-            }
-            for q in state.open_questions
-            if q.source_kind in {"visible_output", "legacy"}
-        ],
+        "questionRecords": project_question_records(notes),
     }
 
 

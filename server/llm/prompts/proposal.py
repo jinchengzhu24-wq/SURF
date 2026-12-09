@@ -11,7 +11,7 @@ from server.i18n.messages import normalize_language
 _REQUIREMENTS_SYSTEM = (
     "Compile the designer's authorized proposal topic into RequirementRecordPayload JSON ONLY.\n"
     "Rules: Every requirement MUST cite a real sourceTurnId and exact verbatim substring "
-    "evidenceSpan from designerTurns (NEVER copy text from designContext into evidenceSpan). "
+    "evidenceSpan from designerTurns (NEVER copy text from designNotes into evidenceSpan). "
     "OMIT clauses that merely keep platform-protected entities "
     "(outer_shell, player, boxes, targets) fixed—the server enforces those automatically; NEVER "
     "remap them onto component='wall' or property='change_scope'. Use property='change_scope' "
@@ -46,6 +46,8 @@ _REQUIREMENTS_SYSTEM = (
 _REVISION_PLAN_SYSTEM = (
     "Compile an authorized RevisionPlanPayload JSON ONLY with 1 to 3 materially different local "
     "strategies for the 10x12 Sokoban Stage. Do NOT output map rows or cell operations here.\n"
+    "designNotes are the player's earlier decisions (stage = where recorded); do not repeat a "
+    "rejected_ai_change or undo a player_goal unless authorizedBrief asks for it.\n"
     "Allowed effects and required usable operators (at least one usable operator MUST match the "
     "declared effect): open_route -> remove_wall|remove_water; narrow_route -> "
     "add_wall|add_water; adjust_internal_walls -> add_wall|remove_wall; reshape_water -> "
@@ -92,14 +94,14 @@ def build_requirements_messages(
     stage_snapshot: Mapping[str, Any],
     language: str = "en",
     selected_choices: Sequence[Mapping[str, Any]] = (),
-    design_context: Mapping[str, Any] | None = None,
+    design_notes: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, str]]:
     payload = {
         "responseLanguage": normalize_language(language),
         "designerTurns": [dict(t) for t in designer_turns],
         "selectedInterfaceChoices": [dict(c) for c in selected_choices],
         "stageSnapshot": dict(stage_snapshot),
-        "designContext": dict(design_context or {}),
+        "designNotes": [dict(note) for note in design_notes],
         "editableComponents": ["water", "internal_walls"],
     }
     return [
@@ -114,7 +116,7 @@ def build_revision_plan_messages(
     authorized_brief: str,
     requirements: Mapping[str, Any] | None = None,
     language: str = "en",
-    design_context: Mapping[str, Any] | None = None,
+    design_notes: Sequence[Mapping[str, Any]] = (),
     preserved_components: Sequence[str] = (),
     excluded_hint: str = "",
 ) -> list[dict[str, str]]:
@@ -125,7 +127,7 @@ def build_revision_plan_messages(
         "preservedComponents": list(preserved_components),
         "excludedHint": str(excluded_hint),
         "stageSnapshot": dict(stage_snapshot),
-        "designContext": dict(design_context or {}),
+        "designNotes": [dict(note) for note in design_notes],
     }
     return [
         {"role": "system", "content": _REVISION_PLAN_SYSTEM},

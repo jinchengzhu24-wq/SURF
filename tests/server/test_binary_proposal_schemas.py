@@ -1861,7 +1861,7 @@ def test_binary_discovery_prompt_corridor_and_blocked_guidance() -> None:
     assert "Allowed (property -> relations):" in system
     assert "Use property='change_scope' ONLY" in system
     assert "NEVER remap them onto component='wall' or property='change_scope'" in system
-    assert "NEVER copy text from designContext into evidenceSpan" in system
+    assert "NEVER copy text from designNotes into evidenceSpan" in system
 
     req_msgs = build_requirements_messages(
         designer_turns=[{"id": "t1", "content": "widen the corridor"}],
@@ -1872,7 +1872,7 @@ def test_binary_discovery_prompt_corridor_and_blocked_guidance() -> None:
     assert "Allowed (property -> relations):" in req_system
     assert "Use property='change_scope' ONLY" in req_system
     assert "NEVER remap them onto component='wall' or property='change_scope'" in req_system
-    assert "NEVER copy text from designContext into evidenceSpan" in req_system
+    assert "NEVER copy text from designNotes into evidenceSpan" in req_system
 
     from server.llm.prompts.proposal import build_revision_plan_messages
 
@@ -2219,7 +2219,7 @@ async def test_compile_revision_plan_optional_required_transitions_fallback() ->
     assert len(t_exact.calls) == 2
 
 
-def test_normalize_requirement_record_design_context_echo_boundary() -> None:
+def test_normalize_requirement_record_design_note_echo_boundary() -> None:
     snapshot = build_stage_facts(parse_grid(SAMPLE_ROWS), None).to_prompt_dict()
     turns = [
         {
@@ -2227,19 +2227,9 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
             "content": "Remove some internal walls around the center.",
         }
     ]
-    design_context = {
-        "userGoals": [
-            {
-                "goal": "Keep fewer internal walls overall.",
-                "status": "active",
-                "authority": "explicit",
-            }
-        ],
-        "designConstraints": [],
-        "intentHypotheses": [],
-    }
+    note_texts = ["Keep fewer internal walls overall."]
 
-    # 1. Cross-stage echo absent from user_turns and present in design_context -> dropped safely.
+    # 1. Cross-stage echo absent from user_turns and present in a design note -> dropped safely.
     echo_record = {
         "requirements": [
             {
@@ -2262,12 +2252,12 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
         "exactTransitions": [],
     }
     norm_echo, echo_notes = normalize_requirement_record(
-        echo_record, turns, snapshot, design_context=design_context
+        echo_record, turns, snapshot, note_texts=note_texts
     )
-    assert "dropped_design_context_echo" in echo_notes
+    assert "dropped_design_note_echo" in echo_notes
     assert norm_echo["requirements"] == []
 
-    # 2. Fabricated evidenceSpan NOT in design_context -> NOT dropped, rejected strictly!
+    # 2. Fabricated evidenceSpan NOT in a design note -> NOT dropped, rejected strictly!
     forged_span_record = {
         "requirements": [
             {
@@ -2290,9 +2280,9 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
         "exactTransitions": [],
     }
     norm_forged, forged_notes = normalize_requirement_record(
-        forged_span_record, turns, snapshot, design_context=design_context
+        forged_span_record, turns, snapshot, note_texts=note_texts
     )
-    assert "dropped_design_context_echo" not in forged_notes
+    assert "dropped_design_note_echo" not in forged_notes
     with pytest.raises(ValueError, match="not an exact verbatim substring"):
         validate_requirement_record(norm_forged, turns, snapshot)
 
@@ -2320,9 +2310,9 @@ def test_normalize_requirement_record_design_context_echo_boundary() -> None:
         "exactTransitions": [],
     }
     norm_num, num_notes = normalize_requirement_record(
-        forged_num_record, turns, snapshot, design_context=design_context
+        forged_num_record, turns, snapshot, note_texts=note_texts
     )
-    assert "dropped_design_context_echo" not in num_notes
+    assert "dropped_design_note_echo" not in num_notes
     assert "downgraded_unstated_numeric_value" in num_notes
     num_requirement = validate_requirement_record(norm_num, turns, snapshot)["requirements"][0]
     assert num_requirement["value"] is None

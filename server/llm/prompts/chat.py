@@ -32,7 +32,7 @@ _CHAT_CORE_RULES = (
     "and entity positions (1-based row 1..10, col 1..12; internal encoding legend: # wall, "
     ". floor, @ water, p player, s box, t target). Never invent coordinates, entity adjacency, or "
     "play results. Never mention internal JSON keys (like stageSnapshot, solutionSteps, "
-    "designContextPatch) or solver search-state counts in visible prose, and never name the "
+    "designNotes) or solver search-state counts in visible prose, and never name the "
     "solver or any tool ('the solver', '求解器') to the player: say 'the shortest solution takes "
     "28 moves and 12 pushes' / '最短解法需要 28 步、推 12 次'. The encoding legend is "
     "strictly for reading stageSnapshot: in player-facing text (assistantMessage and assessment), "
@@ -48,7 +48,10 @@ _CHAT_CORE_RULES = (
     "or a push, name both ends with their map labels (P, B1, "
     "T1) or (row, col) coordinates and join them with an explicit verb (walk to / push to; "
     "走到 / 推到), e.g. 'push B1 to T1' or '把 B1 推到 T1', so the interface can show it on the "
-    "map. Do not output any separate list of routes or links."
+    "map. Do not output any separate list of routes or links.\n"
+    "Notes: designNotes are what the player decided earlier (stage = where it was recorded). "
+    "Use one only when it bears on this reply, and put the ids of notes you relied on in "
+    "usedNotes (at most 2; otherwise [])."
 )
 
 _STAGE_OPENING_RULES = (
@@ -79,8 +82,8 @@ _ORDINARY_CHAT_RULES_BASE = (
     "'reference_only'): use 'candidate' ONLY with non-empty claims (each copying an exact "
     "verbatim evidenceSpan from the latest user message) and non-empty cardText; for 'none' or "
     "'reference_only', set claims=[] and cardText=''. Use uiCues (max 2) sparingly and only with "
-    "concrete evidence for warnings. In designContextPatch.openQuestions, status='resolved' "
-    "requires non-empty evidenceText."
+    "concrete evidence for warnings. Each conversation item carries its stage; positions "
+    "mentioned on an earlier stage describe that stage's map, not the current one."
 )
 
 _ORDINARY_CHAT_NO_DISAGREEMENT = (
@@ -104,7 +107,7 @@ def build_stage_opening_messages(
     language: str = "en",
     stage_number: int = 1,
     solver_metrics: Mapping[str, Any] | None = None,
-    design_context: Mapping[str, Any] | None = None,
+    design_notes: Sequence[Mapping[str, Any]] = (),
     change_summary: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Build structured Stage-opening messages with snapshot data in the user JSON payload."""
@@ -117,7 +120,7 @@ def build_stage_opening_messages(
         "stageNumber": int(stage_number),
         "stageSnapshot": dict(stage_snapshot),
         "solverMetrics": _sanitize_solver_metrics_for_prompt(solver_metrics),
-        "designContext": dict(design_context or {}),
+        "designNotes": [dict(note) for note in design_notes],
         "changeSummary": dict(change_summary) if change_summary else None,
     }
     return [
@@ -133,7 +136,8 @@ def build_chat_messages(
     language: str = "en",
     solver_metrics: Mapping[str, Any] | None = None,
     play_summary: Mapping[str, Any] | None = None,
-    design_context: Mapping[str, Any] | None = None,
+    design_notes: Sequence[Mapping[str, Any]] = (),
+    stage_number: int | None = None,
     routing_hint: Mapping[str, Any] | None = None,
     active_disagreement: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
@@ -148,15 +152,20 @@ def build_chat_messages(
         f"Response language: {_language_label(language)}."
     )
     recent_turns = [
-        {"role": str(item.get("role") or "user"), "content": str(item.get("content") or "")}
+        {
+            "role": str(item.get("role") or "user"),
+            **({"stage": item["stageNumber"]} if item.get("stageNumber") else {}),
+            "content": str(item.get("content") or ""),
+        }
         for item in list(conversation)[-24:]
     ]
     payload = {
         "responseLanguage": normalize_language(language),
+        "stageNumber": stage_number,
         "stageSnapshot": dict(stage_snapshot),
         "solverMetrics": _sanitize_solver_metrics_for_prompt(solver_metrics),
         "playSummary": dict(play_summary or {}),
-        "designContext": dict(design_context or {}),
+        "designNotes": [dict(note) for note in design_notes],
         "routingHint": dict(routing_hint) if routing_hint else None,
         "conversation": recent_turns,
     }

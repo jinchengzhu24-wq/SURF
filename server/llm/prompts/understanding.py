@@ -88,12 +88,13 @@ _CHALLENGE_REASON_SYSTEM = (
     "Classify the designer's challenge reason against the active proposal and their earlier "
     "designNotes. Return ONLY JSON matching ChallengeReasonReviewPayload.\n"
     "relation: 'primary' (restates a note), 'secondary' (related to a note), 'different' (new, "
-    "or no notes), or 'unclear'. merit: 'reasonable', 'not_yet_reasonable', or 'unclear'.\n"
-    "comparison: internal analysis for researchers only, comparing the reason with "
-    "proposalSummary and designNotes in the requested language.\n"
+    "or no notes), or 'unclear'; relatedNote: that note's 1-based number, else null. merit: "
+    "'reasonable', 'not_yet_reasonable', or 'unclear'.\n"
+    "comparison: internal analysis for researchers, comparing the reason with proposalSummary "
+    "and designNotes in the requested language.\n"
     "reply: shown to the player in the requested language. Speak to them as 'you' / '你', "
     "restate their reason in one or two short sentences, and stay neutral about who is right. "
-    "Do not ask a question. Never mention notes, 'the user', 'the designer', the proposal "
+    "No questions. Never mention notes, 'the user', 'the designer', the proposal "
     "summary, internal keys, or analysis terms (假设、用户、设计者).\n"
 )
 

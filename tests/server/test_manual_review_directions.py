@@ -49,7 +49,9 @@ def test_reply_about_a_manual_edit_is_not_a_direction() -> None:
     ]
 
     directions = confirmed_directions(notes, lineage={"v1"})
-    review = challenge_review_notes(notes, lineage={"v1"}, exclude_source_ref="none")
+    review = [
+        n.text for n in challenge_review_notes(notes, lineage={"v1"}, exclude_source_ref="none")
+    ]
 
     assert [d["id"] for d in directions] == ["n1"]
     assert review == ["Keep the lower corridor open", "The pool should stay"]

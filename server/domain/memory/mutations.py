@@ -9,7 +9,6 @@ from server.domain.errors import ConflictError, NotFoundError, ValidationError
 
 from .claims import INTENT_TOPICS, HypothesisStatus, IntentHypothesis, SemanticClaim
 from .models import (
-    SCHEMA_VERSION,
     Authority,
     Constraint,
     Decision,
@@ -26,7 +25,6 @@ from .normalization import (
     _stable_id,
     sanitize_user_design_text,
 )
-from .questions import _merge_open_question, validate_design_context_patch
 
 
 def _authority_rank(value: str) -> int:
@@ -270,79 +268,6 @@ def resolve_intent_hypothesis(
     return DesignContextState.model_validate(state), target.id
 
 
-def apply_design_context_patch(
-    context: DesignContextState | Mapping[str, Any] | None,
-    patch: Mapping[str, Any] | None,
-    *,
-    explicit_goals: Sequence[str] = (),
-    explicit_constraints: Sequence[str] = (),
-    user_text: str | None = None,
-    stage_id: str | None = None,
-    turn_id: str | None = None,
-) -> DesignContextState:
-    """Apply validated explicit goals/constraints and model patch into DesignContextState."""
-    state = ensure_design_context(context)
-    validated_patch = validate_design_context_patch(patch) if patch is not None else None
-
-    for goal_text in explicit_goals:
-        _merge_goal_or_constraint(
-            state.user_goals,
-            Goal,
-            "goal",
-            goal_text,
-            Authority.EXPLICIT.value,
-            stage_id,
-            turn_id,
-            1.0,
-        )
-    for constraint_text in explicit_constraints:
-        _merge_goal_or_constraint(
-            state.design_constraints,
-            Constraint,
-            "constraint",
-            constraint_text,
-            Authority.EXPLICIT.value,
-            stage_id,
-            turn_id,
-            1.0,
-        )
-
-    if validated_patch:
-        for entry in validated_patch["goals"]:
-            _merge_goal_or_constraint(
-                state.user_goals,
-                Goal,
-                "goal",
-                entry["goal"],
-                Authority.INFERRED.value,
-                stage_id,
-                turn_id,
-                entry.get("confidence", 0.5),
-            )
-        for entry in validated_patch["constraints"]:
-            _merge_goal_or_constraint(
-                state.design_constraints,
-                Constraint,
-                "constraint",
-                entry["constraint"],
-                Authority.INFERRED.value,
-                stage_id,
-                turn_id,
-                entry.get("confidence", 0.5),
-            )
-        for entry in validated_patch["openQuestions"]:
-            _merge_open_question(state, entry, stage_id, turn_id, user_text)
-        targets = {entry.get("targetId") for entry in validated_patch["corrections"]}
-        if targets:
-            for item in [*state.user_goals, *state.design_constraints]:
-                if item.id in targets and item.status == GoalStatus.ACTIVE.value:
-                    item.status = GoalStatus.SUPERSEDED.value
-
-    state.updated_from_stage_id = _opt_source(stage_id)
-    state.updated_from_turn_id = _opt_source(turn_id)
-    return DesignContextState.model_validate(state)
-
-
 def add_confirmed_decision(
     context: DesignContextState | Mapping[str, Any] | None,
     decision: str,
@@ -417,31 +342,3 @@ def add_rejected_decision(
     state.updated_from_stage_id = _opt_source(stage_id)
     state.updated_from_turn_id = _opt_source(turn_id)
     return DesignContextState.model_validate(state)
-
-
-def revision_projection(context: DesignContextState | Mapping[str, Any] | None) -> dict[str, Any]:
-    state = ensure_design_context(context)
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "activeGoals": [
-            item.model_dump(by_alias=True)
-            for item in state.user_goals
-            if item.status == GoalStatus.ACTIVE.value
-            and item.authority in {Authority.EXPLICIT.value, Authority.CONFIRMED.value}
-        ],
-        "activeConstraints": [
-            item.model_dump(by_alias=True)
-            for item in state.design_constraints
-            if item.status == GoalStatus.ACTIVE.value
-            and item.authority in {Authority.EXPLICIT.value, Authority.CONFIRMED.value}
-        ],
-        "confirmedDecisions": [
-            item.model_dump(by_alias=True)
-            for item in state.confirmed_decisions
-            if item.status == DecisionStatus.ACTIVE.value
-        ],
-        "rejectedDecisions": [
-            item.model_dump(by_alias=True) for item in state.rejected_decisions[-12:]
-        ],
-        "openQuestions": [q.model_dump(by_alias=True) for q in state.design_level_open_questions()],
-    }

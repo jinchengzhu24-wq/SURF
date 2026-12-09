@@ -34,22 +34,13 @@ from .models import (
 from .mutations import (
     add_confirmed_decision,
     add_rejected_decision,
-    apply_design_context_patch,
     merge_intent_hypothesis,
     resolve_intent_hypothesis,
-    revision_projection,
 )
 from .normalization import (
     is_design_level_question,
     question_dedup_key,
     sanitize_user_design_text,
-)
-from .questions import (
-    add_open_question,
-    apply_question_answer_review,
-    apply_question_feedback,
-    deduplicate_open_questions,
-    validate_design_context_patch,
 )
 
 __all__ = [
@@ -80,18 +71,11 @@ __all__ = [
     "QuestionStatus",
     "SemanticClaim",
     "add_confirmed_decision",
-    "add_open_question",
     "add_rejected_decision",
-    "apply_design_context_patch",
-    "apply_question_answer_review",
-    "apply_question_feedback",
-    "deduplicate_open_questions",
     "ensure_design_context",
     "is_design_level_question",
     "merge_intent_hypothesis",
     "question_dedup_key",
     "resolve_intent_hypothesis",
-    "revision_projection",
     "sanitize_user_design_text",
-    "validate_design_context_patch",
 ]

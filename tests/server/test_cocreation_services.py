@@ -33,7 +33,6 @@ from server.application.sessions.disagreements import record_human_edit_disagree
 from server.core.clock import FakeClock
 from server.core.llm_client import TransportResponse, UpstreamLLMError
 from server.domain.errors import ConflictError, IdempotencyConflictError, NotFoundError
-from server.domain.memory import ensure_design_context
 from server.domain.proposals import BinaryDiscoveryState, ProposalSearchExhausted
 from server.llm.pipelines.binary import BinaryDiscoveryPipeline
 from server.llm.pipelines.chat import ChatPipeline
@@ -318,17 +317,6 @@ def _chat_json(
             "intentConfidence": "medium" if hyp else None,
             "uiCues": [],
             "coordinateLinks": [],
-            "designContextPatch": {
-                "goals": [{"text": "Keep route brisk", "evidenceText": msg}],
-                "constraints": [],
-                "openQuestions": [
-                    {
-                        "question": "Should water stay centered?",
-                        "status": "open",
-                        "evidenceText": msg,
-                    }
-                ],
-            },
         }
     )
 
@@ -696,22 +684,19 @@ async def test_dialogue_idempotency_binary_proposal_intent_translation_recovery(
 
     # Open question + intent feedback (seed a visible_output question as ordinary chat omits
     # followUpQuestion unless resolving an active disagreement)
-    from server.domain.memory import add_open_question
+    from server.application.sessions.design_notes import record_open_question_tx
 
     with env["db"].write_tx() as conn:
         v1_rec = env["sessions_repo"].get_version(sid, v1)
         assert v1_rec is not None
-        q_ctx = add_open_question(
-            ensure_design_context(v1_rec.design_context),
-            "Do you prefer a wider center?",
-            stage_id=v1,
+        record_open_question_tx(
+            conn,
+            session_id=sid,
             turn_id=after_chat["turns"][-1]["turnId"],
-            source_kind="visible_output",
-        )
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ?",
-            (dump_json(q_ctx.to_wire_dict()), sid, v1),
+            question="Do you prefer a wider center?",
+            origin_version_id=v1,
+            origin_stage_number=v1_rec.version_number,
+            now_iso=v1_rec.created_at,
         )
     refreshed_chat = await env["read_model"].get_session_payload(sid)
     ctx = refreshed_chat["progressContexts"][0]
@@ -1057,11 +1042,6 @@ async def test_shared_context_patch_resilience_evidence_trail_and_binary_guards(
             "intentConfidence": "medium",
             "uiCues": [{"type": "clarification", "text": "Review intent card"}],
             "coordinateLinks": [],
-            "designContextPatch": {
-                "goals": [{"text": "   ", "evidenceText": "Center opening"}],
-                "constraints": [],
-                "openQuestions": [],
-            },
         }
     )
     bin_plan_ok = json.dumps(
@@ -1130,8 +1110,7 @@ async def test_shared_context_patch_resilience_evidence_trail_and_binary_guards(
     p1 = await env["lifecycle"].update_language(sid, access, language="en")
     v1 = p1["currentVersionId"]
 
-    # 1. Invalid optional designContextPatch does NOT roll back valid chat turn,
-    #    and confirming the intent card writes a session design note.
+    # 1. A valid chat turn shows an intent card; confirming it writes a session design note.
     after_chat = await env["orchestrator"].send_message(
         sid, access, base_version_id=v1, idempotency_key="c1", content="Keep the center open"
     )
@@ -1907,7 +1886,6 @@ async def test_purple_card_guards_challenge_lifecycle_and_ordinary_strip(
             },
             "uiCues": [],
             "coordinateLinks": [],
-            "designContextPatch": None,
         }
     )
     clean_ordinary_chat = json.dumps(
@@ -1918,7 +1896,6 @@ async def test_purple_card_guards_challenge_lifecycle_and_ordinary_strip(
             "intentConfidence": None,
             "uiCues": [],
             "coordinateLinks": [],
-            "designContextPatch": None,
         }
     )
     alt_req = json.dumps(

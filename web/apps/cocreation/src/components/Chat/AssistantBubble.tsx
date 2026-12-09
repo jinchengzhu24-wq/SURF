@@ -1,7 +1,14 @@
 import type { JSX } from "preact";
 import { t, type TranslationKey } from "../../i18n";
 import { language, proposalForTurn } from "../../store/sessionStore";
-import type { GuidanceCueType, Proposal, Turn, TurnGuidance, UiCue } from "../../types";
+import type {
+  GuidanceCueType,
+  Proposal,
+  SourceNote,
+  Turn,
+  TurnGuidance,
+  UiCue,
+} from "../../types";
 import { BinaryChoiceCard } from "./BinaryChoiceCard";
 import { CoordinateRouteText } from "./CoordinateRouteText";
 import { DisagreementCard } from "./DisagreementCard";
@@ -85,6 +92,33 @@ function guidanceForDisplay(
 
 function cueLabelKey(type: GuidanceCueType): TranslationKey {
   return `cue.${type}` as TranslationKey;
+}
+
+/** Notes come from the server in the session language; only the label is localized. */
+function sourceNotesOf(guidance: TurnGuidance | null | undefined): SourceNote[] {
+  const notes = guidance?.sourceNotes;
+  return Array.isArray(notes)
+    ? notes.filter((note): note is SourceNote => Boolean(note && note.text))
+    : [];
+}
+
+function SourceNotes({ notes }: { notes: SourceNote[] }): JSX.Element | null {
+  const lang = language.value;
+  if (notes.length === 0) return null;
+  return (
+    <ul class="source-notes" aria-label={t(lang, "sourceNotesLabel")}>
+      {notes.map((note) => (
+        <li key={`${note.relation}:${note.noteId}`} class={`source-note source-note-${note.relation}`}>
+          <span class="source-note-label">
+            {t(lang, note.relation === "related" ? "sourceNoteRelated" : "sourceNoteUsed", {
+              stage: note.stage,
+            })}
+          </span>
+          <span class="source-note-text">{note.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export interface AssistantBubbleProps {
@@ -196,6 +230,8 @@ export function AssistantBubble({ turn }: AssistantBubbleProps): JSX.Element {
           <strong>{question}</strong>
         </section>
       ) : null}
+
+      <SourceNotes notes={sourceNotesOf(turn.guidance)} />
     </>
   );
 }

@@ -315,6 +315,37 @@ def _coordinate_link_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {**total, "kinds": kinds, "byTask": dict(sorted(by_task.items()))}
 
 
+def _used_note_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Optional design-note citations per delivered reply (counts only).
+
+    Only outcomes carrying `usedNotes` (ordinary chat and Stage openings that were offered
+    notes) are counted. `ignored` ids were unknown or over the limit; they never cost a retry,
+    so a model that keeps citing bad ids shows up here rather than in failures.
+    """
+    by_task: dict[str, dict[str, int]] = {}
+    for item in records:
+        stats = item.get("usedNotes")
+        if not item.get("_success") or not isinstance(stats, dict):
+            continue
+        offered = _safe_nonneg_int(stats.get("offered"))
+        if offered == 0:
+            continue
+        bucket = by_task.setdefault(
+            str(item.get("_rawTask") or "?"),
+            {"repliesWithNotes": 0, "repliesCiting": 0, "validIds": 0, "ignoredIds": 0},
+        )
+        valid = _safe_nonneg_int(stats.get("valid"))
+        bucket["repliesWithNotes"] += 1
+        bucket["repliesCiting"] += int(valid > 0)
+        bucket["validIds"] += valid
+        bucket["ignoredIds"] += _safe_nonneg_int(stats.get("ignored"))
+    total = {
+        key: sum(bucket[key] for bucket in by_task.values())
+        for key in ("repliesWithNotes", "repliesCiting", "validIds", "ignoredIds")
+    }
+    return {**total, "byTask": dict(sorted(by_task.items()))}
+
+
 def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str, Any]:
     requests: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
     skipped: Counter[str] = Counter()
@@ -502,6 +533,7 @@ def summarize(events: list[dict[str, Any]], example_limit: int = 3) -> dict[str,
             for raw_task in sorted({item["_rawTask"] for item in all_records})
         },
         "coordinateLinks": _coordinate_link_stats(all_records),
+        "usedNotes": _used_note_stats(all_records),
         "byTask": {
             task: {
                 "logicalRequests": sum(item["task"] == task for item in last),
@@ -650,6 +682,12 @@ def render_text(report: dict[str, Any]) -> str:
             f"地图链接（服务端生成）：{links['repliesWithLinks']}/{links['replies']} 条回复带链接，"
             f"共 {links['links']} 条（走路 {kinds.get('walk', 0)}、推箱子 {kinds.get('push', 0)}、"
             f"标位置 {kinds.get('locate', 0)}）；生成出错 {links['errors']} 次"
+        )
+    notes = report.get("usedNotes") or {}
+    if notes.get("repliesWithNotes"):
+        lines.append(
+            f"设计笔记引用：{notes['repliesCiting']}/{notes['repliesWithNotes']} 条带笔记的回复"
+            f"引用了笔记，有效 {notes['validIds']} 个，忽略 {notes['ignoredIds']} 个"
         )
     lines.append("优先检查的三类问题（按最终未交付正文数排序）：")
     for item in report["topIssues"]:

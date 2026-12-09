@@ -61,53 +61,6 @@ _GENERIC_ENTITY_LABELS: frozenset[str] = frozenset(
 )
 
 
-_DESIGN_CONTEXT_TEXT_KEYS: frozenset[str] = frozenset(
-    {
-        "goal",
-        "constraint",
-        "decision",
-        "reason",
-        "question",
-        "statement",
-        "displayStatement",
-        "evidenceSpan",
-        "normalizedMeaning",
-        "userPosition",
-        "aiPosition",
-        "coreDisagreement",
-        "proposalSummary",
-        "acceptedReason",
-        "primaryHypothesis",
-        "secondaryHypothesis",
-        "observation",
-    }
-)
-
-
-def _collect_design_context_texts(design_context: Mapping[str, Any] | None) -> list[str]:
-    if not isinstance(design_context, Mapping):
-        return []
-    collected: list[str] = []
-
-    def _walk(node: Any) -> None:
-        if isinstance(node, Mapping):
-            for key, value in node.items():
-                if (
-                    key in _DESIGN_CONTEXT_TEXT_KEYS
-                    and isinstance(value, str)
-                    and len(value.strip()) >= 4
-                ):
-                    collected.append(value.strip())
-                elif isinstance(value, (Mapping, list, tuple)):
-                    _walk(value)
-        elif isinstance(node, (list, tuple)):
-            for item in node:
-                _walk(item)
-
-    _walk(design_context)
-    return collected
-
-
 def _numeric_value_stated(value: int, span: str) -> bool:
     """True when `value` appears literally in `span` (digits or a Chinese numeral).
 
@@ -128,14 +81,20 @@ def normalize_requirement_record(
     user_turns: Sequence[Mapping[str, Any]],
     snapshot: Mapping[str, Any] | None,
     *,
-    design_context: Mapping[str, Any] | None = None,
+    note_texts: Sequence[str] = (),
 ) -> tuple[Any, list[str]]:
-    """Prune redundant platform-protected invariants and normalize benign schema quirks."""
+    """Prune redundant platform-protected invariants and normalize benign schema quirks.
+
+    A requirement whose evidenceSpan only echoes an earlier design note (`note_texts`), not
+    anything the designer said in `user_turns`, is dropped as a cross-Stage echo.
+    """
     if not isinstance(payload, Mapping) or not isinstance(payload.get("requirements"), list):
         return payload, []
     sources = {str(item["id"]): str(item["content"]) for item in user_turns or ()}
     turn_texts = list(sources.values())
-    context_texts_folded = [t.casefold() for t in _collect_design_context_texts(design_context)]
+    context_texts_folded = [
+        t.strip().casefold() for t in note_texts if len(str(t).strip()) >= 4
+    ]
     labels = {
         str(item.get("id") or item.get("label") or "").upper()
         for item in (snapshot or {}).get("entities") or ()
@@ -235,7 +194,7 @@ def normalize_requirement_record(
             and not any(clean_span in t for t in turn_texts)
             and any(clean_span.casefold() in ctx_t for ctx_t in context_texts_folded)
         ):
-            audit_notes.append("dropped_design_context_echo")
+            audit_notes.append("dropped_design_note_echo")
             continue
         priority_span = item.get("priorityEvidenceSpan")
         if source_text and item.get("value") is None:

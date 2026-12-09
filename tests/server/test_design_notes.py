@@ -320,6 +320,14 @@ _REVIEW_OK = json.dumps(
         "comparison": "The reason protects central blocking.",
     }
 )
+
+
+def _review(relation: str, related_note: int | None) -> str:
+    return json.dumps(
+        {**json.loads(_REVIEW_OK), "relation": relation, "relatedNote": related_note}
+    )
+
+
 _REVISE_REQ = json.dumps(
     {
         "requirements": [
@@ -416,8 +424,8 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
         tmp_path,
         responses=[
             _REVIEW_OK,
-            _REVIEW_OK,
-            _REVIEW_OK,
+            _review("primary", 2),
+            _review("secondary", 9),
             lambda kw: _REVISE_REQ.replace('"t"', json.dumps(_extract_turn_id(kw, index=-1))),
             _REVISE_PLAN,
             _REVISE_OPS,
@@ -436,7 +444,7 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
             now_iso=env["clock"].utc_now(),
         )
 
-    async def _challenge(proposal_id: str, key: str) -> None:
+    async def _challenge(proposal_id: str, key: str) -> dict[str, Any]:
         await env["orchestrator"].send_message(
             sid,
             access,
@@ -446,17 +454,20 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
             proposal_id=proposal_id,
             content="Wait",
         )
-        await env["orchestrator"].send_message(
+        sent = await env["orchestrator"].send_message(
             sid,
             access,
             base_version_id=v1,
             idempotency_key=f"{key}-reason",
             content=f"Reason {key}: the wall shapes the route",
         )
+        reply: dict[str, Any] = sent["turns"][-1]
+        return reply
 
     # A: reason, then "Yes" keeps the proposal (re-issued as a new pending proposal).
     _insert_pending_proposal(env, sid, v1, "p-a", "Remove wall", list(ALT_ROWS))
-    await _challenge("p-a", "a")
+    reply_a = await _challenge("p-a", "a")
+    assert "sourceNotes" not in reply_a["guidance"]  # 'different' relates to no note
     review_a = _review_payload(env["transport"].calls[-1])
     assert review_a["designNotes"] == ["Keep the center open"]
     assert "primaryHypothesis" not in review_a
@@ -478,8 +489,18 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
     )
     reissued = next(p["proposalId"] for p in kept["proposals"] if p["status"] == "pending")
 
-    # B: reason, then exit; earlier reasons are compared, this challenge's own is not.
-    await _challenge(reissued, "b")
+    # B: reason, then exit; earlier reasons are compared, this challenge's own is not. The
+    # note a 'primary' relation restates is shown as a badge under the review reply.
+    reply_b = await _challenge(reissued, "b")
+    assert reply_b["guidance"]["sourceNotes"] == [
+        {
+            "noteId": env["sessions_repo"].list_design_notes(sid)[1].note_id,
+            "kind": "challenge_reason",
+            "stage": 1,
+            "text": "Reason a: the wall shapes the route",
+            "relation": "related",
+        }
+    ]
     review_b = _review_payload(env["transport"].calls[-1])
     assert review_b["designNotes"] == [
         "Keep the center open",
@@ -491,7 +512,8 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
 
     # C: reason, then "No" asks for a different proposal and rejects the challenged one.
     _insert_pending_proposal(env, sid, v1, "p-c", "Remove wall", list(ALT_ROWS))
-    await _challenge("p-c", "c")
+    reply_c = await _challenge("p-c", "c")
+    assert "sourceNotes" not in reply_c["guidance"]  # an out-of-range index only drops it
     await env["orchestrator"].send_message(
         sid,
         access,
@@ -502,6 +524,33 @@ async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) ->
         challenge_choice="revise_proposal",
         content="Try removing water instead",
     )
+
+    # The proposal generated for "No" reads the recorded challenge reasons as player notes.
+    requirement_call = next(
+        call
+        for call in reversed(env["transport"].calls)
+        if "designerTurns" in json.loads(call["messages"][-1]["content"])
+    )
+    assert json.loads(requirement_call["messages"][-1]["content"])["designNotes"] == [
+        {"stage": 1, "kind": "player_goal", "text": "Keep the center open"},
+        {"stage": 1, "kind": "player_objection", "text": "Reason a: the wall shapes the route"},
+        {"stage": 1, "kind": "player_objection", "text": "Reason b: the wall shapes the route"},
+        {"stage": 1, "kind": "player_objection", "text": "Reason c: the wall shapes the route"},
+    ]
+    with env["db"].read_conn() as conn:
+        reviews = [
+            json.loads(r["reviews_json"])[-1]
+            for r in conn.execute(
+                "SELECT reviews_json FROM revision_challenges WHERE session_id = ? "
+                "ORDER BY created_at, rowid",
+                (sid,),
+            )
+        ]
+    assert [(r["notesCompared"], r["relatedNoteId"] is not None) for r in reviews] == [
+        (1, False),
+        (2, True),
+        (3, False),
+    ]
 
     notes = [
         (n.kind, n.text, n.source_ref, n.origin_stage_number)

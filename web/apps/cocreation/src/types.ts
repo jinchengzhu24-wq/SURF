@@ -291,6 +291,16 @@ export interface TurnGuidance {
   coordinateLinks?: CoordinateLink[];
   intentState?: IntentHypothesis | null;
   challengeState?: ChallengeState | null;
+  sourceNotes?: SourceNote[] | null;
+}
+
+/** An earlier design note a reply relied on ("used") or a challenge reason relates to. */
+export interface SourceNote {
+  noteId: string;
+  kind: DesignNoteKind | string;
+  stage: number;
+  text: string;
+  relation: "used" | "related" | string;
 }
 
 export interface TurnTranslation {

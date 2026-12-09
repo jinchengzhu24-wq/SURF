@@ -291,17 +291,6 @@ def make_chat_json(
         "intentConfidence": "medium" if hyp else None,
         "uiCues": [],
         "coordinateLinks": [],
-        "designContextPatch": {
-            "goals": [{"text": "Keep route brisk", "evidenceText": msg}],
-            "constraints": [],
-            "openQuestions": [
-                {
-                    "question": "Should water stay centered?",
-                    "status": "open",
-                    "evidenceText": msg,
-                }
-            ],
-        },
     }
     if follow_up is not None:
         payload["followUpQuestion"] = follow_up

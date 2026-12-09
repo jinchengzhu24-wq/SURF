@@ -40,6 +40,20 @@ MAP_BOUND_KINDS: frozenset[str] = frozenset({"accepted", "rejected", "edit_respo
 # Notes that state the player's own position, which later reviews compare against.
 PLAYER_POSITION_KINDS: frozenset[str] = frozenset({"confirmed_intent", "challenge_reason"})
 MAX_REVIEW_NOTES = 5
+# Compact notes sent to a model: at most this many, of which at most `MAX_PROMPT_QUESTIONS`
+# are the AI's own still-open questions; a reply may cite at most `MAX_USED_NOTES` of them.
+MAX_PROMPT_NOTES = 8
+MAX_PROMPT_QUESTIONS = 3
+MAX_USED_NOTES = 2
+# Prompt-facing names: self-explanatory, so prompts need no glossary. A reply about a manual
+# edit is a fact in the player's words, not a position, and is never sent to a model.
+PROMPT_NOTE_KINDS: Mapping[str, str] = {
+    "confirmed_intent": "player_goal",
+    "challenge_reason": "player_objection",
+    "accepted": "accepted_ai_change",
+    "rejected": "rejected_ai_change",
+    "open_question": "your_open_question",
+}
 MAX_NOTE_TEXT = 240
 MAX_CARRY_OVER_LINES = 3
 
@@ -121,3 +135,34 @@ def player_position_notes[N: NoteLike](
         for n in notes
         if n.kind in kinds and n.status == "active" and is_note_carried(n, lineage)
     ]
+
+
+def select_prompt_notes[N: NoteLike](
+    notes: Iterable[N],
+    *,
+    lineage: set[str],
+    include_questions: bool,
+    limit: int = MAX_PROMPT_NOTES,
+    question_limit: int = MAX_PROMPT_QUESTIONS,
+) -> list[N]:
+    """Notes still in force on this lineage that a model may see (oldest first).
+
+    The newest open questions (when included) are kept first, then the newest other notes up
+    to `limit`; the original order is preserved.
+    """
+    eligible = [
+        n
+        for n in notes
+        if n.kind in PROMPT_NOTE_KINDS and n.status == "active" and is_note_carried(n, lineage)
+    ]
+    questions = [n for n in eligible if n.kind == "open_question"] if include_questions else []
+    questions = questions[-question_limit:] if question_limit > 0 else []
+    others = [n for n in eligible if n.kind != "open_question"]
+    room = max(limit - len(questions), 0)
+    keep = {id(n) for n in [*questions, *(others[-room:] if room else [])]}
+    return [n for n in eligible if id(n) in keep]
+
+
+def prompt_note_texts(entries: Iterable[Mapping[str, object]]) -> list[str]:
+    """Texts of compact prompt notes (for filtering requirement evidence that echoes them)."""
+    return [str(entry.get("text") or "") for entry in entries if entry.get("text")]

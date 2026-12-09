@@ -198,6 +198,8 @@ class ChallengeReasonResult:
     request_id: str
     latency_ms: int
     attempt_failures: tuple[AttemptFailure, ...] = ()
+    # Optional 1-based designNotes index the relation refers to (unchecked; see callers).
+    related_note: int | None = None
 
 
 class UnderstandingPipeline:
@@ -661,4 +663,5 @@ class UnderstandingPipeline:
             result.request_id,
             result.latency_ms,
             result.attempt_failures,
+            result.parsed.related_note,
         )

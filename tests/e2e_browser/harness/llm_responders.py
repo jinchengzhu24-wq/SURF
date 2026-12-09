@@ -373,7 +373,6 @@ def respond_ordinary_chat(payload: Mapping[str, Any]) -> dict[str, Any]:
         "intentDecision": {"classification": "none", "claims": [], "cardText": ""},
         "intentConfidence": None,
         "uiCues": [],
-        "designContextPatch": None,
     }
 
 

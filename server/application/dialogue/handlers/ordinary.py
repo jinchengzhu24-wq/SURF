@@ -11,7 +11,15 @@ from server.application.sessions import (
     append_audit_event_tx,
     build_disagreement_audit_summary,
 )
-from server.application.sessions.design_notes import record_edit_response_tx
+from server.application.sessions.design_notes import (
+    PromptNotes,
+    UsedNotes,
+    answer_open_questions_tx,
+    build_prompt_notes,
+    record_edit_response_tx,
+    record_open_question_tx,
+    resolve_used_notes,
+)
 from server.application.sessions.disagreements import (
     HUMAN_EDIT,
     close_human_edit_disagreement_tx,
@@ -19,6 +27,7 @@ from server.application.sessions.disagreements import (
 from server.core.clock import Clock
 from server.core.llm_client import AttemptFailure, attempt_failures_field
 from server.domain.errors import ConflictError
+from server.domain.notes import version_lineage
 from server.domain.proposals import render_protected_refusal
 from server.llm.pipelines.chat import ChatPipeline
 from server.llm.pipelines.understanding import TurnRoutingResult
@@ -27,7 +36,7 @@ from server.persistence.models import SessionReadModel
 from server.persistence.repositories.operational_repo import OperationalRepository
 
 from .._shared import (
-    apply_turn_context_patch,
+    apply_turn_intent_hypothesis,
     build_play_summary,
     insert_turn_tx,
     require_current_version_tx,
@@ -95,21 +104,31 @@ class OrdinaryChatHandler:
                 "replyType": "protected_refusal",
                 "protectedEntities": list(routing.protected_entities),
             }
-            patch: dict[str, Any] | None = None
             model, attempts_used, latency_ms = "deterministic", 0, 0
             link_stats: dict[str, Any] | None = None
+            used_notes: UsedNotes | None = None
         else:
             if self._chat_pipeline is None:
                 raise ConflictError("LLM_UNAVAILABLE", "error.configuration")
+            stage_by_version = {v.version_id: v.version_number for v in read_model.versions}
             conversation = [
-                *serialize_turns_for_llm(read_model.turns),
+                *serialize_turns_for_llm(read_model.turns, stage_by_version),
                 {
                     "role": "user",
                     "content": user_text,
                     "language": session.language,
                     "versionId": base_vid,
+                    "stageNumber": current_ver.version_number,
                 },
             ]
+            prompt_notes: PromptNotes = build_prompt_notes(
+                read_model.design_notes,
+                lineage=version_lineage(
+                    base_vid, {v.version_id: v.parent_version_id for v in read_model.versions}
+                ),
+                with_ids=True,
+                include_questions=True,
+            )
             routing_hint = (
                 routing.payload.model_dump(by_alias=True) if routing is not None else None
             )
@@ -119,7 +138,8 @@ class OrdinaryChatHandler:
                 language=session.language,
                 solver_metrics=current_ver.solver,
                 play_summary=build_play_summary(read_model.play_attempts, base_vid),
-                design_context=current_ver.design_context,
+                design_notes=prompt_notes.entries,
+                stage_number=current_ver.version_number,
                 active_disagreement=active_disagreement,
                 routing_hint=routing_hint,
                 entity_bindings=current_ver.entity_bindings,
@@ -129,7 +149,9 @@ class OrdinaryChatHandler:
             reply_text = chat_res.assistant_message
             guidance = dict(chat_res.guidance or {})
             guidance.pop("proposalOffer", None)
-            patch = dict(chat_res.design_context_patch) if chat_res.design_context_patch else None
+            used_notes = resolve_used_notes(chat_res.used_notes, prompt_notes)
+            if used_notes.badges:
+                guidance["sourceNotes"] = used_notes.badges
             model = chat_res.model
             attempts_used = chat_res.attempts_used
             latency_ms = chat_res.latency_ms
@@ -146,13 +168,11 @@ class OrdinaryChatHandler:
             cur_session, cur_ver = require_current_version_tx(
                 conn, session.session_id, current_ver.version_id, clock=self._clock
             )
-            updated_ctx, intent_audit = apply_turn_context_patch(
+            updated_ctx, intent_audit = apply_turn_intent_hypothesis(
                 cur_ver.design_context,
-                patch=patch,
                 version_id=cur_ver.version_id,
                 user_turn_id=user_turn_id,
                 assistant_turn_id=assistant_turn_id,
-                user_text=user_text,
                 guidance=guidance,
                 semantic_claims=claims,
             )
@@ -192,6 +212,23 @@ class OrdinaryChatHandler:
                         origin_stage_number=cur_ver.version_number,
                         now_iso=now_iso,
                     )
+                    answer_open_questions_tx(
+                        conn,
+                        session_id=cur_session.session_id,
+                        version_id=cur_ver.version_id,
+                        now_iso=now_iso,
+                    )
+            follow_up = str(guidance.get("followUpQuestion") or "").strip()
+            if follow_up:
+                record_open_question_tx(
+                    conn,
+                    session_id=cur_session.session_id,
+                    turn_id=assistant_turn_id,
+                    question=follow_up,
+                    origin_version_id=cur_ver.version_id,
+                    origin_stage_number=cur_ver.version_number,
+                    now_iso=now_iso,
+                )
 
             insert_turn_tx(
                 conn,
@@ -285,6 +322,7 @@ class OrdinaryChatHandler:
                     "latencyMs": latency_ms,
                     **attempt_failures_field(attempt_failures),
                     **({"coordinateLinks": link_stats} if link_stats is not None else {}),
+                    **({"usedNotes": used_notes.audit()} if used_notes is not None else {}),
                     **(
                         {"routingFallback": {"code": routing_fallback_code}}
                         if routing_fallback_code is not None

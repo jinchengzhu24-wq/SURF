@@ -1413,6 +1413,33 @@
     text-transform: uppercase;
   }
 
+  /* Where an earlier design note a reply relied on came from (bottom of the bubble). */
+  .source-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0 0;
+    padding: 6px 0 0;
+    border-top: 1px dashed var(--muted);
+    list-style: none;
+  }
+
+  .source-note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    align-items: baseline;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .source-note-label {
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
   /*
    * Map links. The text colour, underline colour and underline style all follow what the
    * link draws on the map (MapPanel ROUTE_STYLE): walk = blue dashed arrow, push = red

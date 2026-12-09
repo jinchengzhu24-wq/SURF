@@ -7,11 +7,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from server.application.sessions import RoomSyncWriter, append_audit_event_tx
+from server.application.sessions.design_notes import proposal_prompt_notes
 from server.core.clock import Clock
 from server.core.grid import GridValidationError, map_fingerprint, parse_grid
 from server.core.llm_client import attempt_failures_field
 from server.domain.blueprints import GRID_HEIGHT, GRID_WIDTH
 from server.domain.errors import ConflictError, ValidationError
+from server.domain.notes import prompt_note_texts
 from server.domain.proposals import (
     ALLOWED_EFFECTS,
     EDITABLE_OPERATORS,
@@ -515,7 +517,11 @@ async def commit_binary_step_impl(
             },
             initial_turns,
             snapshot,
-            design_context=current_ver.design_context,
+            note_texts=prompt_note_texts(
+                proposal_prompt_notes(
+                    read_model.design_notes, read_model.versions, current_ver.version_id
+                )
+            ),
         )
         req_record = validate_requirement_record(raw_req_payload, initial_turns, snapshot)
         plan_strategies = list(step.get("planStrategies") or ())
@@ -538,7 +544,9 @@ async def commit_binary_step_impl(
                 precompiled_strategies=precompiled or None,
                 binary_promises=promises,
                 excluded_fingerprints=excluded_fps,
-                design_context=current_ver.design_context,
+                design_notes=proposal_prompt_notes(
+                    read_model.design_notes, read_model.versions, current_ver.version_id
+                ),
                 entity_bindings=current_ver.entity_bindings,
                 language=session.language,
                 deadline=deadline,

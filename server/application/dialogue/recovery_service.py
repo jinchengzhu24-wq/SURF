@@ -15,7 +15,10 @@ from server.application.sessions import (
     assess_version_impl,
     build_disagreement_audit_summary,
 )
-from server.application.sessions.design_notes import record_edit_response_tx
+from server.application.sessions.design_notes import (
+    answer_open_questions_tx,
+    record_edit_response_tx,
+)
 from server.application.sessions.disagreements import (
     HUMAN_EDIT,
     active_disagreement_payload,
@@ -400,6 +403,9 @@ class RecoveryService:
                 origin_version_id=cur_ver.version_id,
                 origin_stage_number=cur_ver.version_number,
                 now_iso=now_iso,
+            )
+            answer_open_questions_tx(
+                conn, session_id=session_id, version_id=cur_ver.version_id, now_iso=now_iso
             )
             if delivered_turn_id:
                 t_row = conn.execute(
