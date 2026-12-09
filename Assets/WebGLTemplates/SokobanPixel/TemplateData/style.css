@@ -576,28 +576,317 @@ input {
   z-index: 2;
   display: grid;
   place-items: center;
-  padding: 24px;
-  color: #23302a;
-  background: var(--grass);
+  padding: 28px;
+  color: var(--ink);
+  background-color: var(--grass);
+  background-image:
+    radial-gradient(circle at 50% 45%, rgba(255, 245, 209, 0.1) 0%, rgba(20, 38, 16, 0.28) 100%),
+    linear-gradient(rgba(33, 72, 24, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(33, 72, 24, 0.12) 1px, transparent 1px),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.035) 0 4px,
+      rgba(24, 67, 20, 0.035) 4px 8px
+    );
+  background-size: 100% 100%, 16px 16px, 16px 16px, 12px 12px;
+}
+
+.cocreation-host-status::before {
+  position: fixed;
+  inset: 0;
+  border: 12px solid var(--stone-dark);
+  box-shadow:
+    inset 0 0 0 4px var(--stone-mid),
+    inset 0 0 0 7px #2c3336;
+  content: "";
+  pointer-events: none;
 }
 
 .cocreation-host-card {
-  width: min(560px, 100%);
-  padding: 24px;
+  position: relative;
+  width: min(540px, calc(100vw - 48px));
   border: 4px solid var(--wood-dark);
+  border-radius: 3px;
   color: var(--ink);
-  background: var(--paper);
-  box-shadow: var(--pixel-shadow);
+  background: #ead8b7;
+  box-shadow:
+    var(--pixel-shadow),
+    0 18px 36px rgba(15, 26, 14, 0.34);
+  overflow: hidden;
   text-align: center;
 }
 
-.cocreation-host-card h2 {
-  margin: 0 0 12px;
+.cocreation-host-banner {
+  display: flex;
+  min-height: 46px;
+  padding: 8px 14px;
+  align-items: center;
+  gap: 9px;
+  border-bottom: 4px solid var(--metal-dark);
+  color: #f8f4df;
+  background-color: var(--metal);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.13) 2px, transparent 2px),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 78px,
+      rgba(11, 31, 43, 0.16) 78px 80px
+    );
+  box-shadow:
+    inset 0 0 0 2px var(--metal-light),
+    inset 0 -2px 0 rgba(13, 29, 39, 0.32);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
 }
 
-.cocreation-host-card p {
-  margin: 0;
-  line-height: 1.5;
+.cocreation-host-card--error .cocreation-host-banner {
+  border-bottom-color: #5c2017;
+  background-color: #a4412f;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.12) 2px, transparent 2px),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 78px,
+      rgba(48, 14, 10, 0.18) 78px 80px
+    );
+  box-shadow:
+    inset 0 0 0 2px #d8836e,
+    inset 0 -2px 0 rgba(48, 14, 10, 0.35);
+}
+
+.cocreation-host-banner-step {
+  color: var(--gold-light);
+  font-size: 13px;
+}
+
+.cocreation-host-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 2px solid #263033;
+  color: #273033;
+  background: var(--gold);
+  box-shadow:
+    inset 0 0 0 1px var(--gold-light),
+    2px 2px 0 #243038;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.cocreation-host-badge--error {
+  border-color: #3f140e;
+  color: #fff2e8;
+  background: #74281d;
+  box-shadow:
+    inset 0 0 0 1px #c76957,
+    2px 2px 0 #3f140e;
+}
+
+.cocreation-host-badge-dot {
+  width: 7px;
+  height: 7px;
+  background: #2d5e1e;
+  box-shadow: 0 0 0 1px rgba(38, 48, 51, 0.5);
+  animation: cocreation-blink 900ms steps(2, end) infinite;
+}
+
+.cocreation-host-body {
+  padding: 28px 28px 24px;
+  background-color: #ead8b7;
+  background-image: repeating-linear-gradient(
+    0deg,
+    transparent 0 25px,
+    rgba(103, 65, 29, 0.07) 25px 27px
+  );
+  box-shadow: inset 0 0 0 3px #c99458;
+}
+
+.cocreation-host-diorama {
+  width: fit-content;
+  margin: 0 auto 18px;
+  padding: 6px;
+  border: 4px solid var(--stone-dark);
+  background: #27342f;
+  box-shadow:
+    inset 0 0 0 2px #7b8581,
+    4px 4px 0 rgba(56, 36, 18, 0.42);
+}
+
+.diorama-stage {
+  position: relative;
+  display: flex;
+  width: 240px;
+  height: 48px;
+  overflow: hidden;
+  background: #5c8a28;
+}
+
+.diorama-tile {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  background-color: #6f9d31;
+  background-image: url("/tutorial/assets/tileset.png");
+  background-size: 240px 240px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+.diorama-tile--grass {
+  background-position: 0 -48px;
+}
+
+.diorama-tile--target {
+  background-color: #3a424d;
+  background-position: -144px 0;
+}
+
+.diorama-mover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 96px;
+  height: 48px;
+  animation: cocreation-push-step 2.4s steps(1, end) infinite;
+}
+
+.diorama-fox {
+  position: absolute;
+  left: -9px;
+  bottom: 1px;
+  z-index: 2;
+  width: 66px;
+  height: 64px;
+  background-image: url("/tutorial/assets/player-run.png");
+  background-size: 396px 64px;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(15, 22, 18, 0.45));
+  animation: cocreation-fox-run 0.48s steps(6) infinite;
+}
+
+.diorama-crate {
+  position: absolute;
+  left: 48px;
+  top: 0;
+  z-index: 1;
+  width: 48px;
+  height: 48px;
+  background-image: url("/tutorial/assets/tileset.png");
+  background-size: 240px 240px;
+  background-position: 0 -192px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  animation: cocreation-crate-state 2.4s steps(1, end) infinite;
+}
+
+.cocreation-host-alert-frame {
+  display: grid;
+  place-items: center;
+  width: 82px;
+  height: 82px;
+  margin: 0 auto 14px;
+  border: 4px solid var(--stone-dark);
+  background:
+    radial-gradient(circle at 50% 60%, rgba(255, 232, 176, 0.16), transparent 70%),
+    #27342f;
+  box-shadow:
+    inset 0 0 0 2px #7b8581,
+    4px 4px 0 rgba(56, 36, 18, 0.45);
+}
+
+.cocreation-host-alert-sprite {
+  display: block;
+  width: 66px;
+  height: 72px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  transform: translateX(2px);
+}
+
+.cocreation-host-kicker {
+  margin: 0 0 6px;
+  color: #7a4f25;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.13em;
+}
+
+.cocreation-host-card h2 {
+  margin: 0 0 10px;
+  color: #2b1d11;
+  font-size: clamp(20px, 3vw, 25px);
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-shadow: 1px 1px 0 rgba(255, 244, 214, 0.85);
+}
+
+.cocreation-host-desc {
+  margin: 0 auto;
+  max-width: 42ch;
+  color: #543e25;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+.cocreation-progress-track {
+  position: relative;
+  width: min(360px, 100%);
+  height: 22px;
+  margin: 20px auto 0;
+  padding: 3px;
+  border: 3px solid #333b40;
+  background: #646d6f;
+  box-shadow:
+    inset 0 0 0 2px #31383b,
+    2px 2px 0 rgba(68, 45, 25, 0.45);
+  overflow: hidden;
+}
+
+.cocreation-progress-bar {
+  width: 38%;
+  height: 100%;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--gold) 0 12px,
+    #d59931 12px 14px
+  );
+  box-shadow: inset 0 2px 0 var(--gold-light);
+  animation: cocreation-progress-slide 1.5s steps(10, end) infinite;
+}
+
+.cocreation-host-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-top: 3px solid #8e673e;
+  color: #4c361e;
+  background: #d2b583;
+  box-shadow: inset 0 2px 0 #ecd4aa;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.cocreation-host-foot--actions {
+  padding: 14px 20px 16px;
+}
+
+.cocreation-host-foot-dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #243b1a;
+  background: #3e7d26;
+  animation: cocreation-blink 900ms steps(2, end) infinite;
 }
 
 .cocreation-host-actions {
@@ -605,17 +894,134 @@ input {
   justify-content: center;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 18px;
+  width: 100%;
 }
 
-.cocreation-host-actions button {
+.cocreation-btn {
   min-height: 42px;
-  padding: 8px 14px;
-  border: 3px solid var(--wood-dark);
+  padding: 8px 18px;
+  border: 3px solid var(--stone-dark);
+  border-radius: 2px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.cocreation-btn--primary {
+  border-color: var(--metal-dark);
+  color: #f4f7f3;
+  background: var(--metal);
+  box-shadow:
+    inset 0 0 0 2px var(--metal-light),
+    3px 3px 0 #5c442c;
+}
+
+.cocreation-btn--secondary {
+  border-color: var(--wood-dark);
   color: var(--ink);
   background: var(--stone-light);
-  cursor: pointer;
-  font-weight: 700;
+  box-shadow:
+    inset 0 0 0 2px #f2f2ea,
+    3px 3px 0 #5c442c;
+}
+
+.cocreation-btn:hover,
+.cocreation-btn:focus-visible {
+  transform: translate(-1px, -1px);
+  filter: brightness(1.08);
+  outline: 3px solid var(--gold-light);
+  outline-offset: 2px;
+}
+
+.cocreation-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: inset 0 0 0 2px var(--metal-light);
+}
+
+.cocreation-btn--secondary:active {
+  box-shadow: inset 0 0 0 2px #f2f2ea;
+}
+
+@keyframes cocreation-fox-run {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -396px 0;
+  }
+}
+
+@keyframes cocreation-push-step {
+  0% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(48px);
+  }
+  50% {
+    transform: translateX(96px);
+  }
+  75%,
+  100% {
+    transform: translateX(144px);
+  }
+}
+
+@keyframes cocreation-crate-state {
+  0%,
+  74% {
+    background-position: 0 -192px;
+  }
+  75%,
+  100% {
+    background-position: -96px -192px;
+  }
+}
+
+@keyframes cocreation-progress-slide {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(163%);
+  }
+}
+
+@keyframes cocreation-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diorama-mover,
+  .diorama-fox,
+  .diorama-crate,
+  .cocreation-host-badge-dot,
+  .cocreation-host-foot-dot {
+    animation: none;
+  }
+
+  .diorama-mover {
+    transform: translateX(144px);
+  }
+
+  .diorama-crate {
+    background-position: -96px -192px;
+  }
+
+  .cocreation-progress-bar {
+    width: 65%;
+    transform: none;
+    animation: none;
+  }
 }
 
 /* Native Online Lobby Room-Code Overlay */
@@ -696,6 +1102,35 @@ input {
     box-shadow:
       inset 0 0 0 2px var(--stone-mid),
       inset 0 0 0 4px #2c3336;
+  }
+
+  .cocreation-host-status {
+    padding: 14px;
+  }
+
+  .cocreation-host-status::before {
+    border-width: 6px;
+    box-shadow:
+      inset 0 0 0 2px var(--stone-mid),
+      inset 0 0 0 4px #2c3336;
+  }
+
+  .cocreation-host-card {
+    width: min(540px, calc(100vw - 28px));
+  }
+
+  .cocreation-host-body {
+    padding: 22px 16px 20px;
+  }
+
+  .cocreation-host-diorama {
+    transform: scale(0.88);
+    margin-bottom: 12px;
+  }
+
+  .cocreation-host-actions {
+    display: grid;
+    grid-template-columns: 1fr;
   }
 
   .adventure-shell {

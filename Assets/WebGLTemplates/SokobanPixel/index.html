@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#315a73">
     <title>{{{ PRODUCT_NAME }}} | WebGL Quest</title>
     <link rel="icon" type="image/png" href="TemplateData/favicon.png">
-    <link rel="stylesheet" href="TemplateData/style.css?v=sokoban-pixel-3">
+    <link rel="stylesheet" href="TemplateData/style.css?v=sokoban-pixel-5">
   </head>
   <body>
     <main class="adventure-shell">
@@ -104,17 +104,68 @@
       ></iframe>
       <div id="cocreation-host-loading" class="cocreation-host-status" role="status" aria-live="polite">
         <div class="cocreation-host-card">
-          <h2>OPENING CO-CREATION LAB</h2>
-          <p>Loading the persistent design workspace...</p>
+          <div class="cocreation-host-banner">
+            <span class="cocreation-host-banner-step" aria-hidden="true">▶</span>
+            <span class="cocreation-host-banner-title">CO-CREATION LAB</span>
+            <span class="cocreation-host-badge">
+              <span class="cocreation-host-badge-dot" aria-hidden="true"></span>
+              <span>LOADING</span>
+            </span>
+          </div>
+          <div class="cocreation-host-body">
+            <div class="cocreation-host-diorama" aria-hidden="true">
+              <div class="diorama-stage">
+                <span class="diorama-tile diorama-tile--grass"></span>
+                <span class="diorama-tile diorama-tile--grass"></span>
+                <span class="diorama-tile diorama-tile--grass"></span>
+                <span class="diorama-tile diorama-tile--grass"></span>
+                <span class="diorama-tile diorama-tile--target"></span>
+                <div class="diorama-mover">
+                  <span class="diorama-fox"></span>
+                  <span class="diorama-crate"></span>
+                </div>
+              </div>
+            </div>
+            <p class="cocreation-host-kicker">SOKOBAN · DESIGN WORKSPACE</p>
+            <h2>OPENING CO-CREATION LAB</h2>
+            <p class="cocreation-host-desc">Loading the persistent design workspace...</p>
+            <div class="cocreation-progress-track" aria-hidden="true">
+              <div class="cocreation-progress-bar"></div>
+            </div>
+          </div>
+          <div class="cocreation-host-foot">
+            <span class="cocreation-host-foot-dot" aria-hidden="true"></span>
+            <span>SYNCING SESSION &amp; STAGE PREVIEW</span>
+          </div>
         </div>
       </div>
-      <div id="cocreation-host-error" class="cocreation-host-status" role="alert" hidden>
-        <div class="cocreation-host-card">
-          <h2>CO-CREATION LAB UNAVAILABLE</h2>
-          <p>The embedded workspace did not respond. The Unity session is still available.</p>
-          <div class="cocreation-host-actions">
-            <button id="cocreation-retry" type="button">RETRY</button>
-            <button id="cocreation-return-unity" type="button">RETURN TO UNITY</button>
+      <div id="cocreation-host-error" class="cocreation-host-status cocreation-host-status--error" role="alert" hidden>
+        <div class="cocreation-host-card cocreation-host-card--error">
+          <div class="cocreation-host-banner">
+            <span class="cocreation-host-banner-step" aria-hidden="true">!</span>
+            <span class="cocreation-host-banner-title">CO-CREATION LAB</span>
+            <span class="cocreation-host-badge cocreation-host-badge--error">OFFLINE</span>
+          </div>
+          <div class="cocreation-host-body">
+            <div class="cocreation-host-alert-frame" aria-hidden="true">
+              <img
+                class="cocreation-host-alert-sprite"
+                src="/tutorial/assets/memes/fox-shock.png"
+                alt=""
+                width="66"
+                height="72"
+                decoding="async"
+              >
+            </div>
+            <p class="cocreation-host-kicker">WORKSPACE CONNECTION</p>
+            <h2>CO-CREATION LAB UNAVAILABLE</h2>
+            <p class="cocreation-host-desc">The embedded workspace did not respond. The Unity session is still available.</p>
+          </div>
+          <div class="cocreation-host-foot cocreation-host-foot--actions">
+            <div class="cocreation-host-actions">
+              <button id="cocreation-retry" class="cocreation-btn cocreation-btn--primary" type="button">RETRY</button>
+              <button id="cocreation-return-unity" class="cocreation-btn cocreation-btn--secondary" type="button">RETURN TO UNITY</button>
+            </div>
           </div>
         </div>
       </div>
