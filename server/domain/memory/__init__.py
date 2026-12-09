@@ -38,7 +38,6 @@ from .mutations import (
     merge_intent_hypothesis,
     resolve_intent_hypothesis,
     revision_projection,
-    set_active_disagreement,
 )
 from .normalization import (
     is_design_level_question,
@@ -94,6 +93,5 @@ __all__ = [
     "resolve_intent_hypothesis",
     "revision_projection",
     "sanitize_user_design_text",
-    "set_active_disagreement",
     "validate_design_context_patch",
 ]

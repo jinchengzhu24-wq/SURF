@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from server.application.sessions.disagreements import record_human_edit_disagreement_tx
 from server.core.llm_client import UpstreamLLMError
 from server.persistence.database import SQLiteDatabase, dump_json
 from server.tools import reliability_report as rr
@@ -712,27 +713,21 @@ async def test_ordinary_recovery_task_persists_created_at_for_window_reporting(
         sid, v1 = await _bootstrap_stage1(client)
         # Seed active human_edit disagreement on v1
         with bundle.container.db.write_tx() as conn:
-            conn.execute(
-                "UPDATE level_versions SET design_context_json = ? "
-                "WHERE session_id = ? AND version_id = ?",
-                (
-                    dump_json(
-                        {
-                            "updatedFromStageId": v1,
-                            "activeDisagreement": {
-                                "status": "active",
-                                "subject": "human_edit",
-                                "disagreementId": "dis-win-1",
-                                "userPosition": "Edit",
-                                "aiPosition": "AI",
-                                "coreDisagreement": "Diff",
-                                "nextQuestion": "Why?",
-                            },
-                        }
-                    ),
-                    sid,
-                    v1,
-                ),
+            record_human_edit_disagreement_tx(
+                conn,
+                session_id=sid,
+                version_id=v1,
+                review_turn_id="review-win-1",
+                disagreement={
+                    "status": "active",
+                    "subject": "human_edit",
+                    "disagreementId": "dis-win-1",
+                    "userPosition": "Edit",
+                    "aiPosition": "AI",
+                    "coreDisagreement": "Diff",
+                    "nextQuestion": "Why?",
+                },
+                now_iso=bundle.clock.utc_now(),
             )
         # Routing fails twice (retry budget exhausted), chat succeeds -> creates recovery task
         bundle.cocreation_transport.queue(

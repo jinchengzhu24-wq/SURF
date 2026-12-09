@@ -428,7 +428,7 @@
               "nodeParentId": "manual-review:0000000f20264000800000000000000f"
             },
             {
-              "eventId": "stage:00000016202640008000000000000016",
+              "eventId": "stage:00000017202640008000000000000017",
               "eventType": "stage",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -436,7 +436,7 @@
               "studySessionId": "study-p1-full-uuid",
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:01:47Z",
-              "versionId": "00000016202640008000000000000016",
+              "versionId": "00000017202640008000000000000017",
               "stageNumber": 3,
               "rows": [
                 "############",
@@ -467,7 +467,7 @@
               "source": "manual"
             },
             {
-              "eventId": "node:manual-review:00000016202640008000000000000016",
+              "eventId": "node:manual-review:00000017202640008000000000000017",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -476,12 +476,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:01:47Z",
               "nodeUpdatedAt": "2026-11-27T08:01:52Z",
-              "nodeId": "manual-review:00000016202640008000000000000016",
+              "nodeId": "manual-review:00000017202640008000000000000017",
               "nodeType": "manual_edit_review",
               "nodeStatus": "reviewed",
               "nodeEntries": [
                 {
-                  "entryId": "manual-save:00000016202640008000000000000016",
+                  "entryId": "manual-save:00000017202640008000000000000017",
                   "kind": "player_action",
                   "text": "Extended right flank wall",
                   "label": "Player action",
@@ -489,14 +489,14 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "verified-diff:00000016202640008000000000000016",
+                  "entryId": "verified-diff:00000017202640008000000000000017",
                   "kind": "map_diff",
                   "text": "[{\"x\":9,\"y\":4,\"before\":\".\",\"after\":\"#\"}]",
                   "label": "Verified map change",
                   "occurredAt": "2026-11-27T08:01:47Z"
                 },
                 {
-                  "entryId": "llm:00000018202640008000000000000018",
+                  "entryId": "llm:00000019202640008000000000000019",
                   "kind": "llm_message",
                   "text": "You added a wall on the right side of the center lane.\n\nCarried over from Stage 1: Keep the center open with clear visual lanes.",
                   "label": "LLM",
@@ -504,7 +504,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000019202640008000000000000019",
+                  "entryId": "llm:0000001a20264000800000000000001a",
                   "kind": "llm_message",
                   "text": "This narrows the right side after you asked to keep the center open.",
                   "label": "LLM",
@@ -512,11 +512,11 @@
                   "language": "en"
                 }
               ],
-              "versionId": "00000016202640008000000000000016",
+              "versionId": "00000017202640008000000000000017",
               "stageNumber": 3
             },
             {
-              "eventId": "node:llm-challenge:dis_0000001a20264000",
+              "eventId": "node:llm-challenge:dis_0000001b20264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -525,12 +525,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:01:52Z",
               "nodeUpdatedAt": "2026-11-27T08:02:07Z",
-              "nodeId": "llm-challenge:dis_0000001a20264000",
+              "nodeId": "llm-challenge:dis_0000001b20264000",
               "nodeType": "llm_challenge",
               "nodeStatus": "manual_reedit",
               "nodeEntries": [
                 {
-                  "entryId": "llm-challenge-card:dis_0000001a20264000",
+                  "entryId": "llm-challenge-card:dis_0000001b20264000",
                   "kind": "card",
                   "text": "You placed an extra wall on the right flank.\nEarlier you preferred keeping the central corridor open.\nDoes this extra wall help pacing or block the open center?\nDo you want to keep this narrower choke point?",
                   "label": "LET'S DISCUSS",
@@ -538,19 +538,19 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm-challenge-status:dis_0000001a20264000:reedit",
+                  "entryId": "llm-challenge-status:dis_0000001b20264000:reedit",
                   "kind": "status",
                   "text": "Ended through a new manual edit (Stage 4)",
                   "label": "Discussion status",
                   "occurredAt": "2026-11-27T08:02:07Z"
                 }
               ],
-              "versionId": "00000016202640008000000000000016",
+              "versionId": "00000017202640008000000000000017",
               "stageNumber": 3,
-              "nodeParentId": "manual-review:00000016202640008000000000000016"
+              "nodeParentId": "manual-review:00000017202640008000000000000017"
             },
             {
-              "eventId": "stage:0000001b20264000800000000000001b",
+              "eventId": "stage:0000001c20264000800000000000001c",
               "eventType": "stage",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -558,7 +558,7 @@
               "studySessionId": "study-p1-full-uuid",
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:02:07Z",
-              "versionId": "0000001b20264000800000000000001b",
+              "versionId": "0000001c20264000800000000000001c",
               "stageNumber": 4,
               "rows": [
                 "############",
@@ -601,7 +601,7 @@
               "source": "manual"
             },
             {
-              "eventId": "node:manual-review:0000001b20264000800000000000001b",
+              "eventId": "node:manual-review:0000001c20264000800000000000001c",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -610,12 +610,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:02:07Z",
               "nodeUpdatedAt": "2026-11-27T08:02:12Z",
-              "nodeId": "manual-review:0000001b20264000800000000000001b",
+              "nodeId": "manual-review:0000001c20264000800000000000001c",
               "nodeType": "manual_edit_review",
               "nodeStatus": "reviewed",
               "nodeEntries": [
                 {
-                  "entryId": "manual-save:0000001b20264000800000000000001b",
+                  "entryId": "manual-save:0000001c20264000800000000000001c",
                   "kind": "player_action",
                   "text": "Moved flank wall lower",
                   "label": "Player action",
@@ -623,14 +623,14 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "verified-diff:0000001b20264000800000000000001b",
+                  "entryId": "verified-diff:0000001c20264000800000000000001c",
                   "kind": "map_diff",
                   "text": "[{\"x\":8,\"y\":4,\"before\":\"#\",\"after\":\".\"},{\"x\":9,\"y\":4,\"before\":\"#\",\"after\":\".\"},{\"x\":9,\"y\":5,\"before\":\".\",\"after\":\"#\"}]",
                   "label": "Verified map change",
                   "occurredAt": "2026-11-27T08:02:07Z"
                 },
                 {
-                  "entryId": "llm:0000001d20264000800000000000001d",
+                  "entryId": "llm:0000001e20264000800000000000001e",
                   "kind": "llm_message",
                   "text": "You moved the flank wall lower toward the bottom-right.\n\nCarried over from Stage 1: Keep the center open with clear visual lanes.",
                   "label": "LLM",
@@ -638,7 +638,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:0000001e20264000800000000000001e",
+                  "entryId": "llm:0000001f20264000800000000000001f",
                   "kind": "llm_message",
                   "text": "This restores openness in the center lane.",
                   "label": "LLM",
@@ -646,11 +646,11 @@
                   "language": "en"
                 }
               ],
-              "versionId": "0000001b20264000800000000000001b",
+              "versionId": "0000001c20264000800000000000001c",
               "stageNumber": 4
             },
             {
-              "eventId": "node:proposal:top_0000001f20264000",
+              "eventId": "node:proposal:top_0000002020264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -659,12 +659,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:02:22Z",
               "nodeUpdatedAt": "2026-11-27T08:02:42Z",
-              "nodeId": "proposal:top_0000001f20264000",
+              "nodeId": "proposal:top_0000002020264000",
               "nodeType": "proposal",
               "nodeStatus": "replaced",
               "nodeEntries": [
                 {
-                  "entryId": "player:00000021202640008000000000000021",
+                  "entryId": "player:00000022202640008000000000000022",
                   "kind": "player_message",
                   "text": "Make center simpler",
                   "label": "Player",
@@ -672,7 +672,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000022202640008000000000000022",
+                  "entryId": "llm:00000023202640008000000000000023",
                   "kind": "llm_message",
                   "text": "Which simplification works better?",
                   "label": "LLM",
@@ -680,7 +680,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:00000022202640008000000000000022:pq",
+                  "entryId": "card:00000023202640008000000000000023:pq",
                   "kind": "card",
                   "text": "Which simplification works better?\nPick one obstacle change.\nA: Remove internal wall | B: Remove water tile",
                   "label": "Binary discovery question",
@@ -688,7 +688,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "choice:top_0000001f20264000:q_000000232026",
+                  "entryId": "choice:top_0000002020264000:q_000000242026",
                   "kind": "player_action",
                   "text": "Remove internal wall",
                   "label": "Selected direction",
@@ -696,7 +696,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000027202640008000000000000027",
+                  "entryId": "llm:00000028202640008000000000000028",
                   "kind": "llm_message",
                   "text": "Should we also clear the lower flank wall or the central water tile?",
                   "label": "LLM",
@@ -704,7 +704,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:00000027202640008000000000000027:pq",
+                  "entryId": "card:00000028202640008000000000000028:pq",
                   "kind": "card",
                   "text": "Should we also clear the lower flank wall or the central water tile?\nNarrowing down the second obstacle change.\nA: Also clear lower flank wall | B: Also clear central water tile",
                   "label": "Binary discovery question",
@@ -712,7 +712,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "choice:top_0000001f20264000:q_000000282026",
+                  "entryId": "choice:top_0000002020264000:q_000000292026",
                   "kind": "player_action",
                   "text": "Also clear lower flank wall",
                   "label": "Selected direction",
@@ -720,7 +720,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:0000002c20264000800000000000002c",
+                  "entryId": "llm:0000002d20264000800000000000002d",
                   "kind": "llm_message",
                   "text": "Verified in this candidate: walls -2 tiles.",
                   "label": "LLM",
@@ -728,7 +728,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:0000002c20264000800000000000002c:offer",
+                  "entryId": "card:0000002d20264000800000000000002d:offer",
                   "kind": "card",
                   "text": "Verified tile changes (2 total): row 4, column 6: wall → floor; row 6, column 10: wall → floor.",
                   "label": "Proposal direction",
@@ -736,11 +736,11 @@
                   "language": "en"
                 }
               ],
-              "versionId": "0000001b20264000800000000000001b",
+              "versionId": "0000001c20264000800000000000001c",
               "stageNumber": 4
             },
             {
-              "eventId": "node:player-challenge:chg_0000002d20264000",
+              "eventId": "node:player-challenge:chg_0000002e20264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -749,12 +749,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:02:52Z",
               "nodeUpdatedAt": "2026-11-27T08:03:12Z",
-              "nodeId": "player-challenge:chg_0000002d20264000",
+              "nodeId": "player-challenge:chg_0000002e20264000",
               "nodeType": "player_challenge",
               "nodeStatus": "replacement_selected",
               "nodeEntries": [
                 {
-                  "entryId": "challenge-start:chg_0000002d20264000",
+                  "entryId": "challenge-start:chg_0000002e20264000",
                   "kind": "player_action",
                   "text": "Challenge this plan: Verified tile changes (2 total): row 4, column 6: wall → floor; row 6, column 10: wall → floor.",
                   "label": "Player action",
@@ -762,7 +762,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:0000002f20264000800000000000002f",
+                  "entryId": "llm:00000030202640008000000000000030",
                   "kind": "llm_message",
                   "text": "Tell me why you want to challenge this proposal so I can compare both directions.",
                   "label": "LLM",
@@ -770,7 +770,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "player:00000030202640008000000000000030",
+                  "entryId": "player:00000031202640008000000000000031",
                   "kind": "player_message",
                   "text": "I prefer to remove the water tile instead of the wall.",
                   "label": "Challenge reason",
@@ -778,7 +778,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000031202640008000000000000031",
+                  "entryId": "llm:00000032202640008000000000000032",
                   "kind": "llm_message",
                   "text": "You want to keep that part because it shapes the route.",
                   "label": "LLM",
@@ -786,7 +786,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:00000031202640008000000000000031:review",
+                  "entryId": "card:00000032202640008000000000000032:review",
                   "kind": "card",
                   "text": "[different / reasonable] Removing the water tile opens vertical movement while removing the wall opens the upper center lane.",
                   "label": "Challenge comparison",
@@ -794,7 +794,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "player:00000032202640008000000000000032",
+                  "entryId": "player:00000034202640008000000000000034",
                   "kind": "player_action",
                   "text": "Requested new plan from player's reason",
                   "label": "Player choice",
@@ -802,7 +802,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000033202640008000000000000033",
+                  "entryId": "llm:00000035202640008000000000000035",
                   "kind": "llm_message",
                   "text": "Verified in this candidate: water -1 tiles.",
                   "label": "LLM",
@@ -810,12 +810,12 @@
                   "language": "en"
                 }
               ],
-              "versionId": "0000001b20264000800000000000001b",
+              "versionId": "0000001c20264000800000000000001c",
               "stageNumber": 4,
-              "nodeParentId": "proposal:top_0000001f20264000"
+              "nodeParentId": "proposal:top_0000002020264000"
             },
             {
-              "eventId": "node:proposal:challenge:chg_0000002d20264000",
+              "eventId": "node:proposal:challenge:chg_0000002e20264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -824,12 +824,12 @@
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:03:12Z",
               "nodeUpdatedAt": "2026-11-27T08:03:32Z",
-              "nodeId": "proposal:challenge:chg_0000002d20264000",
+              "nodeId": "proposal:challenge:chg_0000002e20264000",
               "nodeType": "proposal",
               "nodeStatus": "accepted",
               "nodeEntries": [
                 {
-                  "entryId": "card:00000033202640008000000000000033:repl-offer",
+                  "entryId": "card:00000035202640008000000000000035:repl-offer",
                   "kind": "card",
                   "text": "Verified tile changes (1 total): row 5, column 6: water → floor.",
                   "label": "Replacement proposal direction",
@@ -837,7 +837,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "player:00000034202640008000000000000034",
+                  "entryId": "player:00000037202640008000000000000037",
                   "kind": "player_action",
                   "text": "Draft this suggestion",
                   "label": "Player action",
@@ -845,7 +845,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000035202640008000000000000035",
+                  "entryId": "llm:00000038202640008000000000000038",
                   "kind": "llm_message",
                   "text": "Verified solvable candidate: minimum moves 5 -> 5, pushes 3 -> 3.",
                   "label": "LLM",
@@ -853,26 +853,26 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "proposal-verified:00000036202640008000000000000036",
+                  "entryId": "proposal-verified:00000039202640008000000000000039",
                   "kind": "map_diff",
                   "text": "{\"diff\":[{\"x\":5,\"y\":4,\"before\":\"@\",\"after\":\".\"}],\"validation\":{\"valid\":true,\"solvable\":true,\"searchedStates\":75,\"solutionSteps\":5,\"solutionPushes\":3,\"solution\":\"RRRRR\"}}",
                   "label": "Verified proposal result",
                   "occurredAt": "2026-11-27T08:03:22Z"
                 },
                 {
-                  "entryId": "proposal-action:00000036202640008000000000000036",
+                  "entryId": "proposal-action:00000039202640008000000000000039",
                   "kind": "player_action",
                   "text": "Accepted candidate map · saved as Stage 5",
                   "label": "Player decision",
                   "occurredAt": "2026-11-27T08:03:32Z"
                 }
               ],
-              "versionId": "0000001b20264000800000000000001b",
+              "versionId": "0000001c20264000800000000000001c",
               "stageNumber": 4,
-              "nodeParentId": "player-challenge:chg_0000002d20264000"
+              "nodeParentId": "player-challenge:chg_0000002e20264000"
             },
             {
-              "eventId": "stage:00000037202640008000000000000037",
+              "eventId": "stage:0000003a20264000800000000000003a",
               "eventType": "stage",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -880,7 +880,7 @@
               "studySessionId": "study-p1-full-uuid",
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:03:32Z",
-              "versionId": "00000037202640008000000000000037",
+              "versionId": "0000003a20264000800000000000003a",
               "stageNumber": 5,
               "rows": [
                 "############",
@@ -909,8 +909,8 @@
               },
               "playAttempts": [
                 {
-                  "attemptId": "0000003a20264000800000000000003a",
-                  "versionId": "00000037202640008000000000000037",
+                  "attemptId": "0000003d20264000800000000000003d",
+                  "versionId": "0000003a20264000800000000000003a",
                   "stageNumber": 5,
                   "mode": "description_generation",
                   "language": "en",
@@ -930,7 +930,7 @@
               "source": "ai"
             },
             {
-              "eventId": "stage:0000003c20264000800000000000003c",
+              "eventId": "stage:0000003f20264000800000000000003f",
               "eventType": "stage",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -938,7 +938,7 @@
               "studySessionId": "study-p1-full-uuid",
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:03:51Z",
-              "versionId": "0000003c20264000800000000000003c",
+              "versionId": "0000003f20264000800000000000003f",
               "stageNumber": 6,
               "rows": [
                 "############",
@@ -967,8 +967,8 @@
               },
               "playAttempts": [
                 {
-                  "attemptId": "0000003d20264000800000000000003d",
-                  "versionId": "0000003c20264000800000000000003c",
+                  "attemptId": "00000040202640008000000000000040",
+                  "versionId": "0000003f20264000800000000000003f",
                   "stageNumber": 6,
                   "mode": "description_generation",
                   "language": "en",
@@ -986,13 +986,13 @@
                 }
               ],
               "source": "restored",
-              "restoredFromVersionId": "0000001b20264000800000000000001b",
+              "restoredFromVersionId": "0000001c20264000800000000000001c",
               "restoredFromStageNumber": 4,
-              "replacedVersionId": "00000037202640008000000000000037",
+              "replacedVersionId": "0000003a20264000800000000000003a",
               "replacedStageNumber": 5
             },
             {
-              "eventId": "final:0000003c20264000800000000000003c",
+              "eventId": "final:0000003f20264000800000000000003f",
               "eventType": "final",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
@@ -1000,7 +1000,7 @@
               "studySessionId": "study-p1-full-uuid",
               "sessionId": "00000006202640008000000000000006",
               "serverReceivedAt": "2026-11-27T08:24:57Z",
-              "versionId": "0000003c20264000800000000000003c",
+              "versionId": "0000003f20264000800000000000003f",
               "stageNumber": 6,
               "rows": [
                 "############",
@@ -1029,8 +1029,8 @@
               },
               "playAttempts": [
                 {
-                  "attemptId": "0000003d20264000800000000000003d",
-                  "versionId": "0000003c20264000800000000000003c",
+                  "attemptId": "00000040202640008000000000000040",
+                  "versionId": "0000003f20264000800000000000003f",
                   "stageNumber": 6,
                   "mode": "description_generation",
                   "language": "en",
@@ -1064,8 +1064,8 @@
           ],
           "playAttempts": [
             {
-              "attemptId": "0000003a20264000800000000000003a",
-              "versionId": "00000037202640008000000000000037",
+              "attemptId": "0000003d20264000800000000000003d",
+              "versionId": "0000003a20264000800000000000003a",
               "stageNumber": 5,
               "mode": "description_generation",
               "language": "en",
@@ -1082,8 +1082,8 @@
               "minimumPushes": 3
             },
             {
-              "attemptId": "0000003d20264000800000000000003d",
-              "versionId": "0000003c20264000800000000000003c",
+              "attemptId": "00000040202640008000000000000040",
+              "versionId": "0000003f20264000800000000000003f",
               "stageNumber": 6,
               "mode": "description_generation",
               "language": "en",
@@ -1202,18 +1202,18 @@
               "aiRecommendedLayout": "Compact",
               "aiRecommendationSource": "llm",
               "draftMetadataComplete": true,
-              "sessionId": "00000040202640008000000000000040"
+              "sessionId": "00000043202640008000000000000043"
             },
             {
-              "eventId": "first_stage:00000041202640008000000000000041",
+              "eventId": "first_stage:00000044202640008000000000000044",
               "eventType": "first_stage",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:25:12Z",
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1,
               "rows": [
                 "############",
@@ -1237,17 +1237,17 @@
               "initialDraftMethod": "partial_completion"
             },
             {
-              "eventId": "opening:00000042202640008000000000000042",
+              "eventId": "opening:00000045202640008000000000000045",
               "eventType": "opening",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:25:17Z",
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1,
-              "assistantTurnId": "00000042202640008000000000000042",
+              "assistantTurnId": "00000045202640008000000000000045",
               "assistantText": "Player 2 Stage 1 starts with an open baseline route.\n\nShare a reaction or try playing; you can also make local edits in the right panel. I help think through small, reviewable changes; you steer any broad rebuild, with me as a sounding board.",
               "language": "en",
               "cards": [
@@ -1263,21 +1263,21 @@
               "consumed": false
             },
             {
-              "eventId": "node:proposal:top_0000004320264000",
+              "eventId": "node:proposal:top_0000004620264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:25:27Z",
               "nodeUpdatedAt": "2026-11-27T08:25:37Z",
-              "nodeId": "proposal:top_0000004320264000",
+              "nodeId": "proposal:top_0000004620264000",
               "nodeType": "proposal",
               "nodeStatus": "replaced",
               "nodeEntries": [
                 {
-                  "entryId": "player:00000045202640008000000000000045",
+                  "entryId": "player:00000048202640008000000000000048",
                   "kind": "player_message",
                   "text": "Make center simpler",
                   "label": "Player",
@@ -1285,7 +1285,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000046202640008000000000000046",
+                  "entryId": "llm:00000049202640008000000000000049",
                   "kind": "llm_message",
                   "text": "Which simplification works better?",
                   "label": "LLM",
@@ -1293,7 +1293,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:00000046202640008000000000000046:pq",
+                  "entryId": "card:00000049202640008000000000000049:pq",
                   "kind": "card",
                   "text": "Which simplification works better?\nPick one obstacle change.\nA: Remove internal wall | B: Remove water tile",
                   "label": "Binary discovery question",
@@ -1301,7 +1301,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "choice:top_0000004320264000:q_000000472026",
+                  "entryId": "choice:top_0000004620264000:q_0000004a2026",
                   "kind": "player_action",
                   "text": "Remove internal wall",
                   "label": "Selected direction",
@@ -1309,7 +1309,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:0000004b20264000800000000000004b",
+                  "entryId": "llm:0000004e20264000800000000000004e",
                   "kind": "llm_message",
                   "text": "Verified in this candidate: walls -1 tiles.",
                   "label": "LLM",
@@ -1317,7 +1317,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:0000004b20264000800000000000004b:offer",
+                  "entryId": "card:0000004e20264000800000000000004e:offer",
                   "kind": "card",
                   "text": "Verified tile changes (1 total): row 4, column 6: wall → floor.",
                   "label": "Proposal direction",
@@ -1325,25 +1325,25 @@
                   "language": "en"
                 }
               ],
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1
             },
             {
-              "eventId": "node:player-challenge:chg_0000004c20264000",
+              "eventId": "node:player-challenge:chg_0000004f20264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:25:47Z",
               "nodeUpdatedAt": "2026-11-27T08:26:07Z",
-              "nodeId": "player-challenge:chg_0000004c20264000",
+              "nodeId": "player-challenge:chg_0000004f20264000",
               "nodeType": "player_challenge",
               "nodeStatus": "original_selected",
               "nodeEntries": [
                 {
-                  "entryId": "challenge-start:chg_0000004c20264000",
+                  "entryId": "challenge-start:chg_0000004f20264000",
                   "kind": "player_action",
                   "text": "Challenge this plan: Verified tile changes (1 total): row 4, column 6: wall → floor.",
                   "label": "Player action",
@@ -1351,7 +1351,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:0000004e20264000800000000000004e",
+                  "entryId": "llm:00000051202640008000000000000051",
                   "kind": "llm_message",
                   "text": "Tell me why you want to challenge this proposal so I can compare both directions.",
                   "label": "LLM",
@@ -1359,7 +1359,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "player:0000004f20264000800000000000004f",
+                  "entryId": "player:00000052202640008000000000000052",
                   "kind": "player_message",
                   "text": "Maybe keep the water tile instead.",
                   "label": "Challenge reason",
@@ -1367,7 +1367,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000050202640008000000000000050",
+                  "entryId": "llm:00000053202640008000000000000053",
                   "kind": "llm_message",
                   "text": "You want to keep that part because it shapes the route.",
                   "label": "LLM",
@@ -1375,7 +1375,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "card:00000050202640008000000000000050:review",
+                  "entryId": "card:00000053202640008000000000000053:review",
                   "kind": "card",
                   "text": "[different / reasonable] Removing the water tile opens vertical movement while removing the wall opens the upper center lane.",
                   "label": "Challenge comparison",
@@ -1383,7 +1383,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "player:00000051202640008000000000000051",
+                  "entryId": "player:00000055202640008000000000000055",
                   "kind": "player_action",
                   "text": "Kept original proposal",
                   "label": "Player choice",
@@ -1391,7 +1391,7 @@
                   "language": "en"
                 },
                 {
-                  "entryId": "llm:00000052202640008000000000000052",
+                  "entryId": "llm:00000056202640008000000000000056",
                   "kind": "llm_message",
                   "text": "Verified solvable candidate: minimum moves 5 -> 5, pushes 3 -> 3.",
                   "label": "LLM",
@@ -1399,53 +1399,53 @@
                   "language": "en"
                 }
               ],
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1,
-              "nodeParentId": "proposal:top_0000004320264000"
+              "nodeParentId": "proposal:top_0000004620264000"
             },
             {
-              "eventId": "node:proposal:challenge:chg_0000004c20264000",
+              "eventId": "node:proposal:challenge:chg_0000004f20264000",
               "eventType": "node",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:26:07Z",
               "nodeUpdatedAt": "2026-11-27T08:26:17Z",
-              "nodeId": "proposal:challenge:chg_0000004c20264000",
+              "nodeId": "proposal:challenge:chg_0000004f20264000",
               "nodeType": "proposal",
               "nodeStatus": "rejected",
               "nodeEntries": [
                 {
-                  "entryId": "proposal-verified:00000053202640008000000000000053",
+                  "entryId": "proposal-verified:00000057202640008000000000000057",
                   "kind": "map_diff",
                   "text": "{\"diff\":[{\"x\":5,\"y\":3,\"before\":\"#\",\"after\":\".\"}],\"validation\":{\"valid\":true,\"solvable\":true,\"searchedStates\":77,\"solutionSteps\":5,\"solutionPushes\":3,\"solution\":\"RRRRR\"}}",
                   "label": "Verified proposal result",
                   "occurredAt": "2026-11-27T08:26:07Z"
                 },
                 {
-                  "entryId": "proposal-action:00000053202640008000000000000053",
+                  "entryId": "proposal-action:00000057202640008000000000000057",
                   "kind": "player_action",
                   "text": "Rejected proposal (Keeping my Stage 1 layout as-is.)",
                   "label": "Player decision",
                   "occurredAt": "2026-11-27T08:26:17Z"
                 }
               ],
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1,
-              "nodeParentId": "player-challenge:chg_0000004c20264000"
+              "nodeParentId": "player-challenge:chg_0000004f20264000"
             },
             {
-              "eventId": "final:00000041202640008000000000000041",
+              "eventId": "final:00000044202640008000000000000044",
               "eventType": "final",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:32:17Z",
-              "versionId": "00000041202640008000000000000041",
+              "versionId": "00000044202640008000000000000044",
               "stageNumber": 1,
               "rows": [
                 "############",
@@ -1470,13 +1470,13 @@
               "opponentRestartCount": 2
             },
             {
-              "eventId": "message:00000040202640008000000000000040",
+              "eventId": "message:00000043202640008000000000000043",
               "eventType": "message",
               "matchId": "00000001202640008000000000000001",
               "roomCode": "CONT2A",
               "playerNumber": 2,
               "studySessionId": "study-p2-full-uuid",
-              "sessionId": "00000040202640008000000000000040",
+              "sessionId": "00000043202640008000000000000043",
               "serverReceivedAt": "2026-11-27T08:32:22Z",
               "message": "Clean short puzzle focusing on direct push order."
             }
@@ -1533,7 +1533,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "0000003f20264000800000000000003f",
+          "eventId": "00000042202640008000000000000042",
           "eventType": "designer_intention_synchronized",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",
@@ -1545,7 +1545,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "00000055202640008000000000000055",
+          "eventId": "00000059202640008000000000000059",
           "eventType": "designer_intention_synchronized",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",
@@ -1557,7 +1557,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "00000056202640008000000000000056",
+          "eventId": "0000005a20264000800000000000005a",
           "eventType": "challenge_submitted",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",
@@ -1581,7 +1581,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "00000057202640008000000000000057",
+          "eventId": "0000005b20264000800000000000005b",
           "eventType": "challenge_submitted",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",
@@ -1605,7 +1605,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "00000058202640008000000000000058",
+          "eventId": "0000005c20264000800000000000005c",
           "eventType": "result_submitted",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",
@@ -1621,7 +1621,7 @@
           "menuStartedFlow": true
         },
         {
-          "eventId": "00000059202640008000000000000059",
+          "eventId": "0000005d20264000800000000000005d",
           "eventType": "result_submitted",
           "matchId": "00000001202640008000000000000001",
           "roomCode": "CONT2A",

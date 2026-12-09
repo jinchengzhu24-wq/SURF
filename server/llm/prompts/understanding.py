@@ -85,17 +85,16 @@ _MANUAL_EDIT_REVIEW_CONFLICT_ADDENDUM = (
 )
 
 _CHALLENGE_REASON_SYSTEM = (
-    "Classify the designer's challenge reason against the active proposal and tentative "
-    "hypotheses. Return ONLY JSON matching ChallengeReasonReviewPayload.\n"
-    "relation: 'primary', 'secondary', 'different', or 'unclear'. merit: 'reasonable', "
-    "'not_yet_reasonable', or 'unclear'.\n"
-    "comparison: internal analysis for researchers only (never shown to the player); compare "
-    "the reason with proposalSummary and the hypotheses in the requested language.\n"
-    "reply: the message shown directly to the player in the requested language. Speak to them "
-    "in the second person ('you' / '你'), restate their reason in your own words in one or two "
-    "short sentences, and stay neutral about who is right. Do not ask a question (the interface "
-    "asks next). Never mention hypotheses, 'the user', 'the designer', the proposal summary, "
-    "internal keys, or analysis terms (假设、用户、设计者).\n"
+    "Classify the designer's challenge reason against the active proposal and their earlier "
+    "designNotes. Return ONLY JSON matching ChallengeReasonReviewPayload.\n"
+    "relation: 'primary' (restates a note), 'secondary' (related to a note), 'different' (new, "
+    "or no notes), or 'unclear'. merit: 'reasonable', 'not_yet_reasonable', or 'unclear'.\n"
+    "comparison: internal analysis for researchers only, comparing the reason with "
+    "proposalSummary and designNotes in the requested language.\n"
+    "reply: shown to the player in the requested language. Speak to them as 'you' / '你', "
+    "restate their reason in one or two short sentences, and stay neutral about who is right. "
+    "Do not ask a question. Never mention notes, 'the user', 'the designer', the proposal "
+    "summary, internal keys, or analysis terms (假设、用户、设计者).\n"
 )
 
 
@@ -241,18 +240,22 @@ def build_challenge_reason_messages(
     *,
     user_reason: str,
     proposal_summary: str,
-    primary_hypothesis: str,
-    secondary_hypothesis: str,
+    design_notes: Sequence[str] = (),
     language: str = "en",
 ) -> list[dict[str, str]]:
-    """Build challenge-reason review messages passing all user text via JSON."""
-    payload = {
+    """Build challenge-reason review messages passing all user text via JSON.
+
+    `design_notes` are the player's earlier positions (confirmed intents, earlier challenge
+    reasons, kept manual edits); with none, the payload omits the key and the review only
+    restates the reason.
+    """
+    payload: dict[str, Any] = {
         "responseLanguage": normalize_language(language),
         "userReason": str(user_reason),
         "proposalSummary": str(proposal_summary),
-        "primaryHypothesis": str(primary_hypothesis),
-        "secondaryHypothesis": str(secondary_hypothesis),
     }
+    if design_notes:
+        payload["designNotes"] = [str(note) for note in design_notes]
     return [
         {"role": "system", "content": _CHALLENGE_REASON_SYSTEM},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},

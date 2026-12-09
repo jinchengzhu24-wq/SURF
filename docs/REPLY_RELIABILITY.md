@@ -66,21 +66,23 @@
 ## 质疑、人工编辑与分歧
 
 - 仅使用具体地图、求解、试玩或明确目标证据陈述风险。`WARNING` 须有具体条件证据；不同意 AI、搜索失败或使用人工编辑器本身不构成警告。
-- 标准 `REVISION` 卡允许执行、质疑或替代。首次质疑邀请说明理由；清晰理由复核后生成 `ai_revision_challenge` 选择卡（`challengeCardSchemaVersion=2`）。`ChallengeReasonReviewPayload` 同时输出 `comparison`（内部比较，仅写入审查记录与看板的挑战卡数据）和 `reply`（第二人称复述玩家理由、不提问、不出现假设等内部用语）；聊天回复与分歧卡 `coreDisagreement` 只使用 `reply`。`choice_pending` 选择“是”重验原冻结差异，“否”在排除旧候选的前提下生成仅允许 `execute_revision` 的新紫卡；`retain_current` 结束分歧且不创建 Stage。
-- 手工编辑通过保存校验即创建新 `human_edit` Stage。`UnderstandingPipeline` 产出 `ManualEditReviewNoConflictPayload` / `ManualEditReviewWithConflictPayload`（第二人称告诉玩家改了哪些格子及经验证的路线影响；仅在提供了已确认方向时以“你之前的想法”进行比较，没有已确认方向时不推测修改动机；采纳 AI 方案时记录的已确认决定（带 `proposalId`，内容是已落地的 AI 差异）不算玩家的方向，不参与比较），仅在存在具体冲突时增加一次 `LET'S DISCUSS`，不附带 `WARNING`，也不自动撤回编辑。`humanEditEngagement` 在绑定最新用户原话后记为 `acknowledged` 并解除提案阻塞。
+- 标准 `REVISION` 卡允许执行、质疑或替代。首次质疑邀请说明理由；清晰理由复核后生成 `ai_revision_challenge` 选择卡（`challengeCardSchemaVersion=2`）。复核把理由与玩家自己更早的立场对比：`challenge_review_notes` 取本谱系上仍有效的已确认想法、以往质疑理由和坚持的手动改法（最多 5 条，排除本次质疑），作为 `designNotes` 传给模型；没有笔记时不传这个键，只复述理由（`relation` 记 `different`）。系统提示词不长于改造前。`ChallengeReasonReviewPayload` 同时输出 `comparison`（内部比较，仅写入审查记录与看板的挑战卡数据）和 `reply`（第二人称复述玩家理由、不提问、不出现假设等内部用语）；聊天回复与分歧卡 `coreDisagreement` 只使用 `reply`。`choice_pending` 选择“是”重验原冻结差异，“否”在排除旧候选的前提下生成仅允许 `execute_revision` 的新紫卡；`retain_current` 结束分歧且不创建 Stage。复核成功后写 `challenge_reason` 笔记（同一次质疑以最新理由为准）；选择“否”时把被质疑的方案记为 `rejected` 笔记（记在原 Stage）；“是”重新出一份待确认方案、退出质疑都不另记，方案最终采纳与否仍由 `decide_proposal` 记。
+- 手工编辑通过保存校验即创建新 `human_edit` Stage。`UnderstandingPipeline` 产出 `ManualEditReviewNoConflictPayload` / `ManualEditReviewWithConflictPayload`（第二人称告诉玩家改了哪些格子及经验证的路线影响；仅在提供了已确认方向时以“你之前的想法”进行比较，没有已确认方向时不推测修改动机；采纳 AI 方案时记录的已确认决定（带 `proposalId`，内容是已落地的 AI 差异）不算玩家的方向，不参与比较），仅在存在具体冲突时增加一次 `LET'S DISCUSS`，不附带 `WARNING`，也不自动撤回编辑。`humanEditEngagement` 在绑定最新用户原话后记为 `acknowledged` 并解除提案阻塞，同时写一条 `kept_edit` 笔记（“你坚持的手动改法”，文字取分歧卡的 `userPosition`，只对这张地图派生的 Stage 有效）；路由判断失败时由 `component_recovery_tasks` 的 `human_edit_engagement` 恢复任务补判，结果相同。在分歧未回应时又保存了新的手工编辑，原分歧记为 `resolved`（`resolution=user`），不写笔记。
+- **分歧状态的存放（2026-12-09 起，schema v3）**：两种分歧都记在 `revision_challenges` 行上，`subject` 区分 `ai_revision_challenge`（玩家质疑 AI 方案，状态沿用 `awaiting_reason` / `awaiting_choice` 等）与 `human_edit`（AI 质疑玩家手动改图，`active` → `acknowledged` 或 `resolved`），`disagreement_json` 保存最新的分歧卡内容。对话分流、提案阻塞、回应判断、恢复任务和会话投影都从这里读取（`server/application/sessions/disagreements.py`），不再读写逐版 `design_context_json` 里的 `activeDisagreement`。旧会话版本记忆里残留的 `activeDisagreement` 不再参与运行时判断（不回填）；历史消息 guidance 和审计事件里的分歧记录照常保留，研究看板仍从这两处统计分歧，`revision_challenges` 的玩家质疑统计只取 `ai_revision_challenge` 行，口径不变。
 
 ## 设计笔记、意图与问题进度
 
 - **设计笔记（`design_notes`，2026-12-09 起）**：跨 Stage 的设计记忆是会话级的笔记表，只在玩家操作的同一个写事务内确定性写入，从不调用模型，也没有会触发重试的校验。写入点：
   - 橙卡确认或修订写 `confirmed_intent`（被替代的旧想法改为 `superseded`；拒绝不写入）；
-  - 采纳 AI 方案写 `accepted`，记在新 Stage；不采纳写 `rejected`，记在原 Stage。
+  - 采纳 AI 方案写 `accepted`，记在新 Stage；不采纳写 `rejected`，记在原 Stage；
+  - 质疑理由复核后写 `challenge_reason`，质疑选择“否”写 `rejected`；回应人工编辑分歧写 `kept_edit`（见上一节）。
   - 笔记不带地图坐标，因为后续 Stage 同一位置可能已经不是原来的格子：想法笔记由 `server/domain/notes.py` 的 `clean_note_text` 去掉坐标并限长；方案笔记由 `format_note_change_summary` 从结构化格子差异直接统计（如“新增 2 格墙、移除 1 格水面”），不复用带坐标的已核对改动说明。
   - 笔记是附加记录：文字为空（如方案地图损坏、差异为空）时跳过这条笔记，并追加只含元数据（`kind` / `sourceRef` / `reason`，不含正文）的 `design_note_skipped` 审计事件，玩家的操作照常完成。
   - 只对 schema v2 之后发生的玩家操作生效：升级不回填旧会话 `design_context_json` 里已确认的目标或橙卡（回填需用户另行授权）。回答或忽略问题写 `open_question` 笔记留到后续步骤（与移除 `designContextPatch` 一起设计），目前没有写入点。
-- **恢复语义**：确认过的想法跨恢复保留。`accepted` / `rejected` 只对从那张地图派生的 Stage 有效（按父链判断，不改存储），其余 Stage 的进度面板标为“未沿用”。
+- **恢复语义**：确认过的想法和质疑理由跨恢复保留。`accepted` / `rejected` / `kept_edit` 只对从那张地图派生的 Stage 有效（按父链判断，不改存储），其余 Stage 的进度面板标为“未沿用”。
 - **开场延续行**：Stage 2 起的开场（普通开场、快照兜底、人工编辑点评）在模型正文之后，由服务端追加“延续自 Stage N：……”/“Carried over from Stage N: …”（`notes.carry_over`），列出最多 3 条更早 Stage 确认过的想法。这一行在正文校验之后拼接，不进入坐标核对，也不影响开场成败。
-- **人工编辑冲突检查**：`confirmed_directions` 只读取仍有效的 `confirmed_intent` 笔记；采纳 AI 方案的笔记是已落地的 AI 差异，不算玩家方向。
-- **逐版 `level_versions.design_context_json`**：仍记录橙卡推测、问题进度和分歧状态，子 Stage 克隆父 Stage 快照；旧记录只读保留，不再承担跨 Stage 记忆。用户自报告的最终设计意图（`design_sessions.final_intention_json`）与这两套记录都独立。
+- **人工编辑冲突检查**：`confirmed_directions` 读取本谱系上仍有效的 `confirmed_intent` 与 `kept_edit` 笔记；采纳 AI 方案的笔记是已落地的 AI 差异，不算玩家方向。
+- **逐版 `level_versions.design_context_json`**：仍记录橙卡推测和问题进度（分歧状态已移到 `revision_challenges`），子 Stage 克隆父 Stage 快照；旧记录只读保留，不再承担跨 Stage 记忆。用户自报告的最终设计意图（`design_sessions.final_intention_json`）与这两套记录都独立。
 - 橙色 `TENTATIVE INTENT` 仅在普通轮中可选显示，需通过专用反馈接口确认、修订或拒绝（拒绝不调用模型）。
 - **进度抽屉**分为两部分：`Unresolved questions`（来源为非橙卡助手内容，已回答或忽略进入 `Processed`）和按产生 Stage 分组的“设计笔记”。忽略与恢复均为确定性接口，不写额外聊天，也不调用模型；Stage 开场不推进问题或已确认决定。
 

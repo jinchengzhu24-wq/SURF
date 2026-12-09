@@ -15,7 +15,7 @@ from server.domain.errors import (
     NotFoundError,
     ValidationError,
 )
-from server.domain.memory import ensure_design_context, set_active_disagreement
+from server.domain.memory import ensure_design_context
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.i18n.messages import format_verified_diff_summary
 from server.llm.pipelines.chat import ChatPipeline
@@ -34,6 +34,11 @@ from ..config import (
     emit_room_cocreation_event_tx,
     next_version_number_tx,
     solve_stage_async,
+)
+from ..disagreements import (
+    HUMAN_EDIT,
+    active_disagreement_payload,
+    find_active_disagreement_tx,
 )
 from ..lifecycle.tokens import is_deadline_expired, request_digest, utc_plus_seconds_iso
 from ..read_model import SessionReadModelService
@@ -160,14 +165,15 @@ class StageService(_PlayLifecycleMixin, _DraftRegenLifecycleMixin):
                 if list(solved.rows) == base_ver.rows:
                     raise ValidationError("UNCHANGED_LEVEL", "error.unchanged_level")
 
-                ctx = ensure_design_context(base_ver.design_context)
-                prev_dis = ctx.active_disagreement
-                closes_manual = (
-                    prev_dis is not None
-                    and prev_dis.status == "active"
-                    and prev_dis.subject == "human_edit"
+                open_dis = find_active_disagreement_tx(conn, session_id, base_ver.version_id)
+                prev_dis = (
+                    active_disagreement_payload(open_dis)
+                    if open_dis is not None and open_dis.subject == HUMAN_EDIT
+                    else None
                 )
-                child_ctx = set_active_disagreement(ctx, None, base_ver.version_id, None)
+                child_ctx = ensure_design_context(base_ver.design_context)
+                child_ctx.updated_from_stage_id = base_ver.version_id
+                child_ctx.updated_from_turn_id = None
                 transitions = derive_entity_transitions(base_ver.rows, solved.rows)
                 bindings = build_entity_bindings(
                     solved.rows,
@@ -209,7 +215,13 @@ class StageService(_PlayLifecycleMixin, _DraftRegenLifecycleMixin):
                     raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
                 supersede_active_stage_artifacts_tx(conn, session_id, now_iso)
 
-                if closes_manual and prev_dis is not None:
+                if open_dis is not None and prev_dis is not None:
+                    resolved_dis = {**prev_dis, "status": "resolved", "resolution": "user"}
+                    conn.execute(
+                        "UPDATE revision_challenges SET disagreement_json = ? "
+                        "WHERE session_id = ? AND challenge_id = ?",
+                        (dump_json(resolved_dis), session_id, open_dis.challenge_id),
+                    )
                     append_audit_event_tx(
                         conn,
                         session_id,
@@ -219,12 +231,7 @@ class StageService(_PlayLifecycleMixin, _DraftRegenLifecycleMixin):
                             "subject": "human_edit",
                             "resultVersionId": new_vid,
                             "disagreement": build_disagreement_audit_summary(
-                                {
-                                    **prev_dis.model_dump(by_alias=True),
-                                    "status": "resolved",
-                                    "resolution": "user",
-                                },
-                                result_version_id=new_vid,
+                                resolved_dis, result_version_id=new_vid
                             ),
                         },
                         now_iso,

@@ -257,7 +257,10 @@ def load_formal_session_bundles(
         challenges_map: dict[str, list[RevisionChallengeRecord]] = {sid: [] for sid in session_ids}
         for r in _query_in_chunks(
             conn,
+            # Player challenges of AI proposals only: human-edit disagreement rows share the
+            # table but are projected from their audit events and turn guidance.
             "SELECT * FROM revision_challenges WHERE session_id IN ({placeholders}) "
+            "AND subject = 'ai_revision_challenge' "
             "ORDER BY created_at ASC, updated_at ASC, rowid ASC",
             session_ids,
         ):

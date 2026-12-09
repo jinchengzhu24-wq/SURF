@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from server.application.sessions.disagreements import is_active_disagreement
 from server.core.clock import SYSTEM_CLOCK, Clock, parse_iso
 from server.domain.errors import AuthError, NotFoundError
 from server.persistence.models import (
@@ -236,6 +237,9 @@ class SessionReadModelService:
         contexts_by_version = {
             v.version_id: dict(v.design_context or {}) for v in read_model.versions
         }
+        disagreement_versions = {
+            c.base_version_id for c in read_model.challenges if is_active_disagreement(c)
+        }
         attempts_by_version: dict[str, list[dict[str, Any]]] = {}
         for attempt in read_model.play_attempts:
             attempts_by_version.setdefault(attempt.version_id, []).append(
@@ -348,7 +352,7 @@ class SessionReadModelService:
                         current_version_id=session.current_version_id,
                         deadline_expired=deadline_expired,
                         versions_by_id=versions_by_id,
-                        contexts_by_version=contexts_by_version,
+                        disagreement_versions=disagreement_versions,
                         latest_revision_turn_by_version=latest_revision_turn,
                     ),
                     "translations": translations_by_turn.get(t.turn_id, {}),

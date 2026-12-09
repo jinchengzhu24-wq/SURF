@@ -826,7 +826,7 @@ async def test_read_model_fallback_strips_internal_choices_and_treats_ready_acti
         current_version_id="v1",
         deadline_expired=False,
         versions_by_id={"v1": ver},
-        contexts_by_version={"v1": {}},
+        disagreement_versions=set(),
         latest_revision_turn_by_version={"v1": "t1"},
     )
     assert p_state is not None and p_state["actionable"] is True

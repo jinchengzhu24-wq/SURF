@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from server.application.sessions import (
@@ -20,16 +19,16 @@ from server.application.sessions import (
     solve_stage_async,
 )
 from server.application.sessions.design_notes import record_proposal_decision_tx
+from server.application.sessions.disagreements import (
+    find_active_disagreement,
+    find_active_disagreement_tx,
+)
 from server.application.sessions.stage.stage_ops import supersede_active_stage_artifacts_tx
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.core.grid import map_fingerprint
 from server.core.llm_client import LLMError
 from server.domain.errors import ConflictError, IdempotencyConflictError, NotFoundError
-from server.domain.memory import (
-    add_confirmed_decision,
-    add_rejected_decision,
-    set_active_disagreement,
-)
+from server.domain.memory import add_confirmed_decision, add_rejected_decision
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.i18n.messages import format_verified_diff_summary
 from server.persistence.database import SQLiteDatabase, dump_json
@@ -38,7 +37,6 @@ from server.persistence.repositories.operational_repo import OperationalReposito
 from server.persistence.repositories.sessions_repo import SessionsRepository
 
 from ._shared import (
-    ACTIVE_CHALLENGE_STATUSES,
     check_completed_idempotency,
     classify_failure,
     record_message_failure_audit_tx,
@@ -46,20 +44,9 @@ from ._shared import (
     require_browser_session,
     require_current_version_tx,
     stale_before_iso,
+    stored_proposal_diff,
 )
 from .handlers.binary_discovery import BinaryDiscoveryHandler
-
-
-def _proposal_diff(base_rows: Sequence[str], proposed_rows: Any) -> list[dict[str, Any]]:
-    """Tile diff of a stored proposal against its base; a malformed proposal yields no changes."""
-    if not isinstance(proposed_rows, Sequence) or isinstance(proposed_rows, str):
-        return []
-    rows = [str(row) for row in proposed_rows]
-    if len(rows) != len(base_rows) or any(
-        len(row) != len(base) for row, base in zip(rows, base_rows, strict=True)
-    ):
-        return []
-    return describe_diff(base_rows, rows)
 
 
 class ProposalService:
@@ -155,25 +142,11 @@ class ProposalService:
                 raise NotFoundError("PROPOSAL_NOT_FOUND", "error.version_conflict")
             if proposal.status != "pending" or proposal.base_version_id != base_version_id:
                 raise ConflictError("STALE_PROPOSAL", "error.version_conflict")
-            if decision == "accept":
-                cur_ver_rm = next(
-                    (v for v in read_model.versions if v.version_id == base_version_id), None
-                )
-                active_dis = (
-                    (cur_ver_rm.design_context or {}).get("activeDisagreement")
-                    if cur_ver_rm is not None
-                    else None
-                )
-                has_active_dis = (
-                    isinstance(active_dis, Mapping) and active_dis.get("status") == "active"
-                )
-                has_open_challenge = any(
-                    ch.base_version_id == base_version_id
-                    and ch.status in ACTIVE_CHALLENGE_STATUSES
-                    for ch in read_model.challenges
-                )
-                if has_active_dis or has_open_challenge:
-                    raise ConflictError("DISAGREEMENT_ACTIVE", "error.version_conflict")
+            if (
+                decision == "accept"
+                and find_active_disagreement(read_model.challenges, base_version_id) is not None
+            ):
+                raise ConflictError("DISAGREEMENT_ACTIVE", "error.version_conflict")
 
             solved = (
                 await solve_stage_async(
@@ -198,17 +171,10 @@ class ProposalService:
                 cur_prop = row_to_proposal(p_row)
                 if cur_prop.status != "pending":
                     raise ConflictError("STALE_PROPOSAL", "error.version_conflict")
-                if decision == "accept":
-                    tx_dis = (base_ver.design_context or {}).get("activeDisagreement")
-                    tx_has_dis = isinstance(tx_dis, Mapping) and tx_dis.get("status") == "active"
-                    tx_open_chg = conn.execute(
-                        "SELECT 1 FROM revision_challenges "
-                        "WHERE session_id = ? AND base_version_id = ? "
-                        "AND status NOT IN ('resolved', 'cancelled') LIMIT 1",
-                        (session_id, base_version_id),
-                    ).fetchone()
-                    if tx_has_dis or tx_open_chg is not None:
-                        raise ConflictError("DISAGREEMENT_ACTIVE", "error.version_conflict")
+                if decision == "accept" and (
+                    find_active_disagreement_tx(conn, session_id, base_version_id) is not None
+                ):
+                    raise ConflictError("DISAGREEMENT_ACTIVE", "error.version_conflict")
 
                 summary = str(cur_prop.proposal.get("summary") or "AI proposal")
                 decision_reason = clean_reason or str(
@@ -228,18 +194,13 @@ class ProposalService:
                         parent_bindings=base_ver.entity_bindings,
                         source="ai_proposal",
                     )
-                    next_ctx = set_active_disagreement(
-                        add_confirmed_decision(
-                            base_ver.design_context,
-                            summary,
-                            decision_reason,
-                            new_vid,
-                            cur_prop.assistant_turn_id,
-                            proposal_id=proposal_id,
-                        ),
-                        None,
+                    next_ctx = add_confirmed_decision(
+                        base_ver.design_context,
+                        summary,
+                        decision_reason,
                         new_vid,
                         cur_prop.assistant_turn_id,
+                        proposal_id=proposal_id,
                     )
                     conn.execute(
                         "INSERT INTO level_versions("
@@ -394,7 +355,7 @@ class ProposalService:
                         session_id=session_id,
                         proposal_id=proposal_id,
                         decision="reject",
-                        changes=_proposal_diff(
+                        changes=stored_proposal_diff(
                             base_ver.rows, cur_prop.proposal.get("proposedRows")
                         ),
                         language=cur_session.language,

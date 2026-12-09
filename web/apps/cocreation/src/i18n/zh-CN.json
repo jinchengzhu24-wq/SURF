@@ -84,6 +84,7 @@
   "noteKindChallengeReason": "你的质疑理由",
   "noteKindAccepted": "采纳的方案",
   "noteKindRejected": "没采纳的方案",
+  "noteKindKeptEdit": "你坚持的手动改法",
   "noteKindOpenQuestion": "待聊的问题",
   "noteKindOther": "笔记",
   "noteNotCarried": "未沿用：当前这版不是从那张地图改出来的",

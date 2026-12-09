@@ -7,6 +7,10 @@ from datetime import datetime
 from typing import Any
 
 from server.application.sessions.design_notes import project_design_notes
+from server.application.sessions.disagreements import (
+    active_disagreement_payload,
+    find_active_disagreement,
+)
 from server.core.clock import parse_iso
 from server.domain.memory import ensure_design_context
 from server.domain.notes import version_lineage
@@ -155,8 +159,9 @@ def build_interaction_state(
 ) -> dict[str, Any]:
     version_id = read_model.session.current_version_id
     current_ver = next((v for v in read_model.versions if v.version_id == version_id), None)
-    cur_ctx = current_ver.design_context if current_ver else None
-    active_dis = (cur_ctx or {}).get("activeDisagreement")
+    active_dis = active_disagreement_payload(
+        find_active_disagreement(read_model.challenges, version_id or "") if current_ver else None
+    )
     revision = max(
         (
             ev.id

@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.llm.pipelines.understanding import (
     ManualEditConflictResult,
     ManualEditReviewResult,
@@ -19,6 +18,7 @@ from ..config import (
     append_audit_event_tx,
     build_disagreement_audit_summary,
 )
+from ..disagreements import record_human_edit_disagreement_tx
 
 
 async def run_manual_edit_review(
@@ -102,7 +102,7 @@ def commit_manual_edit_review_tx(
     disagreement_payload: dict[str, Any] | None,
     now_iso: str,
 ) -> None:
-    """Persist opening + review turns, activeDisagreement, audits, and Dashboard node."""
+    """Persist opening + review turns, the disagreement row, audits, and Dashboard node."""
     session_id = session.session_id
     version_id = ver.version_id
     opening_guidance = {
@@ -147,28 +147,19 @@ def commit_manual_edit_review_tx(
             ),
         )
 
+    conn.execute(
+        "UPDATE level_versions SET assessment_json = ? "
+        "WHERE session_id = ? AND version_id = ? AND assessment_json IS NULL",
+        (dump_json(review_res.assessment), session_id, version_id),
+    )
     if disagreement_payload is not None:
-        updated_ctx = set_active_disagreement(
-            ensure_design_context(ver.design_context),
-            disagreement_payload,
-            version_id,
-            review_turn_id,
-        )
-        conn.execute(
-            "UPDATE level_versions SET assessment_json = ?, design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ? AND assessment_json IS NULL",
-            (
-                dump_json(review_res.assessment),
-                dump_json(updated_ctx.to_wire_dict()),
-                session_id,
-                version_id,
-            ),
-        )
-    else:
-        conn.execute(
-            "UPDATE level_versions SET assessment_json = ? "
-            "WHERE session_id = ? AND version_id = ? AND assessment_json IS NULL",
-            (dump_json(review_res.assessment), session_id, version_id),
+        record_human_edit_disagreement_tx(
+            conn,
+            session_id=session_id,
+            version_id=version_id,
+            review_turn_id=review_turn_id,
+            disagreement=disagreement_payload,
+            now_iso=now_iso,
         )
 
     structured_comparisons = [

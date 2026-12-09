@@ -7,16 +7,22 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pytest
 from server.application.sessions.design_notes import record_intent_feedback_tx
+from server.application.sessions.disagreements import record_human_edit_disagreement_tx
+from server.domain.errors import ConflictError
 from server.domain.notes import clean_note_text
 from server.i18n import format_note_change_summary
 from server.persistence import SQLiteDatabase
 from server.persistence.database import dump_json
+from server.persistence.repositories.design_notes_ops import upsert_design_note_tx
 from server.persistence.schema import SCHEMA_VERSION
 from tests.server.test_cocreation_services import (
     ALT_ROWS,
+    BASE_ROWS,
     _build_env,
     _extract_hash_param,
+    _extract_turn_id,
     _opening_json,
     _routing_json,
 )
@@ -55,11 +61,14 @@ def _card_chat(card: str) -> str:
     )
 
 
-def test_version_one_database_gains_design_notes_table(tmp_path: Path) -> None:
+def test_older_database_gains_notes_table_and_challenge_columns(tmp_path: Path) -> None:
+    """A v1 database (no design_notes, no challenge subject columns) upgrades in place."""
     path = tmp_path / "old.sqlite3"
     SQLiteDatabase(path).initialize()
     raw = sqlite3.connect(path)
     raw.execute("DROP TABLE design_notes")
+    raw.execute("ALTER TABLE revision_challenges DROP COLUMN subject")
+    raw.execute("ALTER TABLE revision_challenges DROP COLUMN disagreement_json")
     raw.execute("PRAGMA user_version = 1")
     raw.commit()
     raw.close()
@@ -68,10 +77,12 @@ def test_version_one_database_gains_design_notes_table(tmp_path: Path) -> None:
 
     raw = sqlite3.connect(path)
     tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    columns = {r[1] for r in raw.execute("PRAGMA table_info(revision_challenges)")}
     version = raw.execute("PRAGMA user_version").fetchone()[0]
     raw.close()
     assert "design_notes" in tables
-    assert version == SCHEMA_VERSION == 2
+    assert {"subject", "disagreement_json"} <= columns
+    assert version == SCHEMA_VERSION == 3
 
 
 def test_note_text_drops_coordinates_and_is_bounded() -> None:
@@ -299,3 +310,270 @@ async def test_unwritable_note_is_skipped_and_audited(tmp_path: Path) -> None:
             ).fetchone()[0]
             == 0
         )
+
+
+_REVIEW_OK = json.dumps(
+    {
+        "relation": "different",
+        "merit": "reasonable",
+        "reply": "You want to keep that wall because it shapes the route.",
+        "comparison": "The reason protects central blocking.",
+    }
+)
+_REVISE_REQ = json.dumps(
+    {
+        "requirements": [
+            {
+                "component": "water",
+                "property": "count",
+                "relation": "decrease",
+                "strength": "goal",
+                "entities": [],
+                "value": None,
+                "unit": "none",
+                "priorityEvidenceSpan": "",
+                "focused": False,
+                "sourceTurnId": "t",
+                "evidenceSpan": "Try removing water instead",
+                "statement": "Remove the water tile instead",
+                "scope": "all",
+            }
+        ],
+        "automaticBindings": [],
+        "exactTransitions": [],
+    }
+)
+_REVISE_PLAN = json.dumps(
+    {
+        "strategies": [
+            {
+                "effect": "reshape_water",
+                "focus": {"row": 5, "column": 6, "radius": 1},
+                "operators": ["remove_water"],
+                "preserve": ["boxes", "targets", "player"],
+                "editBudget": 1,
+            }
+        ]
+    }
+)
+_REVISE_OPS = json.dumps(
+    {
+        "candidates": [
+            {
+                "strategyIndex": 1,
+                "rationale": "Remove water",
+                "operations": [
+                    {"row": 5, "column": 6, "op": "remove_water", "from": "@", "to": "."}
+                ],
+            }
+        ]
+    }
+)
+
+
+async def _formal_stage_one(env: dict[str, Any]) -> tuple[str, str, str]:
+    created = await env["lifecycle"].create_formal_session(
+        rows=BASE_ROWS,
+        initial_draft_method="partial_completion",
+        language="en",
+        idempotency_key="sess",
+    )
+    sid = created["sessionId"]
+    access = (
+        await env["lifecycle"].authorize_browser_access(
+            sid, _extract_hash_param(created["launchUrl"], "bootstrap")
+        )
+    )["accessToken"]
+    v1 = (await env["lifecycle"].update_language(sid, access, language="en"))["currentVersionId"]
+    return sid, access, v1
+
+
+def _review_payload(call: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = json.loads(call["messages"][-1]["content"])
+    return payload
+
+
+def _challenge_rows(env: dict[str, Any], sid: str) -> list[tuple[str, str, str | None]]:
+    with env["db"].read_conn() as conn:
+        rows = conn.execute(
+            "SELECT subject, status, disagreement_json FROM revision_challenges "
+            "WHERE session_id = ? ORDER BY created_at, rowid",
+            (sid,),
+        ).fetchall()
+    return [
+        (
+            r["subject"],
+            r["status"],
+            (json.loads(r["disagreement_json"] or "null") or {}).get("status"),
+        )
+        for r in rows
+    ]
+
+
+async def test_challenge_branches_note_reasons_and_rejections(tmp_path: Path) -> None:
+    """Reason → challenge_reason note; Yes keeps, exit cancels, No rejects the proposal."""
+    env = _build_env(
+        tmp_path,
+        responses=[
+            _REVIEW_OK,
+            _REVIEW_OK,
+            _REVIEW_OK,
+            lambda kw: _REVISE_REQ.replace('"t"', json.dumps(_extract_turn_id(kw, index=-1))),
+            _REVISE_PLAN,
+            _REVISE_OPS,
+        ],
+    )
+    sid, access, v1 = await _formal_stage_one(env)
+    with env["db"].write_tx() as conn:
+        upsert_design_note_tx(
+            conn,
+            session_id=sid,
+            kind="confirmed_intent",
+            source_ref="hyp-1",
+            text="Keep the center open",
+            origin_version_id=v1,
+            origin_stage_number=1,
+            now_iso=env["clock"].utc_now(),
+        )
+
+    async def _challenge(proposal_id: str, key: str) -> None:
+        await env["orchestrator"].send_message(
+            sid,
+            access,
+            base_version_id=v1,
+            idempotency_key=f"{key}-start",
+            action="challenge_revision",
+            proposal_id=proposal_id,
+            content="Wait",
+        )
+        await env["orchestrator"].send_message(
+            sid,
+            access,
+            base_version_id=v1,
+            idempotency_key=f"{key}-reason",
+            content=f"Reason {key}: the wall shapes the route",
+        )
+
+    # A: reason, then "Yes" keeps the proposal (re-issued as a new pending proposal).
+    _insert_pending_proposal(env, sid, v1, "p-a", "Remove wall", list(ALT_ROWS))
+    await _challenge("p-a", "a")
+    review_a = _review_payload(env["transport"].calls[-1])
+    assert review_a["designNotes"] == ["Keep the center open"]
+    assert "primaryHypothesis" not in review_a
+    assert _challenge_rows(env, sid) == [("ai_revision_challenge", "awaiting_choice", "active")]
+    with pytest.raises(ConflictError) as blocked:
+        await env["proposal"].decide_proposal(
+            sid, "p-a", access, decision="accept", base_version_id=v1, idempotency_key="acc-a"
+        )
+    assert blocked.value.code == "DISAGREEMENT_ACTIVE"
+    chg_a = env["sessions_repo"].load_session_read_model(sid).challenges[0].challenge_id
+    kept = await env["orchestrator"].send_message(
+        sid,
+        access,
+        base_version_id=v1,
+        idempotency_key="a-keep",
+        action="continue_challenge",
+        challenge_id=chg_a,
+        challenge_choice="keep_proposal",
+    )
+    reissued = next(p["proposalId"] for p in kept["proposals"] if p["status"] == "pending")
+
+    # B: reason, then exit; earlier reasons are compared, this challenge's own is not.
+    await _challenge(reissued, "b")
+    review_b = _review_payload(env["transport"].calls[-1])
+    assert review_b["designNotes"] == [
+        "Keep the center open",
+        "Reason a: the wall shapes the route",
+    ]
+    await env["orchestrator"].send_message(
+        sid, access, base_version_id=v1, idempotency_key="b-exit", exit_challenge=True
+    )
+
+    # C: reason, then "No" asks for a different proposal and rejects the challenged one.
+    _insert_pending_proposal(env, sid, v1, "p-c", "Remove wall", list(ALT_ROWS))
+    await _challenge("p-c", "c")
+    await env["orchestrator"].send_message(
+        sid,
+        access,
+        base_version_id=v1,
+        idempotency_key="c-revise",
+        action="continue_challenge",
+        challenge_id=env["sessions_repo"].load_session_read_model(sid).challenges[-1].challenge_id,
+        challenge_choice="revise_proposal",
+        content="Try removing water instead",
+    )
+
+    notes = [
+        (n.kind, n.text, n.source_ref, n.origin_stage_number)
+        for n in env["sessions_repo"].list_design_notes(sid)
+    ]
+    reason_refs = [
+        c.challenge_id for c in env["sessions_repo"].load_session_read_model(sid).challenges
+    ]
+    assert notes == [
+        ("confirmed_intent", "Keep the center open", "hyp-1", 1),
+        ("challenge_reason", "Reason a: the wall shapes the route", reason_refs[0], 1),
+        ("challenge_reason", "Reason b: the wall shapes the route", reason_refs[1], 1),
+        ("challenge_reason", "Reason c: the wall shapes the route", reason_refs[2], 1),
+        ("rejected", ALT_NOTE_TEXT, "p-c", 1),
+    ]
+    assert _challenge_rows(env, sid) == [("ai_revision_challenge", "resolved", "resolved")] * 3
+    v1_ctx = env["sessions_repo"].get_version(sid, v1).design_context or {}
+    assert "activeDisagreement" not in v1_ctx
+
+
+async def test_review_without_notes_sends_no_notes_and_prompt_is_not_longer() -> None:
+    from server.llm.prompts.understanding import (
+        _CHALLENGE_REASON_SYSTEM,
+        build_challenge_reason_messages,
+    )
+
+    messages = build_challenge_reason_messages(
+        user_reason="The wall matters", proposal_summary="Remove wall", language="en"
+    )
+    payload = json.loads(messages[-1]["content"])
+    assert set(payload) == {"responseLanguage", "userReason", "proposalSummary"}
+    # The system prompt that compared against hypotheses was 838 characters long.
+    assert len(_CHALLENGE_REASON_SYSTEM) <= 838
+
+
+async def test_manual_save_resolves_open_human_edit_disagreement(tmp_path: Path) -> None:
+    env = _build_env(tmp_path, responses=[])
+    sid, access, v1 = await _formal_stage_one(env)
+    with env["db"].write_tx() as conn:
+        record_human_edit_disagreement_tx(
+            conn,
+            session_id=sid,
+            version_id=v1,
+            review_turn_id="review-1",
+            disagreement={
+                "status": "active",
+                "subject": "human_edit",
+                "disagreementId": "dis-1",
+                "userPosition": "You opened the left wall",
+                "aiPosition": "It shortens the route",
+                "coreDisagreement": "Route length",
+                "nextQuestion": "Why open it?",
+            },
+            now_iso=env["clock"].utc_now(),
+        )
+    payload = await env["read_model"].get_session_payload(sid)
+    assert payload["interactionState"]["proposalBlocked"] is True
+    assert payload["interactionState"]["disagreementId"] == "dis-1"
+
+    await env["stage"].save_version(
+        sid, access, base_version_id=v1, rows=list(ALT_ROWS), idempotency_key="save-2"
+    )
+
+    assert _challenge_rows(env, sid) == [("human_edit", "resolved", "resolved")]
+    with env["db"].read_conn() as conn:
+        resolved = [
+            json.loads(r["payload_json"])
+            for r in conn.execute(
+                "SELECT payload_json FROM audit_events "
+                "WHERE session_id = ? AND event_type = 'disagreement_resolved'",
+                (sid,),
+            )
+        ]
+    assert [r["disagreement"]["disagreementId"] for r in resolved] == ["dis-1"]
+    assert env["sessions_repo"].list_design_notes(sid) == []

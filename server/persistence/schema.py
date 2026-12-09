@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -201,6 +201,8 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         reviews_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT 'ai_revision_challenge',
+        disagreement_json TEXT,
         UNIQUE(session_id, challenge_turn_id)
     )
     """,
@@ -337,4 +339,14 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS idx_design_notes_session_created
         ON design_notes(session_id, created_at)
     """,
+)
+
+# Columns added to existing tables after their first release, as (table, column, definition).
+# `CREATE TABLE IF NOT EXISTS` cannot add them to an older database, so the schema upgrade adds
+# any that are missing; a fresh database already has them from the DDL above.
+SCHEMA_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    # v3: disagreement state (both an AI-proposal challenge and a human-edit disagreement) lives
+    # on the challenge row instead of per-version design_context_json.
+    ("revision_challenges", "subject", "TEXT NOT NULL DEFAULT 'ai_revision_challenge'"),
+    ("revision_challenges", "disagreement_json", "TEXT"),
 )

@@ -1,10 +1,11 @@
 """Session-level design notes: kinds, carry-over across Stages, and prompt-safe text.
 
-A design note records something the player decided through a deterministic action (confirming
-or revising a tentative intent card, accepting or rejecting an AI proposal). Notes belong to the
+A design note records something the player decided through a deterministic action: confirming
+or revising a tentative intent card, accepting or rejecting an AI proposal, giving a reason when
+challenging a proposal, or standing by a manual edit the AI questioned. Notes belong to the
 session, not to one Stage, so restoring an earlier Stage keeps the player's intents. Notes about
-one particular map (an accepted or rejected proposal) only apply to Stages descended from that
-map; on other branches they are shown as "not carried over".
+one particular map (an accepted or rejected proposal, a kept manual edit) only apply to Stages
+descended from that map; on other branches they are shown as "not carried over".
 """
 
 from __future__ import annotations
@@ -13,14 +14,21 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Literal, Protocol
 
-NoteKind = Literal["confirmed_intent", "challenge_reason", "accepted", "rejected", "open_question"]
+NoteKind = Literal[
+    "confirmed_intent", "challenge_reason", "accepted", "rejected", "kept_edit", "open_question"
+]
 NoteStatus = Literal["active", "superseded", "answered", "ignored"]
 
 NOTE_KINDS: frozenset[str] = frozenset(
-    {"confirmed_intent", "challenge_reason", "accepted", "rejected", "open_question"}
+    {"confirmed_intent", "challenge_reason", "accepted", "rejected", "kept_edit", "open_question"}
 )
 # Notes that describe one concrete map and only hold on that map's descendants.
-MAP_BOUND_KINDS: frozenset[str] = frozenset({"accepted", "rejected"})
+MAP_BOUND_KINDS: frozenset[str] = frozenset({"accepted", "rejected", "kept_edit"})
+# Notes that state the player's own position, which later reviews compare against.
+PLAYER_POSITION_KINDS: frozenset[str] = frozenset(
+    {"confirmed_intent", "challenge_reason", "kept_edit"}
+)
+MAX_REVIEW_NOTES = 5
 MAX_NOTE_TEXT = 240
 MAX_CARRY_OVER_LINES = 3
 
@@ -91,3 +99,14 @@ def carry_over_notes[N: NoteLike](
         n for n in active_confirmed_intents(notes) if n.origin_stage_number < int(stage_number)
     ]
     return earlier[-limit:] if limit > 0 else []
+
+
+def player_position_notes[N: NoteLike](
+    notes: Iterable[N], *, lineage: set[str], kinds: frozenset[str] = PLAYER_POSITION_KINDS
+) -> list[N]:
+    """Active notes stating the player's own position that still hold on this lineage."""
+    return [
+        n
+        for n in notes
+        if n.kind in kinds and n.status == "active" and is_note_carried(n, lineage)
+    ]

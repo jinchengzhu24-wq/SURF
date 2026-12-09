@@ -355,8 +355,7 @@ async def test_understanding_pipeline_routing_manual_edit_and_challenge() -> Non
     challenge = await pipeline.review_challenge_reason(
         user_reason="Removing one wall does not change push order.",
         proposal_summary="Remove center wall",
-        primary_hypothesis="Sufficiency of single-wall removal",
-        secondary_hypothesis="Preservation of water",
+        design_notes=["Keep the water pool intact"],
     )
     assert challenge.relation == "primary"
     assert challenge.merit == "reasonable"

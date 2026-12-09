@@ -14,7 +14,8 @@ from server.domain.errors import (
     IdempotencyConflictError,
     NotFoundError,
 )
-from server.domain.memory import ensure_design_context, set_active_disagreement
+from server.domain.memory import ensure_design_context
+from server.domain.notes import version_lineage
 from server.domain.proposals import BINARY_ACTIVE_STATUSES
 from server.domain.sessions import describe_diff, summarize_stage_changes
 from server.llm.pipelines.chat import ChatPipeline
@@ -58,9 +59,10 @@ def supersede_active_stage_artifacts_tx(
     )
     conn.execute(
         "UPDATE revision_challenges SET status = 'resolved', updated_at = ? "
-        "WHERE session_id = ? "
-        "AND status IN ('awaiting_reason', 'awaiting_choice', 'review_pending', "
-        "'reason_review', 'choice_pending')",
+        "WHERE session_id = ? AND ("
+        "(subject = 'ai_revision_challenge' AND status IN ('awaiting_reason', 'awaiting_choice', "
+        "'review_pending', 'reason_review', 'choice_pending')) "
+        "OR (subject = 'human_edit' AND status = 'active'))",
         (now_iso, session_id),
     )
     topic_rows = conn.execute(
@@ -274,9 +276,9 @@ async def restore_version_impl(
             assert cur_ver_row is not None
             cur_ver = row_to_version(cur_ver_row)
 
-            restored_ctx = set_active_disagreement(
-                ensure_design_context(source_ver.design_context), None, source_ver.version_id, None
-            )
+            restored_ctx = ensure_design_context(source_ver.design_context)
+            restored_ctx.updated_from_stage_id = source_ver.version_id
+            restored_ctx.updated_from_turn_id = None
             diff = describe_diff(cur_ver.rows, solved.rows)
             bindings = build_entity_bindings(
                 solved.rows,
@@ -458,7 +460,14 @@ async def assess_version_impl(
                     understanding_pipeline,
                     version=version,
                     directions=confirmed_directions(
-                        sessions_repo.list_design_notes(session_id)
+                        sessions_repo.list_design_notes(session_id),
+                        lineage=version_lineage(
+                            version.version_id,
+                            {
+                                v.version_id: v.parent_version_id
+                                for v in sessions_repo.list_versions(session_id)
+                            },
+                        ),
                     ),
                     parent=parent,
                     change_summary=change_summary,

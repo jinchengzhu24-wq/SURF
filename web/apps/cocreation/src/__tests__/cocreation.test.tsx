@@ -1753,6 +1753,14 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
               status: "active",
               carried: false,
             },
+            {
+              noteId: "n3",
+              kind: "kept_edit",
+              text: "You opened the left wall",
+              originStageNumber: 1,
+              status: "active",
+              carried: true,
+            },
           ],
         },
       ],
@@ -1774,7 +1782,7 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
     // ProgressDrawer shows count badges and omits the old static introduction paragraph
     expect(container.querySelector(".progress-introduction")).toBeNull();
     expect(container.querySelector(".progress-summary-badge.is-questions")?.textContent).toContain("1");
-    expect(container.querySelector(".progress-summary-badge.is-ideas")?.textContent).toContain("1");
+    expect(container.querySelector(".progress-summary-badge.is-ideas")?.textContent).toContain("2");
 
     // Design notes are grouped by origin Stage; a note from a map this Stage was not built from
     // is shown as not carried over.
@@ -1788,6 +1796,9 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
     expect(notCarried?.textContent).toContain("Not carried over");
     expect(container.querySelector(".progress-item-note.note-confirmed_intent .note-kind")?.textContent).toBe(
       "Your confirmed idea",
+    );
+    expect(container.querySelector(".progress-item-note.note-kept_edit .note-kind")?.textContent).toBe(
+      "Manual edit you kept",
     );
 
     // Disabled save button triggers tooltip on pointermove hit-test without losing disabled state

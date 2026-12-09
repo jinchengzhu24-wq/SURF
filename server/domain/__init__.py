@@ -84,7 +84,6 @@ from .memory import (
     resolve_intent_hypothesis,
     revision_projection,
     sanitize_user_design_text,
-    set_active_disagreement,
     validate_design_context_patch,
 )
 from .proposals import (
@@ -331,7 +330,6 @@ __all__ = [
     "sanitize_user_design_text",
     "search_revision_plan",
     "serialize_public_room",
-    "set_active_disagreement",
     "set_player_ready",
     "submit_player_challenge",
     "submit_player_result",

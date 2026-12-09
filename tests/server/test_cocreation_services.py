@@ -29,10 +29,11 @@ from server.application.sessions import (
     SessionReadModelService,
     StageService,
 )
+from server.application.sessions.disagreements import record_human_edit_disagreement_tx
 from server.core.clock import FakeClock
 from server.core.llm_client import TransportResponse, UpstreamLLMError
 from server.domain.errors import ConflictError, IdempotencyConflictError, NotFoundError
-from server.domain.memory import ensure_design_context, set_active_disagreement
+from server.domain.memory import ensure_design_context
 from server.domain.proposals import BinaryDiscoveryState, ProposalSearchExhausted
 from server.llm.pipelines.binary import BinaryDiscoveryPipeline
 from server.llm.pipelines.chat import ChatPipeline
@@ -216,6 +217,31 @@ def _build_env(
         "translation": translation_svc,
         "recovery": recovery_svc,
     }
+
+
+def _seed_human_edit_disagreement(
+    env: dict[str, Any], sid: str, vid: str, disagreement: dict[str, Any], turn_id: str
+) -> None:
+    """Open an active human-edit disagreement row, as a manual-edit review would."""
+    with env["db"].write_tx() as conn:
+        record_human_edit_disagreement_tx(
+            conn,
+            session_id=sid,
+            version_id=vid,
+            review_turn_id=turn_id,
+            disagreement={**disagreement, "status": "active", "subject": "human_edit"},
+            now_iso=env["clock"].utc_now(),
+        )
+
+
+def _disagreement_row(env: dict[str, Any], sid: str, dis_id: str) -> tuple[str, str]:
+    with env["db"].read_conn() as conn:
+        row = conn.execute(
+            "SELECT subject, status FROM revision_challenges "
+            "WHERE session_id = ? AND challenge_id = ?",
+            (sid, dis_id),
+        ).fetchone()
+    return (row["subject"], row["status"])
 
 
 def _extract_hash_param(url: str, key: str) -> str:
@@ -1625,27 +1651,21 @@ async def test_human_edit_engagement_recovery_intent_idempotency_and_partial_tra
     v1 = p1["currentVersionId"]
 
     # Seed active human_edit disagreement on v1
-    with env["db"].write_tx() as conn:
-        v1_rec = env["sessions_repo"].get_version(sid, v1)
-        ctx = set_active_disagreement(
-            ensure_design_context(v1_rec.design_context),
-            {
-                "status": "active",
-                "subject": "human_edit",
-                "disagreementId": "dis-hum-1",
-                "userPosition": "Removed a wall",
-                "aiPosition": "Wall protected push line",
-                "coreDisagreement": "Wall removal changes route",
-                "nextQuestion": "Why remove that wall?",
-            },
-            v1,
-            "seed-turn",
-        )
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ?",
-            (dump_json(ctx.to_wire_dict()), sid, v1),
-        )
+    _seed_human_edit_disagreement(
+        env,
+        sid,
+        v1,
+        {
+            "status": "active",
+            "subject": "human_edit",
+            "disagreementId": "dis-hum-1",
+            "userPosition": "Removed a wall",
+            "aiPosition": "Wall protected push line",
+            "coreDisagreement": "Wall removal changes route",
+            "nextQuestion": "Why remove that wall?",
+        },
+        "seed-turn",
+    )
 
     def _audit_events(session_id: str) -> list[tuple[str, dict[str, Any]]]:
         with env["db"].read_conn() as conn:
@@ -1710,42 +1730,41 @@ async def test_human_edit_engagement_recovery_intent_idempotency_and_partial_tra
     await env["recovery"].retry_recovery(
         sid, rec_id, access, base_version_id=v1, idempotency_key="rec-go"
     )
-    v1_after = env["sessions_repo"].get_version(sid, v1)
-    assert v1_after is not None
-    assert (v1_after.design_context or {}).get("activeDisagreement") is None
+    assert _disagreement_row(env, sid, "dis-hum-1") == ("human_edit", "acknowledged")
     assert any(
         ev_type == "component_recovery" and payload.get("attemptsUsed") == 1
         for ev_type, payload in _audit_events(sid)
     )
 
     # 3. Direct humanEditEngagement.decision == engage clears re-seeded disagreement
-    with env["db"].write_tx() as conn:
-        v1_rec2 = env["sessions_repo"].get_version(sid, v1)
-        ctx2 = set_active_disagreement(
-            ensure_design_context(v1_rec2.design_context),
-            {
-                "status": "active",
-                "subject": "human_edit",
-                "disagreementId": "dis-hum-2",
-                "userPosition": "Edit 2",
-                "aiPosition": "AI view 2",
-                "coreDisagreement": "Diff 2",
-                "nextQuestion": "Q2",
-            },
-            v1,
-            "seed-turn-2",
-        )
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ?",
-            (dump_json(ctx2.to_wire_dict()), sid, v1),
-        )
+    _seed_human_edit_disagreement(
+        env,
+        sid,
+        v1,
+        {
+            "status": "active",
+            "subject": "human_edit",
+            "disagreementId": "dis-hum-2",
+            "userPosition": "Edit 2",
+            "aiPosition": "AI view 2",
+            "coreDisagreement": "Diff 2",
+            "nextQuestion": "Q2",
+        },
+        "seed-turn-2",
+    )
     engaged_res = await env["orchestrator"].send_message(
         sid, access, base_version_id=v1, idempotency_key="hum-m2", content="Let us discuss edit 2"
     )
-    v1_eng = env["sessions_repo"].get_version(sid, v1)
-    assert v1_eng is not None
-    assert (v1_eng.design_context or {}).get("activeDisagreement") is None
+    assert _disagreement_row(env, sid, "dis-hum-2") == ("human_edit", "acknowledged")
+    kept = [
+        (n.kind, n.text, n.source_ref, n.origin_version_id)
+        for n in env["sessions_repo"].list_design_notes(sid)
+        if n.kind == "kept_edit"
+    ]
+    assert kept == [
+        ("kept_edit", "Removed a wall", "dis-hum-1", v1),
+        ("kept_edit", "Edit 2", "dis-hum-2", v1),
+    ]
     assert any(ev_type == "disagreement_acknowledged" for ev_type, _ in _audit_events(sid))
 
     # 4. UpstreamLLMError on chat records classified failure + retryable=True
@@ -2362,27 +2381,21 @@ async def test_recovery_validation_redaction_single_tx_cancellation_and_replay(
     p1 = await env["lifecycle"].update_language(sid, access, language="en")
     v1 = p1["currentVersionId"]
 
-    with env["db"].write_tx() as conn:
-        v1_rec = env["sessions_repo"].get_version(sid, v1)
-        ctx = set_active_disagreement(
-            ensure_design_context(v1_rec.design_context),
-            {
-                "status": "active",
-                "subject": "human_edit",
-                "disagreementId": "dis-single-tx",
-                "userPosition": "Edit",
-                "aiPosition": "AI",
-                "coreDisagreement": "Diff",
-                "nextQuestion": "Why?",
-            },
-            v1,
-            "seed-turn",
-        )
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? "
-            "WHERE session_id = ? AND version_id = ?",
-            (dump_json(ctx.to_wire_dict()), sid, v1),
-        )
+    _seed_human_edit_disagreement(
+        env,
+        sid,
+        v1,
+        {
+            "status": "active",
+            "subject": "human_edit",
+            "disagreementId": "dis-single-tx",
+            "userPosition": "Edit",
+            "aiPosition": "AI",
+            "coreDisagreement": "Diff",
+            "nextQuestion": "Why?",
+        },
+        "seed-turn",
+    )
 
     # 1. Count write_tx entries during ordinary fallback with recovery task + complete_key
     tx_entries = 0

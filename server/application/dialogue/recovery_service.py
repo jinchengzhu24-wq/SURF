@@ -15,11 +15,18 @@ from server.application.sessions import (
     assess_version_impl,
     build_disagreement_audit_summary,
 )
+from server.application.sessions.design_notes import record_kept_edit_tx
+from server.application.sessions.disagreements import (
+    HUMAN_EDIT,
+    active_disagreement_payload,
+    close_human_edit_disagreement_tx,
+    find_active_disagreement,
+    find_active_disagreement_tx,
+)
 from server.core.clock import SYSTEM_CLOCK, Clock, parse_iso, utc_now_iso
 from server.core.llm_client import LLMValidationError, call_structured
 from server.core.settings import redact_secrets
 from server.domain.errors import ConflictError, NotFoundError
-from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.llm.pipelines.chat import ChatPipeline
 from server.llm.pipelines.understanding import UnderstandingPipeline
 from server.llm.prompts.understanding import build_human_edit_engagement_recovery_messages
@@ -296,13 +303,11 @@ class RecoveryService:
         ver = next((v for v in read_model.versions if v.version_id == task_base_vid), None)
         if ver is None:
             raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
-        active_dis = (ver.design_context or {}).get("activeDisagreement")
-        if not (
-            isinstance(active_dis, Mapping)
-            and active_dis.get("status") == "active"
-            and active_dis.get("subject") == "human_edit"
-        ):
+        open_dis = find_active_disagreement(read_model.challenges, task_base_vid)
+        if open_dis is None or open_dis.subject != HUMAN_EDIT:
             return
+        active_dis = active_disagreement_payload(open_dis)
+        assert active_dis is not None
 
         user_msg = str(state.get("userMessage") or "").strip()
         if not user_msg and state.get("sourceUserTurnId"):
@@ -364,34 +369,37 @@ class RecoveryService:
             _, cur_ver = require_current_version_tx(
                 conn, session_id, task_base_vid, clock=self._clock
             )
-            cur_dis = (cur_ver.design_context or {}).get("activeDisagreement")
-            if not (
-                isinstance(cur_dis, Mapping)
-                and cur_dis.get("status") == "active"
-                and cur_dis.get("subject") == "human_edit"
-                and (
-                    not expected_dis_id
-                    or cur_dis.get("disagreementId") == expected_dis_id
-                )
+            cur_open = find_active_disagreement_tx(conn, session_id, task_base_vid)
+            if (
+                cur_open is None
+                or cur_open.subject != HUMAN_EDIT
+                or (expected_dis_id and cur_open.challenge_id != expected_dis_id)
             ):
                 raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
-            cleared_ctx = set_active_disagreement(
-                ensure_design_context(cur_ver.design_context),
-                None,
-                task_base_vid,
-                delivered_turn_id or None,
-            )
-            conn.execute(
-                "UPDATE level_versions SET design_context_json = ? "
-                "WHERE session_id = ? AND version_id = ?",
-                (dump_json(cleared_ctx.to_wire_dict()), session_id, task_base_vid),
-            )
+            cur_dis = active_disagreement_payload(cur_open)
+            assert cur_dis is not None
             ack_payload = {
                 **dict(cur_dis),
                 "status": "acknowledged",
                 "displayCard": False,
                 "resolution": None,
             }
+            close_human_edit_disagreement_tx(
+                conn,
+                session_id=session_id,
+                disagreement_id=cur_open.challenge_id,
+                status="acknowledged",
+                disagreement=ack_payload,
+                now_iso=now_iso,
+            )
+            record_kept_edit_tx(
+                conn,
+                session_id=session_id,
+                disagreement=ack_payload,
+                origin_version_id=cur_ver.version_id,
+                origin_stage_number=cur_ver.version_number,
+                now_iso=now_iso,
+            )
             if delivered_turn_id:
                 t_row = conn.execute(
                     "SELECT guidance_json FROM conversation_turns "

@@ -15,6 +15,7 @@ from server.application.dialogue.translation_service import (
     _build_translation_item,
 )
 from server.application.sessions import CoCreationAppSettings, SessionReadModelService
+from server.application.sessions.disagreements import record_human_edit_disagreement_tx
 from server.core.clock import FakeClock
 from server.core.grid import parse_grid
 from server.core.llm_client import (
@@ -336,7 +337,7 @@ async def test_chat_pipeline_selects_split_schemas_and_joins_multi_grounding_iss
     dis_reply = await pipeline.generate_chat_reply(
         conversation=[{"role": "user", "content": "About my edit"}],
         grid_or_rows=grid,
-        design_context={"activeDisagreement": {"status": "active", "subject": "human_edit"}},
+        active_disagreement={"status": "active", "subject": "human_edit"},
         language="en",
     )
     assert dis_reply.guidance["followUpQuestion"] == "Do you want to keep the wall removed?"
@@ -510,8 +511,19 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
             ") VALUES (?, 'formal', 'active', 'en', 'a', 'i', 'b', 'v1', ?, ?)",
             ("s1", now, now),
         )
-        design_ctx = {
-            "activeDisagreement": {
+        conn.execute(
+            "INSERT INTO level_versions("
+            "version_id, session_id, version_number, source, summary, rows_json, solver_json, "
+            "design_context_json, created_at"
+            ") VALUES ('v1', 's1', 1, 'initial', 'Stage 1', ?, '{}', '{}', ?)",
+            (dump_json(list(SAMPLE_ROWS)), now),
+        )
+        record_human_edit_disagreement_tx(
+            conn,
+            session_id="s1",
+            version_id="v1",
+            review_turn_id="review-1",
+            disagreement={
                 "status": "active",
                 "subject": "human_edit",
                 "disagreementId": "dis-1",
@@ -519,14 +531,8 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
                 "aiPosition": "AI",
                 "coreDisagreement": "Diff",
                 "nextQuestion": "Why?",
-            }
-        }
-        conn.execute(
-            "INSERT INTO level_versions("
-            "version_id, session_id, version_number, source, summary, rows_json, solver_json, "
-            "design_context_json, created_at"
-            ") VALUES ('v1', 's1', 1, 'initial', 'Stage 1', ?, '{}', ?, ?)",
-            (dump_json(list(SAMPLE_ROWS)), dump_json(design_ctx), now),
+            },
+            now_iso=now,
         )
 
     transport = FakeAsyncTransport(
@@ -556,9 +562,14 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
     schema_props = transport.calls[0]["response_format"]["json_schema"]["schema"]["properties"]
     assert set(schema_props) == {"decision", "evidenceSpan"}
     assert "NOT IN MESSAGE" in transport.calls[1]["messages"][-1]["content"]
-    v1 = sessions_repo.get_version("s1", "v1")
-    assert v1 is not None
-    assert (v1.design_context or {}).get("activeDisagreement") is None
+    with db.read_conn() as conn:
+        status = conn.execute(
+            "SELECT status FROM revision_challenges WHERE challenge_id = 'dis-1'"
+        ).fetchone()[0]
+    assert status == "acknowledged"
+    assert [(n.kind, n.text) for n in sessions_repo.list_design_notes("s1")] == [
+        ("kept_edit", "Edit")
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -674,8 +685,7 @@ async def test_understanding_manual_edit_review_classification_and_challenge_val
     ch_res = await pipeline.review_challenge_reason(
         user_reason="One wall is not enough.",
         proposal_summary="Remove wall",
-        primary_hypothesis="Sufficiency",
-        secondary_hypothesis="Water",
+        design_notes=["Keep the water intact"],
         language="en",
     )
     assert ch_res.attempts_used == 2

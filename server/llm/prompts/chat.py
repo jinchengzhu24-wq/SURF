@@ -135,12 +135,12 @@ def build_chat_messages(
     play_summary: Mapping[str, Any] | None = None,
     design_context: Mapping[str, Any] | None = None,
     routing_hint: Mapping[str, Any] | None = None,
-    has_active_disagreement: bool = False,
+    active_disagreement: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Build structured ordinary-chat messages keeping all user text inside JSON/user turns."""
     disagreement_rule = (
         _ORDINARY_CHAT_WITH_DISAGREEMENT
-        if has_active_disagreement
+        if active_disagreement is not None
         else _ORDINARY_CHAT_NO_DISAGREEMENT
     )
     system_content = (
@@ -160,6 +160,8 @@ def build_chat_messages(
         "routingHint": dict(routing_hint) if routing_hint else None,
         "conversation": recent_turns,
     }
+    if active_disagreement is not None:
+        payload["activeDisagreement"] = dict(active_disagreement)
     return [
         {"role": "system", "content": system_content},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},

@@ -347,7 +347,6 @@ class DesignContextState(BaseModel):
         alias="intentHypotheses",
     )
     processed_evidence_ids: list[str] = Field(default_factory=list, alias="processedEvidenceIds")
-    active_disagreement: Disagreement | None = Field(default=None, alias="activeDisagreement")
     updated_from_stage_id: str | None = Field(default=None, alias="updatedFromStageId")
     updated_from_turn_id: str | None = Field(default=None, alias="updatedFromTurnId")
 
@@ -384,21 +383,6 @@ class DesignContextState(BaseModel):
     def _parse_hypotheses(cls, value: Any) -> list[IntentHypothesis]:
         return _parse_safe_list(value, IntentHypothesis)
 
-    @field_validator("active_disagreement", mode="before")
-    @classmethod
-    def _parse_disagreement(cls, value: Any) -> Disagreement | None:
-        if value is None:
-            return None
-        if isinstance(value, Disagreement):
-            return value if value.status == DisagreementStatus.ACTIVE.value else None
-        if isinstance(value, Mapping):
-            try:
-                parsed = Disagreement.model_validate(value)
-                return parsed if parsed.status == DisagreementStatus.ACTIVE.value else None
-            except ValueError:
-                return None
-        return None
-
     @model_validator(mode="after")
     def _apply_bounds_single_pass(self) -> DesignContextState:
         self.schema_version = SCHEMA_VERSION
@@ -414,11 +398,6 @@ class DesignContextState(BaseModel):
         )[-128:]
         self.updated_from_stage_id = _opt_source(self.updated_from_stage_id)
         self.updated_from_turn_id = _opt_source(self.updated_from_turn_id)
-        if (
-            self.active_disagreement is not None
-            and self.active_disagreement.status != DisagreementStatus.ACTIVE.value
-        ):
-            self.active_disagreement = None
         return self
 
     def to_wire_dict(self) -> dict[str, Any]:

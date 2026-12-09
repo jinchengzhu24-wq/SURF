@@ -162,6 +162,8 @@ def row_to_challenge(row: sqlite3.Row) -> RevisionChallengeRecord:
         reviews=load_json(row["reviews_json"], []),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        subject=row["subject"],
+        disagreement=load_json(row["disagreement_json"], None),
     )
 
 

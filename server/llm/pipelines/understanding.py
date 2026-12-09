@@ -592,20 +592,18 @@ class UnderstandingPipeline:
         *,
         user_reason: str,
         proposal_summary: str,
-        primary_hypothesis: str,
-        secondary_hypothesis: str,
+        design_notes: Sequence[str] = (),
         language: str = "en",
         deadline: float | None = None,
         request_id: str = "",
         max_attempts: int = 2,
     ) -> ChallengeReasonResult:
-        """Classify a designer's challenge reason against an active proposal."""
+        """Classify a designer's challenge reason against an active proposal and earlier notes."""
         locale = normalize_language(language)
         messages = build_challenge_reason_messages(
             user_reason=user_reason,
             proposal_summary=proposal_summary,
-            primary_hypothesis=primary_hypothesis,
-            secondary_hypothesis=secondary_hypothesis,
+            design_notes=design_notes,
             language=locale,
         )
 

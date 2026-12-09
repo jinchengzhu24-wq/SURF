@@ -11,10 +11,14 @@ from server.application.sessions import (
     append_audit_event_tx,
     build_disagreement_audit_summary,
 )
+from server.application.sessions.design_notes import record_kept_edit_tx
+from server.application.sessions.disagreements import (
+    HUMAN_EDIT,
+    close_human_edit_disagreement_tx,
+)
 from server.core.clock import Clock
 from server.core.llm_client import AttemptFailure, attempt_failures_field
 from server.domain.errors import ConflictError
-from server.domain.memory import ensure_design_context, set_active_disagreement
 from server.domain.proposals import render_protected_refusal
 from server.llm.pipelines.chat import ChatPipeline
 from server.llm.pipelines.understanding import TurnRoutingResult
@@ -116,6 +120,7 @@ class OrdinaryChatHandler:
                 solver_metrics=current_ver.solver,
                 play_summary=build_play_summary(read_model.play_attempts, base_vid),
                 design_context=current_ver.design_context,
+                active_disagreement=active_disagreement,
                 routing_hint=routing_hint,
                 entity_bindings=current_ver.entity_bindings,
                 deadline=deadline,
@@ -155,22 +160,32 @@ class OrdinaryChatHandler:
             if (
                 human_edit_engaged
                 and isinstance(active_disagreement, Mapping)
-                and active_disagreement.get("subject") == "human_edit"
+                and active_disagreement.get("subject") == HUMAN_EDIT
             ):
-                dis_acknowledged_payload = {
+                ack_payload = {
                     **dict(active_disagreement),
                     "status": "acknowledged",
                     "displayCard": False,
                     "resolution": None,
                 }
-                guidance["disagreement"] = dis_acknowledged_payload
-                cleared_state = set_active_disagreement(
-                    ensure_design_context(updated_ctx),
-                    None,
-                    cur_ver.version_id,
-                    assistant_turn_id,
-                )
-                updated_ctx = cleared_state.to_wire_dict()
+                if close_human_edit_disagreement_tx(
+                    conn,
+                    session_id=cur_session.session_id,
+                    disagreement_id=str(active_disagreement.get("disagreementId") or ""),
+                    status="acknowledged",
+                    disagreement=ack_payload,
+                    now_iso=now_iso,
+                ):
+                    dis_acknowledged_payload = ack_payload
+                    guidance["disagreement"] = ack_payload
+                    record_kept_edit_tx(
+                        conn,
+                        session_id=cur_session.session_id,
+                        disagreement=ack_payload,
+                        origin_version_id=cur_ver.version_id,
+                        origin_stage_number=cur_ver.version_number,
+                        now_iso=now_iso,
+                    )
 
             insert_turn_tx(
                 conn,

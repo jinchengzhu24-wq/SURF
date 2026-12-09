@@ -15,8 +15,6 @@ from .models import (
     Decision,
     DecisionStatus,
     DesignContextState,
-    Disagreement,
-    DisagreementStatus,
     Goal,
     GoalStatus,
     ensure_design_context,
@@ -421,29 +419,6 @@ def add_rejected_decision(
     return DesignContextState.model_validate(state)
 
 
-def set_active_disagreement(
-    context: DesignContextState | Mapping[str, Any] | None,
-    disagreement: Disagreement | Mapping[str, Any] | None,
-    stage_id: str | None = None,
-    turn_id: str | None = None,
-) -> DesignContextState:
-    state = ensure_design_context(context)
-    if disagreement is None:
-        state.active_disagreement = None
-    else:
-        parsed = (
-            disagreement
-            if isinstance(disagreement, Disagreement)
-            else Disagreement.model_validate(disagreement)
-        )
-        state.active_disagreement = (
-            parsed if parsed.status == DisagreementStatus.ACTIVE.value else None
-        )
-    state.updated_from_stage_id = _opt_source(stage_id)
-    state.updated_from_turn_id = _opt_source(turn_id)
-    return state
-
-
 def revision_projection(context: DesignContextState | Mapping[str, Any] | None) -> dict[str, Any]:
     state = ensure_design_context(context)
     return {
@@ -469,9 +444,4 @@ def revision_projection(context: DesignContextState | Mapping[str, Any] | None) 
             item.model_dump(by_alias=True) for item in state.rejected_decisions[-12:]
         ],
         "openQuestions": [q.model_dump(by_alias=True) for q in state.design_level_open_questions()],
-        "activeDisagreement": (
-            state.active_disagreement.model_dump(by_alias=True)
-            if state.active_disagreement is not None
-            else None
-        ),
     }

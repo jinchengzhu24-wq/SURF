@@ -98,11 +98,11 @@ A single ASGI application factory (`server/main.py`, served via `uvicorn server.
 
 ### 3. Unified Persistence (`server/persistence/`)
 
-- **Engine**: Single SQLite database in WAL mode (`server/data/sokoban.sqlite3`), `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`, schema versioned via `PRAGMA user_version = 2` (startup replays the idempotent `CREATE ... IF NOT EXISTS` DDL when the stored version is lower, which is how v1 databases gain `design_notes`; zero cold-start table scans or implicit runtime backfills).
+- **Engine**: Single SQLite database in WAL mode (`server/data/sokoban.sqlite3`), `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`, schema versioned via `PRAGMA user_version = 3` (startup replays the idempotent `CREATE ... IF NOT EXISTS` DDL when the stored version is lower and then adds any column listed in `SCHEMA_ADDED_COLUMNS` that is missing, which is how older databases gain `design_notes` and the `revision_challenges.subject` / `disagreement_json` columns; zero cold-start table scans or implicit runtime backfills).
 - **Transaction Discipline**: `write_tx()` acquires `BEGIN IMMEDIATE` exclusively for brief database commits (<10ms) and is never held across solver execution or external LLM calls.
 - **Tables (`server/persistence/schema.py`) & Repositories (`server/persistence/repositories/{rooms_repo,study_repo,sessions_repo,dialogue_repo,operational_repo}.py`)**:
   - Online & study: `online_rooms`, `online_room_events`, `study_records`
-  - Co-creation core: `design_sessions`, `level_versions`, `conversation_turns`, `change_proposals`, `revision_challenges`, `play_attempts`, `draft_regenerations`, and session-level `design_notes` (written only by deterministic player actions through `server/persistence/repositories/design_notes_ops.py`; domain rules in `server/domain/notes.py`, writers and projections in `server/application/sessions/design_notes.py`)
+  - Co-creation core: `design_sessions`, `level_versions`, `conversation_turns`, `change_proposals`, `revision_challenges` (both disagreement kinds, told apart by `subject`; state helpers in `server/application/sessions/disagreements.py`), `play_attempts`, `draft_regenerations`, and session-level `design_notes` (written only by deterministic player actions through `server/persistence/repositories/design_notes_ops.py`; domain rules in `server/domain/notes.py`, writers and projections in `server/application/sessions/design_notes.py`)
   - Dedicated indexed operational tables (promoted out of `audit_events`): `idempotency_keys`, `binary_discovery_topics`, `component_recovery_tasks`
   - Telemetry: strictly append-only `audit_events` indexed on `(session_id, event_type, id)`
 - **Migrations & Export**:

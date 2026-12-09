@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
 
@@ -214,7 +214,7 @@ def build_proposal_state(
     current_version_id: str | None,
     deadline_expired: bool,
     versions_by_id: Mapping[str, LevelVersionRecord],
-    contexts_by_version: Mapping[str, dict[str, Any]],
+    disagreement_versions: Collection[str],
     latest_revision_turn_by_version: Mapping[str, str],
 ) -> dict[str, Any] | None:
     guidance = turn.guidance or {}
@@ -234,8 +234,7 @@ def build_proposal_state(
     base_version = versions_by_id.get(base_version_id)
     if base_version is None or base_version_id != current_version_id:
         return {"status": "stale", "actionable": False, "reason": "version_changed"}
-    active_dis = (contexts_by_version.get(base_version_id) or {}).get("activeDisagreement") or {}
-    if active_dis.get("status") == "active":
+    if base_version_id in disagreement_versions:
         return {
             "status": "disagreement_active",
             "actionable": False,

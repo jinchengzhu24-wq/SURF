@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
 from typing import Any, Literal
 
 from server.application.sessions import (
@@ -13,6 +12,13 @@ from server.application.sessions import (
     RoomSyncWriter,
     SessionReadModelService,
     request_digest,
+)
+from server.application.sessions.disagreements import (
+    ACTIVE_CHALLENGE_STATUSES,
+    AI_CHALLENGE,
+    HUMAN_EDIT,
+    active_disagreement_payload,
+    find_active_disagreement,
 )
 from server.core.clock import SYSTEM_CLOCK, Clock, remaining_seconds
 from server.core.llm_client import AttemptFailure, LLMError
@@ -30,7 +36,6 @@ from server.persistence.repositories.operational_repo import OperationalReposito
 from server.persistence.repositories.sessions_repo import SessionsRepository
 
 from ._shared import (
-    ACTIVE_CHALLENGE_STATUSES,
     check_completed_idempotency,
     classify_failure,
     record_message_failure_audit_tx,
@@ -248,12 +253,10 @@ class MessageOrchestrator:
         session = read_model.session
         base_vid = session.current_version_id or ""
         current_ver = next((v for v in read_model.versions if v.version_id == base_vid), None)
-        active_dis = (
-            (current_ver.design_context or {}).get("activeDisagreement")
-            if current_ver
-            else None
+        active_dis = active_disagreement_payload(
+            find_active_disagreement(read_model.challenges, base_vid) if current_ver else None
         )
-        has_active_dis = isinstance(active_dis, Mapping) and active_dis.get("status") == "active"
+        has_active_dis = active_dis is not None
         active_challenge = _find_active_challenge(read_model, base_vid, challenge_id)
         latest_topic = self._operational_repo.get_latest_topic(session.session_id)
         topic_clarifying = (
@@ -354,7 +357,7 @@ class MessageOrchestrator:
         if topic_clarifying:
             raise ConflictError("PROPOSAL_CHOICE_REQUIRED", "error.version_conflict")
 
-        active_human_edit = has_active_dis and active_dis.get("subject") == "human_edit"
+        active_human_edit = active_dis is not None and active_dis.get("subject") == HUMAN_EDIT
         routing = None
         human_edit_engaged = False
         human_edit_recovery_needed = False
@@ -426,7 +429,7 @@ class MessageOrchestrator:
                     )
 
         recovery_task: dict[str, Any] | None = None
-        if human_edit_recovery_needed and isinstance(active_dis, Mapping):
+        if human_edit_recovery_needed and active_dis is not None:
             rec_id = f"rec_{uuid.uuid4().hex[:16]}"
             dis_id = str(active_dis.get("disagreementId") or base_vid)
             recovery_task = {
@@ -533,7 +536,7 @@ def _find_active_challenge(
     challenge_id: str | None,
 ) -> RevisionChallengeRecord | None:
     for ch in reversed(read_model.challenges):
-        if ch.base_version_id != base_version_id:
+        if ch.base_version_id != base_version_id or ch.subject != AI_CHALLENGE:
             continue
         if ch.status not in ACTIVE_CHALLENGE_STATUSES:
             continue

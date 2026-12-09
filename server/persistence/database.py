@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
+from .schema import SCHEMA_ADDED_COLUMNS, SCHEMA_STATEMENTS, SCHEMA_VERSION
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DEFAULT_DATABASE_PATH = DEFAULT_DATA_DIR / "sokoban.sqlite3"
@@ -36,6 +36,13 @@ def _configure_connection(conn: sqlite3.Connection, *, enable_wal: bool) -> None
     conn.execute("PRAGMA busy_timeout=5000")
 
 
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    for table, column, definition in SCHEMA_ADDED_COLUMNS:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def _apply_schema(conn: sqlite3.Connection) -> None:
     version_row = conn.execute("PRAGMA user_version").fetchone()
     current_version = int(version_row[0]) if version_row is not None else 0
@@ -51,9 +58,11 @@ def _apply_schema(conn: sqlite3.Connection) -> None:
         current_version = int(version_row[0]) if version_row is not None else 0
         if current_version < SCHEMA_VERSION:
             # Every statement is CREATE ... IF NOT EXISTS, so replaying the full DDL both
-            # creates a fresh database and adds the tables introduced after `current_version`.
+            # creates a fresh database and adds the tables introduced after `current_version`;
+            # columns added to existing tables are then filled in.
             for statement in SCHEMA_STATEMENTS:
                 conn.execute(statement)
+            _add_missing_columns(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except Exception:

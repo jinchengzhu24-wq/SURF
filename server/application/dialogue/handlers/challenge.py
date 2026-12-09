@@ -1,4 +1,8 @@
-"""Revision challenge handler (schema-v2 disagreement + challengeState + activeDisagreement)."""
+"""Revision challenge handler (schema-v2 disagreement + challengeState on the challenge row).
+
+The challenge row holds the disagreement state; the player's reason and a "No"/revise choice are
+recorded as design notes (`challenge_reason`, and `rejected` for the challenged proposal).
+"""
 
 from __future__ import annotations
 
@@ -12,11 +16,17 @@ from server.application.sessions import (
     build_disagreement_audit_summary,
     solve_stage_async,
 )
+from server.application.sessions.design_notes import (
+    challenge_review_notes,
+    record_challenge_reason_tx,
+    record_proposal_decision_tx,
+)
+from server.application.sessions.disagreements import AI_CHALLENGE
 from server.core.clock import Clock
 from server.core.grid import map_fingerprint
 from server.core.llm_client import LLMError, attempt_failure_records
 from server.domain.errors import ConflictError, NotFoundError, ValidationError
-from server.domain.memory import ensure_design_context, set_active_disagreement
+from server.domain.notes import version_lineage
 from server.domain.proposals import ProposalSearchExhausted
 from server.domain.sessions import describe_diff
 from server.i18n.messages import format_solver_delta_notice
@@ -40,6 +50,7 @@ from .._shared import (
     insert_turn_tx,
     proposal_display_reason,
     require_current_version_tx,
+    stored_proposal_diff,
 )
 from .revision_card import _collect_excluded_fingerprints, _proposal_review_guidance
 
@@ -103,6 +114,24 @@ def _challenge_disagreement_audit_summary(
 ) -> dict[str, Any] | None:
     """Return structured metadata for challenge audits without duplicating long prose."""
     return build_disagreement_audit_summary(disagreement)
+
+
+def _challenged_changes(
+    base_rows: list[str],
+    binding: Mapping[str, Any],
+    proposal: ChangeProposalRecord | None,
+) -> list[dict[str, Any]]:
+    """Tile changes of the challenged proposal, from its bound transitions or stored rows."""
+    transitions = list((binding.get("executionBrief") or {}).get("requiredTransitions") or ())
+    if transitions:
+        return [
+            {"before": str(t.get("from") or ""), "after": str(t.get("to") or "")}
+            for t in transitions
+            if isinstance(t, Mapping) and t.get("from") and t.get("to")
+        ]
+    if proposal is None:
+        return []
+    return stored_proposal_diff(base_rows, proposal.proposal.get("proposedRows"))
 
 
 class ChallengeHandler:
@@ -334,8 +363,8 @@ class ChallengeHandler:
                 "INSERT INTO revision_challenges("
                 "challenge_id, session_id, base_version_id, source_proposal_turn_id, "
                 "challenge_turn_id, status, current_reason_turn_id, reviews_json, "
-                "created_at, updated_at"
-                ") VALUES (?, ?, ?, ?, ?, 'awaiting_reason', NULL, '[]', ?, ?)",
+                "created_at, updated_at, subject, disagreement_json"
+                ") VALUES (?, ?, ?, ?, ?, 'awaiting_reason', NULL, '[]', ?, ?, ?, ?)",
                 (
                     challenge_id,
                     cur_session.session_id,
@@ -344,19 +373,9 @@ class ChallengeHandler:
                     new_assistant_turn_id,
                     now_iso,
                     now_iso,
+                    AI_CHALLENGE,
+                    dump_json({**disagreement, "phase": "reason_review"}),
                 ),
-            )
-            ctx_dis = {**disagreement, "phase": "reason_review"}
-            updated_ctx = set_active_disagreement(
-                ensure_design_context(cur_ver.design_context),
-                ctx_dis,
-                cur_ver.version_id,
-                new_assistant_turn_id,
-            )
-            conn.execute(
-                "UPDATE level_versions SET design_context_json = ? "
-                "WHERE session_id = ? AND version_id = ?",
-                (dump_json(updated_ctx.to_wire_dict()), cur_session.session_id, cur_ver.version_id),
             )
             append_audit_event_tx(
                 conn,
@@ -446,9 +465,7 @@ class ChallengeHandler:
             or (proposal.proposal.get("summary") if proposal is not None else "")
             or ""
         )
-        active_dis_ctx: Mapping[str, Any] = (
-            (current_ver.design_context or {}).get("activeDisagreement") or {}
-        )
+        active_dis_ctx: Mapping[str, Any] = challenge.disagreement or {}
         effective_choice = "cancel_challenge" if exit_challenge else choice
         executed_proposal_payload: dict[str, Any] | None = None
         replacement_offer_generated = False
@@ -730,11 +747,13 @@ class ChallengeHandler:
                 review = await self._understanding_pipeline.review_challenge_reason(
                     user_reason=user_text,
                     proposal_summary=proposal_summary,
-                    primary_hypothesis=str(
-                        active_dis_ctx.get("primaryHypothesis") or user_text
-                    ),
-                    secondary_hypothesis=str(
-                        active_dis_ctx.get("secondaryHypothesis") or proposal_summary
+                    design_notes=challenge_review_notes(
+                        read_model.design_notes,
+                        lineage=version_lineage(
+                            current_ver.version_id,
+                            {v.version_id: v.parent_version_id for v in read_model.versions},
+                        ),
+                        exclude_source_ref=challenge.challenge_id,
                     ),
                     language=session.language,
                     deadline=deadline,
@@ -825,25 +844,32 @@ class ChallengeHandler:
             cur_session, cur_ver = require_current_version_tx(
                 conn, session.session_id, challenge.base_version_id, clock=self._clock
             )
-            if next_status == "resolved":
-                next_ctx = set_active_disagreement(
-                    ensure_design_context(cur_ver.design_context),
-                    None,
-                    cur_ver.version_id,
-                    assistant_turn_id,
+            if effective_choice is None:
+                record_challenge_reason_tx(
+                    conn,
+                    session_id=cur_session.session_id,
+                    challenge_id=challenge.challenge_id,
+                    reason=user_text,
+                    origin_version_id=cur_ver.version_id,
+                    origin_stage_number=cur_ver.version_number,
+                    now_iso=now_iso,
                 )
-            else:
-                next_ctx = set_active_disagreement(
-                    ensure_design_context(cur_ver.design_context),
-                    guidance["disagreement"],
-                    cur_ver.version_id,
-                    assistant_turn_id,
+            elif effective_choice == "revise_proposal":
+                record_proposal_decision_tx(
+                    conn,
+                    session_id=cur_session.session_id,
+                    proposal_id=(
+                        proposal.proposal_id
+                        if proposal is not None
+                        else challenge.source_proposal_turn_id
+                    ),
+                    decision="reject",
+                    changes=_challenged_changes(cur_ver.rows, source_binding, proposal),
+                    language=cur_session.language,
+                    origin_version_id=cur_ver.version_id,
+                    origin_stage_number=cur_ver.version_number,
+                    now_iso=now_iso,
                 )
-            conn.execute(
-                "UPDATE level_versions SET design_context_json = ? "
-                "WHERE session_id = ? AND version_id = ?",
-                (dump_json(next_ctx.to_wire_dict()), cur_session.session_id, cur_ver.version_id),
-            )
             if effective_choice in {"keep_proposal", "cancel_challenge", "revise_proposal"}:
                 conn.execute(
                     "UPDATE change_proposals SET status = 'superseded', decided_at = ? "
@@ -906,11 +932,12 @@ class ChallengeHandler:
             )
             conn.execute(
                 "UPDATE revision_challenges SET status = ?, current_reason_turn_id = ?, "
-                "reviews_json = ?, updated_at = ? WHERE challenge_id = ?",
+                "reviews_json = ?, disagreement_json = ?, updated_at = ? WHERE challenge_id = ?",
                 (
                     next_status,
                     reason_turn_id,
                     dump_json(reviews),
+                    dump_json(guidance.get("disagreement")),
                     now_iso,
                     challenge.challenge_id,
                 ),

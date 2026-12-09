@@ -133,6 +133,10 @@ class RevisionChallengeRecord(_FrozenRecord):
     reviews: list[dict[str, Any]] = Field(default_factory=list)
     created_at: str
     updated_at: str
+    # "ai_revision_challenge" (the player challenged an AI proposal) or "human_edit" (the AI
+    # questioned the player's manual edit). `disagreement` is the latest card payload.
+    subject: str = "ai_revision_challenge"
+    disagreement: dict[str, Any] | None = None
 
 
 class DesignNoteRecord(_FrozenRecord):

@@ -9,14 +9,15 @@ player's action itself completes normally.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from server.domain.notes import (
-    active_confirmed_intents,
+    MAX_REVIEW_NOTES,
     carry_over_notes,
     clean_note_text,
     is_note_carried,
+    player_position_notes,
 )
 from server.i18n.messages import format_note_change_summary, get_message
 from server.persistence.models import DesignNoteRecord
@@ -148,6 +149,88 @@ def record_proposal_decision_tx(
     )
 
 
+def _upsert_or_skip_tx(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    kind: str,
+    source_ref: str,
+    raw_text: object,
+    origin_version_id: str,
+    origin_stage_number: int,
+    now_iso: str,
+) -> None:
+    text = clean_note_text(raw_text)
+    if not text or not source_ref:
+        _audit_skipped_note_tx(
+            conn,
+            session_id=session_id,
+            kind=kind,
+            source_ref=source_ref,
+            reason="empty_text" if not text else "missing_source",
+            now_iso=now_iso,
+        )
+        return
+    upsert_design_note_tx(
+        conn,
+        session_id=session_id,
+        kind=kind,
+        source_ref=source_ref,
+        text=text,
+        origin_version_id=origin_version_id,
+        origin_stage_number=origin_stage_number,
+        now_iso=now_iso,
+    )
+
+
+def record_challenge_reason_tx(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    challenge_id: str,
+    reason: str,
+    origin_version_id: str,
+    origin_stage_number: int,
+    now_iso: str,
+) -> None:
+    """Record the reason the player gave for challenging an AI proposal (latest wording wins)."""
+    _upsert_or_skip_tx(
+        conn,
+        session_id=session_id,
+        kind="challenge_reason",
+        source_ref=challenge_id,
+        raw_text=reason,
+        origin_version_id=origin_version_id,
+        origin_stage_number=origin_stage_number,
+        now_iso=now_iso,
+    )
+
+
+def record_kept_edit_tx(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    disagreement: Mapping[str, Any],
+    origin_version_id: str,
+    origin_stage_number: int,
+    now_iso: str,
+) -> None:
+    """Record that the player engaged a human-edit disagreement and stood by their edit.
+
+    The text is the card's description of the player's edit; the note is bound to that map.
+    """
+    _upsert_or_skip_tx(
+        conn,
+        session_id=session_id,
+        kind="kept_edit",
+        source_ref=str(disagreement.get("disagreementId") or ""),
+        raw_text=disagreement.get("userPosition"),
+        origin_version_id=origin_version_id,
+        origin_stage_number=origin_stage_number,
+        now_iso=now_iso,
+    )
+
+
 def carry_over_text(notes: Iterable[DesignNoteRecord], *, stage_number: int, language: str) -> str:
     """Deterministic "Carried over from Stage N: …" lines for a new Stage's opening."""
     return "\n".join(
@@ -167,20 +250,41 @@ def append_carry_over(body: str, carry_over: str) -> str:
     return f"{body.rstrip()}\n\n{carry_over}" if body.strip() else carry_over
 
 
-def confirmed_directions(notes: Iterable[DesignNoteRecord]) -> list[dict[str, Any]]:
-    """Player-confirmed intents that a manual edit is reviewed against.
+_DIRECTION_KINDS = frozenset({"confirmed_intent", "kept_edit"})
 
-    Accepted AI proposals are not player directions: their text is the applied AI diff.
+
+def confirmed_directions(
+    notes: Iterable[DesignNoteRecord], *, lineage: set[str]
+) -> list[dict[str, Any]]:
+    """Player positions that a manual edit is reviewed against.
+
+    Confirmed intents and manual edits the player stood by in a discussion; accepted AI
+    proposals are not player directions, since their text is the applied AI diff.
     """
     return [
         {
             "id": note.note_id,
-            "kind": "goal",
+            "kind": "goal" if note.kind == "confirmed_intent" else "kept_edit",
             "authority": "confirmed",
             "fact": note.text,
         }
-        for note in active_confirmed_intents(notes)
+        for note in player_position_notes(notes, lineage=lineage, kinds=_DIRECTION_KINDS)
     ]
+
+
+def challenge_review_notes(
+    notes: Iterable[DesignNoteRecord], *, lineage: set[str], exclude_source_ref: str
+) -> list[str]:
+    """Texts of the player's earlier positions for a challenge-reason review (newest last).
+
+    Confirmed intents, earlier challenge reasons, and kept manual edits on this lineage; the
+    challenge under review is excluded so the reason is not compared with itself.
+    """
+    return [
+        note.text
+        for note in player_position_notes(notes, lineage=lineage)
+        if note.source_ref != exclude_source_ref
+    ][-MAX_REVIEW_NOTES:]
 
 
 def project_design_notes(

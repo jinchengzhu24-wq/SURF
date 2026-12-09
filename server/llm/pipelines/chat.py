@@ -69,13 +69,6 @@ def _latest_user_message(conversation: Sequence[Mapping[str, Any]]) -> str:
     return ""
 
 
-def _has_active_disagreement(design_context: Mapping[str, Any] | None) -> bool:
-    if not isinstance(design_context, Mapping):
-        return False
-    active_dis = design_context.get("activeDisagreement")
-    return isinstance(active_dis, Mapping) and active_dis.get("status") == "active"
-
-
 def _empty_opening_guidance(links: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "move": "observe_stage",
@@ -395,18 +388,22 @@ class ChatPipeline:
         solver_metrics: Mapping[str, Any] | None = None,
         play_summary: Mapping[str, Any] | None = None,
         design_context: Mapping[str, Any] | None = None,
+        active_disagreement: Mapping[str, Any] | None = None,
         routing_hint: Mapping[str, Any] | None = None,
         entity_bindings: Mapping[str, Any] | None = None,
         deadline: float | None = None,
         request_id: str = "",
         max_attempts: int = 3,
     ) -> ChatPipelineResult:
-        """Generate a grounded, structured ordinary chat reply (no synthetic fallback)."""
+        """Generate a grounded, structured ordinary chat reply (no synthetic fallback).
+
+        `active_disagreement` is the open human-edit disagreement card on this Stage, if any.
+        """
         locale = normalize_language(language)
         grid = parse_structural_grid(grid_or_rows)
         facts = build_stage_facts(grid, entity_bindings)
         latest_user = _latest_user_message(conversation)
-        has_active_disagreement = _has_active_disagreement(design_context)
+        has_active_disagreement = active_disagreement is not None
         response_model: type[OrdinaryChatReplyPayload] = (
             OrdinaryChatWithDisagreementPayload
             if has_active_disagreement
@@ -420,7 +417,7 @@ class ChatPipeline:
             play_summary=play_summary,
             design_context=design_context,
             routing_hint=routing_hint,
-            has_active_disagreement=has_active_disagreement,
+            active_disagreement=active_disagreement,
         )
         result = await call_structured(
             self.transport,

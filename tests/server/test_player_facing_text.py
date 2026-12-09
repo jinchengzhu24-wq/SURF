@@ -78,8 +78,7 @@ async def test_challenge_reply_with_internal_terms_or_question_is_retried(bad_re
     result = await pipeline.review_challenge_reason(
         user_reason="The obstacle near the targets is what makes it interesting",
         proposal_summary="Verified tile changes (1 total): row 4, column 6: wall → floor.",
-        primary_hypothesis="Keep the obstacle",
-        secondary_hypothesis="Open the center",
+        design_notes=["Keep the obstacle"],
         language="en",
     )
 

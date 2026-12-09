@@ -52,16 +52,6 @@ from server.persistence.repositories._mappers import row_to_session, row_to_vers
 from server.persistence.repositories.operational_repo import OperationalRepository
 from server.persistence.repositories.sessions_repo import SessionsRepository
 
-ACTIVE_CHALLENGE_STATUSES: frozenset[str] = frozenset(
-    {
-        "awaiting_reason",
-        "awaiting_choice",
-        "review_pending",
-        "reason_review",
-        "choice_pending",
-    }
-)
-
 
 def stale_before_iso(clock: Clock, seconds: float = 150.0) -> str:
     """Return an ISO timestamp `seconds` before the current clock time."""
@@ -193,6 +183,18 @@ def apply_transitions_to_rows(
             raise ConflictError("STALE_REVISION_BINDING", "error.version_conflict")
         cells[r - 1][c - 1] = str(t["to"])
     return ["".join(row) for row in cells]
+
+
+def stored_proposal_diff(base_rows: Sequence[str], proposed_rows: Any) -> list[dict[str, Any]]:
+    """Tile diff of a stored proposal against its base; a malformed proposal yields no changes."""
+    if not isinstance(proposed_rows, Sequence) or isinstance(proposed_rows, str):
+        return []
+    rows = [str(row) for row in proposed_rows]
+    if len(rows) != len(base_rows) or any(
+        len(row) != len(base) for row, base in zip(rows, base_rows, strict=True)
+    ):
+        return []
+    return describe_diff(base_rows, rows)
 
 
 def build_play_summary(
