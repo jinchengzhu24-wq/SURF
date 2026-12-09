@@ -1877,3 +1877,29 @@ def test_chat_prompts_forbid_naming_the_solver_to_the_player() -> None:
     for system in (chat_system, opening_system):
         assert "never name the solver or any tool" in system
         assert "the shortest solution takes" in system
+
+
+def test_chat_prompts_size_replies_to_the_message() -> None:
+    """Live run: a bare greeting got a full map re-analysis; Stage 1 opening ran long."""
+    from server.llm.prompts.chat import build_chat_messages, build_stage_opening_messages
+
+    snapshot = {"rows": list(SAMPLE_ROWS)}
+    chat_system = build_chat_messages(
+        conversation=[{"role": "user", "content": "你好"}],
+        stage_snapshot=snapshot,
+        language="zh-CN",
+    )[0]["content"]
+    assert "Greetings, thanks, small talk" in chat_system
+    assert "no map analysis, coordinates, or solution numbers" in chat_system
+    assert "already stated earlier in the conversation" in chat_system
+    assert "then offer a grounded observation" not in chat_system
+    assert "competing proposal options" not in chat_system
+    assert "at most one short, natural question" in chat_system
+
+    opening_system = build_stage_opening_messages(stage_snapshot=snapshot, language="zh-CN")[0][
+        "content"
+    ]
+    assert "one or two layout features that matter most" in opening_system
+    assert "Do not cover every design dimension" in opening_system
+    assert "When changeSummary is present" in opening_system
+    assert "2-3 concise declarative paragraphs" not in opening_system

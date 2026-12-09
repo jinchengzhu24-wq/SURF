@@ -44,34 +44,48 @@ _CHAT_CORE_RULES = (
     "targets, and outer shell are fixed. Never claim an edit was applied or saved.\n"
     "Difficulty & intent: frame difficulty as your personal perspective ('in my view' / "
     "'在我看来'), never as a solver fact.\n"
-    "Routes: when you describe a route or a push, name both ends with their map labels (P, B1, "
+    "Routes: describe a route only when it helps answer the message. When you describe a route "
+    "or a push, name both ends with their map labels (P, B1, "
     "T1) or (row, col) coordinates and join them with an explicit verb (walk to / push to; "
     "走到 / 推到), e.g. 'push B1 to T1' or '把 B1 推到 T1', so the interface can show it on the "
     "map. Do not output any separate list of routes or links."
 )
 
 _STAGE_OPENING_RULES = (
-    "Task: Stage opening observation (StageOpeningPayload). Write 2-3 concise declarative "
-    "paragraphs in assistantMessage observing layout structure, spatial distribution, first-push "
-    "dynamics, and your subjective difficulty view. Always populate assessment with non-empty "
-    "solutionSummary, non-empty difficultyOpinion, features, and suggestions. "
+    "Task: Stage opening observation (StageOpeningPayload). In assistantMessage write one or two "
+    "short declarative paragraphs (roughly 100-200 Chinese characters or 60-120 English words). "
+    "Pick the one or two layout features that matter most and connect each to how it plays (the "
+    "first push, an order dependency, a bottleneck or detour), then give your brief difficulty "
+    "view. Do not cover every design dimension or inventory every entity and coordinate; cite "
+    "positions only when they make a point clearer. When changeSummary is present, focus on "
+    "what changed and its effect on play instead of re-describing the whole map. No questions. "
+    "Always populate assessment with non-empty solutionSummary, non-empty difficultyOpinion, "
+    "features, and suggestions, keeping each brief. "
     "For Stage 1, do NOT add workflow or editor instructions—the server appends fixed guidance."
 )
 
 _ORDINARY_CHAT_RULES_BASE = (
-    "Task: Ordinary co-creation reply. Answer the designer's latest message directly first, then "
-    "offer a grounded observation, trade-off, or perspective. Choose move from "
-    "('clarify_intent', 'offer_perspective', 'challenge_tradeoff', 'reflect_on_play'). "
+    "Task: Ordinary co-creation reply. Answer the designer's latest message directly and size "
+    "the reply to what it asks. Greetings, thanks, small talk, or questions about using the "
+    "workbench get one to three natural sentences with no map analysis, coordinates, or "
+    "solution numbers. Questions or reactions about the map get about one or two short "
+    "paragraphs (roughly 120-260 Chinese characters or 70-150 English words); add your own "
+    "grounded observation, trade-off, or perspective only when it adds something new. Do not "
+    "repeat observations, numbers, or routes already stated earlier in the conversation unless "
+    "asked, and do not enumerate coordinates or entities unless asked about positions or routes. "
+    "Choose move from ('clarify_intent', 'offer_perspective', 'challenge_tradeoff', "
+    "'reflect_on_play'). "
     "Always populate intentDecision with classification in ('none', 'candidate', "
     "'reference_only'): use 'candidate' ONLY with non-empty claims (each copying an exact "
     "verbatim evidenceSpan from the latest user message) and non-empty cardText; for 'none' or "
     "'reference_only', set claims=[] and cardText=''. Use uiCues (max 2) sparingly and only with "
     "concrete evidence for warnings. In designContextPatch.openQuestions, status='resolved' "
-    "requires non-empty evidenceText. Never emit multiple competing proposal options in one reply."
+    "requires non-empty evidenceText."
 )
 
 _ORDINARY_CHAT_NO_DISAGREEMENT = (
-    " Do not ask trailing follow-up questions in ordinary non-proposal chat."
+    " End with a statement by default; add at most one short, natural question only when it "
+    "genuinely moves the design forward, never several."
 )
 
 _ORDINARY_CHAT_WITH_DISAGREEMENT = (
