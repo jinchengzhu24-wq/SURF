@@ -11,7 +11,7 @@ from server.application.sessions import (
     append_audit_event_tx,
     build_disagreement_audit_summary,
 )
-from server.application.sessions.design_notes import record_kept_edit_tx
+from server.application.sessions.design_notes import record_edit_response_tx
 from server.application.sessions.disagreements import (
     HUMAN_EDIT,
     close_human_edit_disagreement_tx,
@@ -178,10 +178,16 @@ class OrdinaryChatHandler:
                 ):
                     dis_acknowledged_payload = ack_payload
                     guidance["disagreement"] = ack_payload
-                    record_kept_edit_tx(
+                    engagement = (
+                        getattr(routing.payload, "human_edit_engagement", None)
+                        if routing is not None
+                        else None
+                    )
+                    record_edit_response_tx(
                         conn,
                         session_id=cur_session.session_id,
-                        disagreement=ack_payload,
+                        disagreement_id=str(active_disagreement.get("disagreementId") or ""),
+                        response_span=engagement.evidence_span if engagement is not None else "",
                         origin_version_id=cur_ver.version_id,
                         origin_stage_number=cur_ver.version_number,
                         now_iso=now_iso,

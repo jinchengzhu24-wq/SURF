@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from server.application.sessions.design_notes import confirmed_directions
+from server.application.sessions.design_notes import (
+    challenge_review_notes,
+    confirmed_directions,
+)
 from server.persistence.models import DesignNoteRecord
 
 
@@ -37,15 +40,16 @@ def test_accepted_ai_proposal_is_not_a_designer_direction() -> None:
     assert directions[0]["id"] == "n2"
 
 
-def test_kept_manual_edit_is_a_direction_only_on_its_own_lineage() -> None:
+def test_reply_about_a_manual_edit_is_not_a_direction() -> None:
+    """A reply to the AI's edit question may be a reconsideration, so it is never a stance."""
     notes = [
         _note("n1", "confirmed_intent", "Keep the lower corridor open"),
-        _note("n2", "kept_edit", "You opened the left wall", origin="v2"),
+        _note("n2", "edit_response", "You are right, let me rethink that wall"),
         _note("n3", "challenge_reason", "The pool should stay"),
     ]
 
-    on_branch = confirmed_directions(notes, lineage={"v1", "v2", "v3"})
-    off_branch = confirmed_directions(notes, lineage={"v1", "v4"})
+    directions = confirmed_directions(notes, lineage={"v1"})
+    review = challenge_review_notes(notes, lineage={"v1"}, exclude_source_ref="none")
 
-    assert [(d["id"], d["kind"]) for d in on_branch] == [("n1", "goal"), ("n2", "kept_edit")]
-    assert [d["id"] for d in off_branch] == ["n1"]
+    assert [d["id"] for d in directions] == ["n1"]
+    assert review == ["Keep the lower corridor open", "The pool should stay"]

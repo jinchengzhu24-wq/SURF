@@ -568,7 +568,7 @@ async def test_recovery_service_uses_dedicated_schema_and_retries_on_bad_span(
         ).fetchone()[0]
     assert status == "acknowledged"
     assert [(n.kind, n.text) for n in sessions_repo.list_design_notes("s1")] == [
-        ("kept_edit", "Edit")
+        ("edit_response", "changed my mind")
     ]
 
 

@@ -1755,8 +1755,8 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
             },
             {
               noteId: "n3",
-              kind: "kept_edit",
-              text: "You opened the left wall",
+              kind: "edit_response",
+              text: "I opened it to shorten the route",
               originStageNumber: 1,
               status: "active",
               carried: true,
@@ -1797,8 +1797,8 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
     expect(container.querySelector(".progress-item-note.note-confirmed_intent .note-kind")?.textContent).toBe(
       "Your confirmed idea",
     );
-    expect(container.querySelector(".progress-item-note.note-kept_edit .note-kind")?.textContent).toBe(
-      "Manual edit you kept",
+    expect(container.querySelector(".progress-item-note.note-edit_response .note-kind")?.textContent).toBe(
+      "Your reply on a manual edit",
     );
 
     // Disabled save button triggers tooltip on pointermove hit-test without losing disabled state

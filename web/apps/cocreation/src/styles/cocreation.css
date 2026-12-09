@@ -1275,7 +1275,7 @@
     background: #f6e2d8;
   }
 
-  .progress-item-note.note-kept_edit .note-kind {
+  .progress-item-note.note-edit_response .note-kind {
     border-color: #4a6f8a;
     color: #1f3a4f;
     background: #dbe8f2;

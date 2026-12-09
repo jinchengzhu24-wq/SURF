@@ -1,11 +1,12 @@
 """Session-level design notes: kinds, carry-over across Stages, and prompt-safe text.
 
-A design note records something the player decided through a deterministic action: confirming
-or revising a tentative intent card, accepting or rejecting an AI proposal, giving a reason when
-challenging a proposal, or standing by a manual edit the AI questioned. Notes belong to the
-session, not to one Stage, so restoring an earlier Stage keeps the player's intents. Notes about
-one particular map (an accepted or rejected proposal, a kept manual edit) only apply to Stages
-descended from that map; on other branches they are shown as "not carried over".
+A design note records something the player did through a deterministic action: confirming or
+revising a tentative intent card, accepting or rejecting an AI proposal, giving a reason when
+challenging a proposal, or answering the AI's question about a manual edit (recorded as a fact,
+in the player's own words, not as a stance). Notes belong to the session, not to one Stage, so
+restoring an earlier Stage keeps the player's intents. Notes about one particular map (an
+accepted or rejected proposal, a reply about a manual edit) only apply to Stages descended from
+that map; on other branches they are shown as "not carried over".
 """
 
 from __future__ import annotations
@@ -15,19 +16,29 @@ from collections.abc import Iterable, Mapping
 from typing import Literal, Protocol
 
 NoteKind = Literal[
-    "confirmed_intent", "challenge_reason", "accepted", "rejected", "kept_edit", "open_question"
+    "confirmed_intent",
+    "challenge_reason",
+    "accepted",
+    "rejected",
+    "edit_response",
+    "open_question",
 ]
 NoteStatus = Literal["active", "superseded", "answered", "ignored"]
 
 NOTE_KINDS: frozenset[str] = frozenset(
-    {"confirmed_intent", "challenge_reason", "accepted", "rejected", "kept_edit", "open_question"}
+    {
+        "confirmed_intent",
+        "challenge_reason",
+        "accepted",
+        "rejected",
+        "edit_response",
+        "open_question",
+    }
 )
 # Notes that describe one concrete map and only hold on that map's descendants.
-MAP_BOUND_KINDS: frozenset[str] = frozenset({"accepted", "rejected", "kept_edit"})
+MAP_BOUND_KINDS: frozenset[str] = frozenset({"accepted", "rejected", "edit_response"})
 # Notes that state the player's own position, which later reviews compare against.
-PLAYER_POSITION_KINDS: frozenset[str] = frozenset(
-    {"confirmed_intent", "challenge_reason", "kept_edit"}
-)
+PLAYER_POSITION_KINDS: frozenset[str] = frozenset({"confirmed_intent", "challenge_reason"})
 MAX_REVIEW_NOTES = 5
 MAX_NOTE_TEXT = 240
 MAX_CARRY_OVER_LINES = 3

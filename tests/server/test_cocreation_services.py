@@ -1756,14 +1756,15 @@ async def test_human_edit_engagement_recovery_intent_idempotency_and_partial_tra
         sid, access, base_version_id=v1, idempotency_key="hum-m2", content="Let us discuss edit 2"
     )
     assert _disagreement_row(env, sid, "dis-hum-2") == ("human_edit", "acknowledged")
-    kept = [
+    # Each reply is noted as a fact in the player's own words (the engagement evidence span),
+    # never as the card's AI-written userPosition.
+    replies = [
         (n.kind, n.text, n.source_ref, n.origin_version_id)
         for n in env["sessions_repo"].list_design_notes(sid)
-        if n.kind == "kept_edit"
     ]
-    assert kept == [
-        ("kept_edit", "Removed a wall", "dis-hum-1", v1),
-        ("kept_edit", "Edit 2", "dis-hum-2", v1),
+    assert replies == [
+        ("edit_response", "Let us discuss", "dis-hum-1", v1),
+        ("edit_response", "Let us discuss", "dis-hum-2", v1),
     ]
     assert any(ev_type == "disagreement_acknowledged" for ev_type, _ in _audit_events(sid))
 

@@ -9,7 +9,7 @@ player's action itself completes normally.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from server.domain.notes import (
@@ -206,25 +206,29 @@ def record_challenge_reason_tx(
     )
 
 
-def record_kept_edit_tx(
+def record_edit_response_tx(
     conn: sqlite3.Connection,
     *,
     session_id: str,
-    disagreement: Mapping[str, Any],
+    disagreement_id: str,
+    response_span: str,
     origin_version_id: str,
     origin_stage_number: int,
     now_iso: str,
 ) -> None:
-    """Record that the player engaged a human-edit disagreement and stood by their edit.
+    """Record, as a fact, that the player answered the AI's question about their manual edit.
 
-    The text is the card's description of the player's edit; the note is bound to that map.
+    Engaging covers explaining, defending and reconsidering alike, so the note records no
+    stance: its text is the player's own words (the verbatim evidence span the engagement was
+    judged on), never the card's AI-written summary. It is bound to that map and is not a
+    player position for conflict checks or challenge reviews.
     """
     _upsert_or_skip_tx(
         conn,
         session_id=session_id,
-        kind="kept_edit",
-        source_ref=str(disagreement.get("disagreementId") or ""),
-        raw_text=disagreement.get("userPosition"),
+        kind="edit_response",
+        source_ref=disagreement_id,
+        raw_text=response_span,
         origin_version_id=origin_version_id,
         origin_stage_number=origin_stage_number,
         now_iso=now_iso,
@@ -250,7 +254,7 @@ def append_carry_over(body: str, carry_over: str) -> str:
     return f"{body.rstrip()}\n\n{carry_over}" if body.strip() else carry_over
 
 
-_DIRECTION_KINDS = frozenset({"confirmed_intent", "kept_edit"})
+_DIRECTION_KINDS = frozenset({"confirmed_intent"})
 
 
 def confirmed_directions(
@@ -258,13 +262,13 @@ def confirmed_directions(
 ) -> list[dict[str, Any]]:
     """Player positions that a manual edit is reviewed against.
 
-    Confirmed intents and manual edits the player stood by in a discussion; accepted AI
-    proposals are not player directions, since their text is the applied AI diff.
+    Only confirmed intents: accepted AI proposals are the applied AI diff, and a reply to an
+    edit question records what the player said, not a direction.
     """
     return [
         {
             "id": note.note_id,
-            "kind": "goal" if note.kind == "confirmed_intent" else "kept_edit",
+            "kind": "goal",
             "authority": "confirmed",
             "fact": note.text,
         }
@@ -277,8 +281,8 @@ def challenge_review_notes(
 ) -> list[str]:
     """Texts of the player's earlier positions for a challenge-reason review (newest last).
 
-    Confirmed intents, earlier challenge reasons, and kept manual edits on this lineage; the
-    challenge under review is excluded so the reason is not compared with itself.
+    Confirmed intents and earlier challenge reasons on this lineage; the challenge under
+    review is excluded so the reason is not compared with itself.
     """
     return [
         note.text

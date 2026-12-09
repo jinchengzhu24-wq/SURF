@@ -84,7 +84,7 @@
   "noteKindChallengeReason": "Your challenge reason",
   "noteKindAccepted": "Accepted proposal",
   "noteKindRejected": "Declined proposal",
-  "noteKindKeptEdit": "Manual edit you kept",
+  "noteKindEditResponse": "Your reply on a manual edit",
   "noteKindOpenQuestion": "Open question",
   "noteKindOther": "Note",
   "noteNotCarried": "Not carried over: this Stage was not built from that map",

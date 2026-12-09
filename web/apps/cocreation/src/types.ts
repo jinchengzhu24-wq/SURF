@@ -381,7 +381,7 @@ export type DesignNoteKind =
   | "challenge_reason"
   | "accepted"
   | "rejected"
-  | "kept_edit"
+  | "edit_response"
   | "open_question";
 
 export interface DesignNote {

@@ -15,7 +15,7 @@ from server.application.sessions import (
     assess_version_impl,
     build_disagreement_audit_summary,
 )
-from server.application.sessions.design_notes import record_kept_edit_tx
+from server.application.sessions.design_notes import record_edit_response_tx
 from server.application.sessions.disagreements import (
     HUMAN_EDIT,
     active_disagreement_payload,
@@ -392,10 +392,11 @@ class RecoveryService:
                 disagreement=ack_payload,
                 now_iso=now_iso,
             )
-            record_kept_edit_tx(
+            record_edit_response_tx(
                 conn,
                 session_id=session_id,
-                disagreement=ack_payload,
+                disagreement_id=cur_open.challenge_id,
+                response_span=res.parsed.evidence_span,
                 origin_version_id=cur_ver.version_id,
                 origin_stage_number=cur_ver.version_number,
                 now_iso=now_iso,

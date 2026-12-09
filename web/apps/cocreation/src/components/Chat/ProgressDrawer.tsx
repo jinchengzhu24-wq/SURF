@@ -100,7 +100,7 @@ const NOTE_KIND_KEYS: Record<string, TranslationKey> = {
   challenge_reason: "noteKindChallengeReason",
   accepted: "noteKindAccepted",
   rejected: "noteKindRejected",
-  kept_edit: "noteKindKeptEdit",
+  edit_response: "noteKindEditResponse",
   open_question: "noteKindOpenQuestion",
 };
 
