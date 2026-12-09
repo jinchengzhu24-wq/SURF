@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import { petVisible, togglePetVisible } from "../../store/petStore";
 import { headerStatus, language } from "../../store/sessionStore";
 import { DeadlineBadge } from "./DeadlineBadge";
+import { tooltipHandlers } from "../Common/Tooltip";
 
 export function Topbar(): JSX.Element {
   const lang = language.value;
@@ -29,8 +30,13 @@ export function Topbar(): JSX.Element {
           data-testid="pet-toggle-btn"
           aria-pressed={showPet}
           aria-label={petToggleTitle}
-          title={petToggleTitle}
           onClick={togglePetVisible}
+          {...tooltipHandlers({
+            kind: "action",
+            helpKey: "petToggle",
+            titleKey: "petToggleLabel",
+            status: petToggleTitle,
+          })}
         >
           <span
             class="pet-toggle-icon"
@@ -40,7 +46,15 @@ export function Topbar(): JSX.Element {
           <span>{t(lang, "petToggleLabel")}</span>
         </button>
         <DeadlineBadge />
-        <div class={`prototype-status ${status.state}`}>
+        <div
+          class={`prototype-status ${status.state}`}
+          tabIndex={0}
+          {...tooltipHandlers({
+            kind: "action",
+            helpKey: "serviceStatus",
+            titleKey: status.labelKey,
+          })}
+        >
           <span class="status-dot" aria-hidden="true" />
           <span>{t(lang, status.labelKey)}</span>
         </div>

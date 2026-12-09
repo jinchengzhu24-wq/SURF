@@ -15,7 +15,7 @@ import {
 } from "../../store/sessionStore";
 import { selectVersion } from "../../store/workflows";
 import type { PlayAttempt, StageVersion } from "../../types";
-import { miniMapTooltipHandlers, showTooltip, tooltipHandlers } from "../Common/Tooltip";
+import { hideTooltip, miniMapTooltipHandlers, showTooltip, tooltipHandlers } from "../Common/Tooltip";
 
 export function formatAttemptText(lang: "en" | "zh-CN", attempt: PlayAttempt): string {
   const statusKey: TranslationKey =
@@ -81,8 +81,19 @@ export function StageSidebar(): JSX.Element {
         <div>
           <p class="eyebrow">{t(lang, "versionHistory")}</p>
           <h2 id="stageTitle">{t(lang, "stages")}</h2>
-          <details class="contextual-help version-help">
-            <summary>{t(lang, "versionHelp")}</summary>
+          <details class="contextual-help version-help" onToggle={() => hideTooltip()}>
+            <summary
+              {...tooltipHandlers(
+                {
+                  kind: "action",
+                  helpKey: "versionHelp",
+                  titleKey: "versionHelp",
+                },
+                { skipWhenParentDetailsOpen: true },
+              )}
+            >
+              {t(lang, "versionHelp")}
+            </summary>
             <p>{t(lang, "versionHint")}</p>
           </details>
         </div>

@@ -55,7 +55,7 @@ import {
 } from "../../store/workflows";
 import type { StructuredErrorLike } from "../../types";
 import { TechnicalDetails } from "../Common/TechnicalDetails";
-import { tooltipHandlers } from "../Common/Tooltip";
+import { hideTooltip, tooltipHandlers } from "../Common/Tooltip";
 import { ProposalDirectionMenu, type ProposalDirectionOption } from "./ProposalDirectionMenu";
 
 interface EffectiveFailure {
@@ -394,8 +394,19 @@ export function Composer(): JSX.Element {
               <span id="proposalModeCaption" class="proposal-mode-caption">
                 {proposalCaption}
               </span>
-              <details class="contextual-help proposal-help">
-                <summary>{t(lang, "proposalHelp")}</summary>
+              <details class="contextual-help proposal-help" onToggle={() => hideTooltip()}>
+                <summary
+                  {...tooltipHandlers(
+                    {
+                      kind: "action",
+                      helpKey: "proposalHelp",
+                      titleKey: "proposalHelp",
+                    },
+                    { skipWhenParentDetailsOpen: true },
+                  )}
+                >
+                  {t(lang, "proposalHelp")}
+                </summary>
                 <p id="proposalModeHelp">{t(lang, "requestProposalHint")}</p>
               </details>
             </div>

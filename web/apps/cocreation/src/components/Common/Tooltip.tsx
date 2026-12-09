@@ -39,7 +39,19 @@ export type ActionHelpKey =
   | "restoreQuestion"
   | "challengeChoice"
   | "cancelProposal"
-  | "assessmentRetry";
+  | "assessmentRetry"
+  | "petToggle"
+  | "deadlineBadge"
+  | "serviceStatus"
+  | "methodBadge"
+  | "progressDrawer"
+  | "unresolvedQuestions"
+  | "designInclinations"
+  | "answeredQuestions"
+  | "playEvidence"
+  | "versionHelp"
+  | "proposalHelp"
+  | "editorHelp";
 
 export type TooltipDescriptor =
   | {
@@ -75,8 +87,34 @@ interface ActiveTooltip {
 
 const activeTooltip = signal<ActiveTooltip | null>(null);
 
+const HOVER_DELAY_MS = 180;
+const MAX_REGISTRY_SIZE = 300;
+const tooltipRegistry = new Map<string, TooltipDescriptor>();
+
 let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingAnchor: HTMLElement | null = null;
+
+function buildTooltipRegistryKey(descriptor: TooltipDescriptor): string {
+  if (descriptor.kind === "action") {
+    return `a:${descriptor.helpKey}:${descriptor.titleKey}:${descriptor.status || ""}`;
+  }
+  if (descriptor.kind === "stage") {
+    return `s:${descriptor.stageNumber}:${descriptor.status || ""}`;
+  }
+  if (descriptor.kind === "route") {
+    return `r:${descriptor.linkKind || "walk"}`;
+  }
+  return `t:${descriptor.tile}:${descriptor.mode}:${descriptor.row ?? ""}:${descriptor.column ?? ""}:${descriptor.disabled ? 1 : 0}:${descriptor.status || ""}`;
+}
+
+function registerTooltipDescriptor(descriptor: TooltipDescriptor): string {
+  const key = buildTooltipRegistryKey(descriptor);
+  if (!tooltipRegistry.has(key) && tooltipRegistry.size >= MAX_REGISTRY_SIZE) {
+    tooltipRegistry.clear();
+  }
+  tooltipRegistry.set(key, descriptor);
+  return key;
+}
 
 export function hideTooltip(): void {
   if (hoverTimer !== null) {
@@ -101,7 +139,7 @@ function queueTooltip(anchor: HTMLElement, descriptor: TooltipDescriptor, immedi
       if (anchor.isConnected) {
         activeTooltip.value = { descriptor, anchor };
       }
-    }, 360);
+    }, HOVER_DELAY_MS);
   }
 }
 
@@ -155,12 +193,23 @@ export function miniMapTooltipHandlers(mode: "preview" | "stagePreview") {
  * Returns event handlers that explicitly bind a typed tooltip descriptor to a control.
  * Never performs reverse text lookup against rendered labels.
  */
-export function tooltipHandlers(descriptor: TooltipDescriptor) {
+export function tooltipHandlers(
+  descriptor: TooltipDescriptor,
+  options?: { skipWhenParentDetailsOpen?: boolean },
+) {
+  const skipForOpenDetails = (el: HTMLElement): boolean =>
+    Boolean(
+      options?.skipWhenParentDetailsOpen &&
+        el.parentElement instanceof HTMLDetailsElement &&
+        el.parentElement.open,
+    );
+
   return {
+    "data-tooltip-key": registerTooltipDescriptor(descriptor),
     onPointerEnter: (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
       const el = event.currentTarget;
-      if (el instanceof HTMLElement) {
+      if (el instanceof HTMLElement && !skipForOpenDetails(el)) {
         queueTooltip(el, descriptor, false);
       }
     },
@@ -169,7 +218,7 @@ export function tooltipHandlers(descriptor: TooltipDescriptor) {
     },
     onFocus: (event: FocusEvent) => {
       const el = event.currentTarget;
-      if (el instanceof HTMLElement) {
+      if (el instanceof HTMLElement && !skipForOpenDetails(el)) {
         queueTooltip(el, descriptor, true);
       }
     },
@@ -264,15 +313,72 @@ export function TooltipOverlay(): JSX.Element | null {
       if (event.key === "Escape") hideTooltip();
     };
     const onDismiss = () => hideTooltip();
+    const isPointInside = (rect: DOMRect, x: number, y: number): boolean =>
+      rect.width > 0 &&
+      rect.height > 0 &&
+      x >= rect.left &&
+      x <= rect.right &&
+      y >= rect.top &&
+      y <= rect.bottom;
+
+    // Native `disabled` buttons suppress pointerenter/pointerleave in browsers;
+    // hit-test `[disabled][data-tooltip-key]` on pointermove so players still see why a button is locked.
+    const onDocumentPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const x = event.clientX;
+      const y = event.clientY;
+      const currentDisabledAnchor =
+        activeTooltip.value?.anchor.hasAttribute("disabled")
+          ? activeTooltip.value.anchor
+          : pendingAnchor?.hasAttribute("disabled")
+            ? pendingAnchor
+            : null;
+      if (currentDisabledAnchor?.isConnected) {
+        if (isPointInside(currentDisabledAnchor.getBoundingClientRect(), x, y)) {
+          return;
+        }
+      }
+
+      const target = event.target;
+      const candidateDisabled =
+        target instanceof Element
+          ? target.closest<HTMLElement>("[disabled][data-tooltip-key]")
+          : null;
+      if (candidateDisabled) {
+        const desc = tooltipRegistry.get(candidateDisabled.dataset.tooltipKey || "");
+        if (desc && isPointInside(candidateDisabled.getBoundingClientRect(), x, y)) {
+          queueTooltip(candidateDisabled, desc, false);
+          return;
+        }
+      }
+
+      const disabledElements = document.querySelectorAll<HTMLElement>("[disabled][data-tooltip-key]");
+      for (const el of disabledElements) {
+        if (isPointInside(el.getBoundingClientRect(), x, y)) {
+          const desc = tooltipRegistry.get(el.dataset.tooltipKey || "");
+          if (desc) {
+            queueTooltip(el, desc, false);
+            return;
+          }
+        }
+      }
+
+      if (currentDisabledAnchor) {
+        hideTooltip();
+      }
+    };
+
     window.addEventListener("keydown", onEscape);
     window.addEventListener("scroll", onDismiss, true);
     window.addEventListener("resize", onDismiss);
     window.addEventListener("pointerdown", onDismiss);
+    document.addEventListener("pointermove", onDocumentPointerMove, true);
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("scroll", onDismiss, true);
       window.removeEventListener("resize", onDismiss);
       window.removeEventListener("pointerdown", onDismiss);
+      document.removeEventListener("pointermove", onDocumentPointerMove, true);
     };
   }, []);
 

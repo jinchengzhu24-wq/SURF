@@ -14,7 +14,7 @@ import {
 } from "../../store/sessionStore";
 import { submitQuestionFeedback } from "../../store/workflows";
 import type { DesignInclination, QuestionRecord } from "../../types";
-import { tooltipHandlers } from "../Common/Tooltip";
+import { hideTooltip, tooltipHandlers } from "../Common/Tooltip";
 
 function QuestionList({
   items,
@@ -182,14 +182,42 @@ export function ProgressDrawer(): JSX.Element | null {
         }
       }}
     >
-      <summary aria-controls="progressPanelBody" aria-expanded={open ? "true" : "false"}>
-        <span>{t(lang, "progressTitle")}</span>
+      <summary
+        aria-controls="progressPanelBody"
+        aria-expanded={open ? "true" : "false"}
+        {...tooltipHandlers({
+          kind: "action",
+          helpKey: "progressDrawer",
+          titleKey: "progressTitle",
+        })}
+      >
+        <span class="progress-summary-title">{t(lang, "progressTitle")}</span>
+        <span class="progress-summary-badges">
+          <span class={`progress-summary-badge is-questions${unresolved.length > 0 ? " has-items" : ""}`}>
+            {t(lang, "progressBadgeQuestions", { count: unresolved.length })}
+          </span>
+          <span class={`progress-summary-badge is-ideas${inclinations.length > 0 ? " has-items" : ""}`}>
+            {t(lang, "progressBadgeIdeas", { count: inclinations.length })}
+          </span>
+          <span class="progress-help-chip" aria-hidden="true">
+            ?
+          </span>
+        </span>
       </summary>
       <div class="progress-panel-body" id="progressPanelBody">
-        <p class="progress-introduction">{t(lang, "progressHelpBody")}</p>
-
         <section class="progress-section progress-section-questions" aria-labelledby="progressQuestionsTitle">
-          <h3 id="progressQuestionsTitle">{t(lang, "unresolvedQuestions")}</h3>
+          <h3
+            id="progressQuestionsTitle"
+            tabIndex={0}
+            {...tooltipHandlers({
+              kind: "action",
+              helpKey: "unresolvedQuestions",
+              titleKey: "unresolvedQuestions",
+            })}
+          >
+            <span>{t(lang, "unresolvedQuestions")}</span>
+            <span class="progress-section-count">{unresolved.length}</span>
+          </h3>
           <QuestionList items={unresolved} processed={false} />
           {processed.length > 0 ? (
             <details
@@ -197,13 +225,20 @@ export function ProgressDrawer(): JSX.Element | null {
               open={processedOpen}
               onToggle={(event) => {
                 setProcessedOpen((event.currentTarget as HTMLDetailsElement).open);
+                hideTooltip();
               }}
             >
               <summary
                 aria-controls="answeredQuestionsList"
                 aria-expanded={processedOpen ? "true" : "false"}
+                {...tooltipHandlers({
+                  kind: "action",
+                  helpKey: "answeredQuestions",
+                  titleKey: "answeredQuestions",
+                })}
               >
-                {t(lang, "answeredQuestions")}
+                <span>{t(lang, "answeredQuestions")}</span>
+                <span class="progress-section-count">{processed.length}</span>
               </summary>
               <div id="answeredQuestionsList">
                 <QuestionList items={processed} processed={true} />
@@ -216,7 +251,18 @@ export function ProgressDrawer(): JSX.Element | null {
           class="progress-section progress-section-inclinations"
           aria-labelledby="designInclinationsTitle"
         >
-          <h3 id="designInclinationsTitle">{t(lang, "designInclinations")}</h3>
+          <h3
+            id="designInclinationsTitle"
+            tabIndex={0}
+            {...tooltipHandlers({
+              kind: "action",
+              helpKey: "designInclinations",
+              titleKey: "designInclinations",
+            })}
+          >
+            <span>{t(lang, "designInclinations")}</span>
+            <span class="progress-section-count">{inclinations.length}</span>
+          </h3>
           <InclinationsList items={inclinations} />
         </section>
       </div>

@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 import { t } from "../../i18n";
 import { language } from "../../store/sessionStore";
 import type { PlayAttempt } from "../../types";
+import { tooltipHandlers } from "../Common/Tooltip";
 import { formatAttemptText } from "./StageSidebar";
 
 export interface PlayAttemptsProps {
@@ -13,7 +14,14 @@ export function PlayAttempts({ attempts }: PlayAttemptsProps): JSX.Element {
 
   return (
     <details class="play-evidence" aria-labelledby="playEvidenceTitle">
-      <summary class="section-heading">
+      <summary
+        class="section-heading"
+        {...tooltipHandlers({
+          kind: "action",
+          helpKey: "playEvidence",
+          titleKey: "playEvidence",
+        })}
+      >
         <svg class="map-section-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2" />
         </svg>

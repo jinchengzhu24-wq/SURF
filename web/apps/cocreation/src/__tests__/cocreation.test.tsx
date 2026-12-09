@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCocreationApi, resolveApiPrefix } from "../api/cocreationApi";
 import { createUnityBridge } from "../bridge/unityBridge";
 import { AssistantBubble } from "../components/Chat/AssistantBubble";
+import { ChatPanel } from "../components/Chat/ChatPanel";
 import { Composer } from "../components/Chat/Composer";
 import { ProgressDrawer } from "../components/Chat/ProgressDrawer";
 import { ProposalCard } from "../components/Chat/ProposalCard";
@@ -12,6 +13,7 @@ import { DraftPreview } from "../components/Landing/DraftPreview";
 import { MapPanel } from "../components/Workspace/MapPanel";
 import { StageSidebar } from "../components/Workspace/StageSidebar";
 import { TilePalette } from "../components/Workspace/TilePalette";
+import { Topbar } from "../components/Workspace/Topbar";
 import { REQUEST_COPY, en, formatTechnicalError, localizeError, t, zhCN } from "../i18n";
 import { createSafeStorage } from "../storage/safeStorage";
 import {
@@ -1714,5 +1716,105 @@ describe("chat auto-retry after retryable failures", () => {
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(chatStatus.value).toBe("error");
     expect(screen.queryByText(t("en", "chatAutoRetryExhausted"))).toBeNull();
+  });
+});
+
+describe("Co-creation hover tooltips and ProgressDrawer", () => {
+  it("supports hover tooltips on native disabled buttons and newly covered workspace sections", async () => {
+    vi.useFakeTimers();
+    const s = makeSession({
+      progressContexts: [
+        {
+          versionId: "v1",
+          questionRecords: [
+            {
+              questionId: "q1",
+              question: "Should the route stay narrow?",
+              status: "unanswered",
+              askedAtStageNumber: 1,
+            },
+          ],
+          designInclinations: [
+            {
+              inclinationId: "inc1",
+              statement: "Keep challenge moderately tight",
+              confirmedAtStageNumber: 1,
+              evidenceTrail: [{ stageNumber: 1, text: "Player confirmed tighter corridor" }],
+            },
+          ],
+        },
+      ],
+    });
+    sessionId.value = s.sessionId;
+    selectedVersionId.value = "v1";
+    applySession(s);
+
+    const { container } = render(
+      <div>
+        <Topbar />
+        <StageSidebar />
+        <ChatPanel />
+        <MapPanel />
+        <TooltipOverlay />
+      </div>,
+    );
+
+    // ProgressDrawer shows count badges and omits the old static introduction paragraph
+    expect(container.querySelector(".progress-introduction")).toBeNull();
+    expect(container.querySelector(".progress-summary-badge.is-questions")?.textContent).toContain("1");
+    expect(container.querySelector(".progress-summary-badge.is-ideas")?.textContent).toContain("1");
+
+    // Disabled save button triggers tooltip on pointermove hit-test without losing disabled state
+    const saveBtn = container.querySelector<HTMLButtonElement>(".map-actions .primary-button")!;
+    expect(saveBtn.disabled).toBe(true);
+    vi.spyOn(saveBtn, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 200,
+      right: 240,
+      bottom: 240,
+      width: 140,
+      height: 40,
+      x: 100,
+      y: 200,
+      toJSON: () => ({}),
+    });
+
+    const moveInside = new Event("pointermove", { bubbles: true }) as PointerEvent;
+    Object.defineProperty(moveInside, "pointerType", { value: "mouse" });
+    Object.defineProperty(moveInside, "clientX", { value: 150 });
+    Object.defineProperty(moveInside, "clientY", { value: 220 });
+    fireEvent(container.querySelector(".map-actions")!, moveInside);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(document.querySelector("#uiTooltip")?.textContent).toContain(t("en", "hint.noChanges"));
+
+    const moveOutside = new Event("pointermove", { bubbles: true }) as PointerEvent;
+    Object.defineProperty(moveOutside, "pointerType", { value: "mouse" });
+    Object.defineProperty(moveOutside, "clientX", { value: 10 });
+    Object.defineProperty(moveOutside, "clientY", { value: 10 });
+    fireEvent(document, moveOutside);
+    expect(document.querySelector("#uiTooltip")).toBeNull();
+
+    // Newly covered workspace targets show bilingual tooltips on pointerenter
+    const hoverTargets: Array<[Element | null, string]> = [
+      [container.querySelector(".pet-toggle-btn"), t("en", "help.petToggle")],
+      [container.querySelector(".prototype-status"), t("en", "help.serviceStatus")],
+      [container.querySelector(".method-pill"), t("en", "help.methodBadge")],
+      [container.querySelector(".progress-panel > summary"), t("en", "help.progressDrawer")],
+      [container.querySelector(".version-help > summary"), t("en", "help.versionHelp")],
+    ];
+
+    for (const [el, expectedText] of hoverTargets) {
+      expect(el).toBeTruthy();
+      const enterEv = new Event("pointerenter", { bubbles: false }) as PointerEvent;
+      Object.defineProperty(enterEv, "pointerType", { value: "mouse" });
+      fireEvent(el!, enterEv);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(document.querySelector("#uiTooltip")?.textContent).toContain(expectedText);
+      const leaveEv = new Event("pointerleave", { bubbles: false }) as PointerEvent;
+      fireEvent(el!, leaveEv);
+      expect(document.querySelector("#uiTooltip")).toBeNull();
+    }
+
+    vi.useRealTimers();
   });
 });

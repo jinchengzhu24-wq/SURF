@@ -383,8 +383,19 @@ export function MapPanel(): JSX.Element | null {
               </svg>
               <span>{t(lang, "editorTitle")}</span>
             </h3>
-            <details class="contextual-help editor-help">
-              <summary>{t(lang, "editorHelpTitle")}</summary>
+            <details class="contextual-help editor-help" onToggle={() => hideTooltip()}>
+              <summary
+                {...tooltipHandlers(
+                  {
+                    kind: "action",
+                    helpKey: "editorHelp",
+                    titleKey: "editorHelpTitle",
+                  },
+                  { skipWhenParentDetailsOpen: true },
+                )}
+              >
+                {t(lang, "editorHelpTitle")}
+              </summary>
               <p>{t(lang, "editorHelpBody")}</p>
             </details>
           </div>

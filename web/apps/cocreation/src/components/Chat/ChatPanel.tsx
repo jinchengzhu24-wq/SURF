@@ -26,7 +26,17 @@ export function ChatPanel(): JSX.Element | null {
           <p class="eyebrow">{t(lang, "conversation")}</p>
           <h2 id="chatTitle">{t(lang, "discuss")}</h2>
         </div>
-        <span class="method-pill">{t(lang, methodKey)}</span>
+        <span
+          class="method-pill"
+          tabIndex={0}
+          {...tooltipHandlers({
+            kind: "action",
+            helpKey: "methodBadge",
+            titleKey: methodKey,
+          })}
+        >
+          {t(lang, methodKey)}
+        </span>
       </header>
 
       {isHistoricalStage.value ? (
