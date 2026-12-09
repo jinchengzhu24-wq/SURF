@@ -84,6 +84,25 @@ class LLMError(Exception):
         self.attempt_failures: tuple[AttemptFailure, ...] = ()
 
 
+_FIELD_TOKEN = re.compile(r"[^A-Za-z0-9_]")
+_MAX_FIELD_ERRORS = 5
+
+
+def schema_error_fields(exc: ValidationError) -> str:
+    """`branches.0.promise:literal_error;…` from a pydantic error: locations and error
+    types only, never the offending values, so a log line cannot carry model or player text.
+    Each location part is reduced to identifier characters and capped, because an
+    `extra_forbidden` location is a key the model chose."""
+    parts: list[str] = []
+    for error in exc.errors()[:_MAX_FIELD_ERRORS]:
+        loc = ".".join(_FIELD_TOKEN.sub("", str(part))[:40] or "?" for part in error.get("loc", ()))
+        parts.append(f"{loc or '<root>'}:{_FIELD_TOKEN.sub('', str(error.get('type', '')))[:40]}")
+    extra = len(exc.errors()) - _MAX_FIELD_ERRORS
+    if extra > 0:
+        parts.append(f"+{extra}")
+    return ";".join(parts)
+
+
 class LLMValidationError(LLMError):
     """Raised when model output is empty, truncated, malformed JSON, or invalid.
 
@@ -109,6 +128,8 @@ class LLMValidationError(LLMError):
             attempts_used=attempts_used,
         )
         self.repair_hint = str(repair_hint or "")
+        # Locations and error types only (never input values), for the retry log line.
+        self.field_errors = ""
 
 
 class UpstreamLLMError(LLMError):
@@ -1051,12 +1072,14 @@ async def call_structured[T: BaseModel](
             try:
                 parsed_model = response_model.model_validate(decoded)
             except ValidationError as exc:
-                raise LLMValidationError(
+                schema_err = LLMValidationError(
                     "MODEL_SCHEMA_INVALID",
                     redact_secrets(f"Model output failed schema validation: {exc}", secret_tuple),
                     request_id=resolved_request_id,
                     attempts_used=attempt,
-                ) from exc
+                )
+                schema_err.field_errors = schema_error_fields(exc)
+                raise schema_err from exc
 
             if validator is not None:
                 try:
@@ -1082,7 +1105,13 @@ async def call_structured[T: BaseModel](
                     parsed_model = maybe_refined
         except LLMValidationError as err:
             last_error = err
-            _record_failure(err, attempt, will_retry=attempt < attempts_limit)
+            fields = getattr(err, "field_errors", "")
+            _record_failure(
+                err,
+                attempt,
+                will_retry=attempt < attempts_limit,
+                detail=f" fields={fields}" if fields else "",
+            )
             if attempt >= attempts_limit:
                 raise
             current_messages = _build_repair_messages(

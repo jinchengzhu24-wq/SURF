@@ -723,3 +723,48 @@ async def test_call_structured_records_each_failed_attempt(
         (1, "UPSTREAM_TIMEOUT"),
         (2, "MODEL_SCHEMA_INVALID"),
     ]
+
+
+async def test_schema_failure_log_names_fields_but_never_values(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A MODEL_SCHEMA_INVALID retry line says which field failed and how, without the
+    model's values (which can echo player text) or a model-chosen key's punctuation."""
+    req_body = {"move_hint": "SECRET PLAYER TEXT", "score": "SECRET-SCORE"}
+    transport = FakeTransport(
+        [
+            TransportResponse(content=json.dumps(req_body)),
+            TransportResponse(content=json.dumps({"move_hint": "ok", "score": 1})),
+        ]
+    )
+    with caplog.at_level("WARNING", logger="server.core.llm_client"):
+        await call_structured(
+            transport,
+            task="hint_gen",
+            model="m",
+            messages=[{"role": "user", "content": "hi"}],
+            response_model=SampleSchema,
+            max_attempts=2,
+            clock=FakeClock(),
+            request_id="req-2",
+        )
+    line = next(r.getMessage() for r in caplog.records if "req-2" in r.getMessage())
+    assert "code=MODEL_SCHEMA_INVALID" in line
+    assert "fields=score:int_parsing" in line
+    assert "SECRET" not in line
+
+
+def test_schema_error_fields_strips_model_chosen_keys_and_caps_entries() -> None:
+    from pydantic import ConfigDict, ValidationError
+    from server.core.llm_client import schema_error_fields
+
+    class Strict(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        items: list[int]
+
+    with pytest.raises(ValidationError) as excinfo:
+        Strict.model_validate({"items": ["a", "b", "c", "d", "e", "f"], "évil key! 秘密": 1})
+    fields = schema_error_fields(excinfo.value)
+    assert fields.startswith("items.0:int_parsing;items.1:int_parsing")
+    assert fields.endswith(";+2")  # 7 errors, 5 shown
+    assert "秘密" not in fields and "!" not in fields
