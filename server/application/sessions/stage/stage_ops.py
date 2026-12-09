@@ -22,6 +22,7 @@ from server.llm.pipelines.understanding import UnderstandingPipeline
 from server.persistence.database import SQLiteDatabase, dump_json, load_json
 from server.persistence.models import DesignSessionRecord
 from server.persistence.repositories._mappers import row_to_session, row_to_version
+from server.persistence.repositories.design_notes_ops import list_design_notes_tx
 from server.persistence.repositories.operational_repo import OperationalRepository
 from server.persistence.repositories.sessions_repo import SessionsRepository
 
@@ -34,6 +35,7 @@ from ..config import (
     next_version_number_tx,
     solve_stage_async,
 )
+from ..design_notes import append_carry_over, carry_over_text, confirmed_directions
 from ..lifecycle.tokens import is_deadline_expired, request_digest, utc_plus_seconds_iso
 from ._manual_review import (
     build_disagreement_payload,
@@ -455,6 +457,9 @@ async def assess_version_impl(
                 conflict_decision, review_res, solver_delta = await run_manual_edit_review(
                     understanding_pipeline,
                     version=version,
+                    directions=confirmed_directions(
+                        sessions_repo.list_design_notes(session_id)
+                    ),
                     parent=parent,
                     change_summary=change_summary,
                     language=session.language,
@@ -512,7 +517,13 @@ async def assess_version_impl(
                 if cur_session.current_version_id != version_id:
                     raise ConflictError("VERSION_CONFLICT", "error.version_conflict")
                 seq = _next_turn_seq_tx(conn, session_id)
+                carry_over = carry_over_text(
+                    list_design_notes_tx(conn, session_id),
+                    stage_number=ver.version_number,
+                    language=cur_session.language,
+                )
                 if review_res is not None and conflict_decision is not None:
+                    opening_text = append_carry_over(review_res.opening_message, carry_over)
                     assert understanding_pipeline is not None and review_turn_id is not None
                     commit_manual_edit_review_tx(
                         conn,
@@ -521,6 +532,7 @@ async def assess_version_impl(
                         ver=ver,
                         model_name=understanding_pipeline.model,
                         opening_turn_id=opening_turn_id,
+                        opening_text=opening_text,
                         review_turn_id=review_turn_id,
                         seq=seq,
                         idempotency_key=idempotency_key,
@@ -554,11 +566,12 @@ async def assess_version_impl(
                         version_id=version_id,
                         stage_number=ver.version_number,
                         opening_turn_id=opening_turn_id,
-                        opening_text=review_res.opening_message,
+                        opening_text=opening_text,
                         now_iso=now_iso,
                     )
                 else:
                     assert opening_res is not None
+                    opening_text = append_carry_over(opening_res.assistant_message, carry_over)
                     assessment_payload = opening_res.assessment or {
                         "solutionSummary": "",
                         "difficultyOpinion": "",
@@ -577,7 +590,7 @@ async def assess_version_impl(
                             session_id,
                             seq,
                             idempotency_key,
-                            opening_res.assistant_message,
+                            opening_text,
                             cur_session.language,
                             dump_json(opening_res.guidance),
                             opening_res.model,
@@ -617,7 +630,7 @@ async def assess_version_impl(
                         version_id=version_id,
                         stage_number=ver.version_number,
                         opening_turn_id=opening_turn_id,
-                        opening_text=opening_res.assistant_message,
+                        opening_text=opening_text,
                         cards=build_turn_cards(opening_res.guidance),
                         now_iso=now_iso,
                     )

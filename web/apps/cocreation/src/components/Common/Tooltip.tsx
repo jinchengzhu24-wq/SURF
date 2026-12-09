@@ -46,7 +46,7 @@ export type ActionHelpKey =
   | "methodBadge"
   | "progressDrawer"
   | "unresolvedQuestions"
-  | "designInclinations"
+  | "designNotes"
   | "answeredQuestions"
   | "playEvidence"
   | "versionHelp"

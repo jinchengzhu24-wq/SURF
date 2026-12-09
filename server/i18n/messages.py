@@ -736,6 +736,22 @@ MESSAGES: dict[str, dict[str, str]] = {
             "当前保存地图中这里是{actual_tile}，我会以这个格子状态继续分析。"
         ),
     },
+    "notes.change.added": {
+        "en": "added {tile} ×{count}",
+        "zh-CN": "新增 {count} 格{tile}",
+    },
+    "notes.change.removed": {
+        "en": "removed {tile} ×{count}",
+        "zh-CN": "移除 {count} 格{tile}",
+    },
+    "notes.change.replaced": {
+        "en": "turned {before} into {after} ×{count}",
+        "zh-CN": "{count} 格{before}改为{after}",
+    },
+    "notes.carry_over": {
+        "en": "Carried over from Stage {stage}: {text}",
+        "zh-CN": "延续自 Stage {stage}：{text}",
+    },
     "fallback.stage1_orientation": {
         "en": (
             "Share a reaction or try playing; you can also make local edits in the right panel. "
@@ -1030,6 +1046,41 @@ def format_verified_diff_summary(
         count=len(changes),
         details=details,
     )
+
+
+def format_note_change_summary(
+    changes: Sequence[Mapping[str, Any]],
+    language: str | None = "en",
+) -> str:
+    """Coordinate-free tally of tile changes for a design note.
+
+    Example: "added wall ×2, removed water ×1" / "新增 2 格墙、移除 1 格水面".
+
+    Floor is the neutral tile: floor→X reads as adding X and X→floor as removing X. Groups keep
+    the order in which each transition first appears; an empty diff yields an empty string.
+    """
+    locale = normalize_language(language)
+    floor = "."
+    counts: dict[tuple[str, str], int] = {}
+    for change in changes:
+        pair = (str(change["before"]), str(change["after"]))
+        counts[pair] = counts.get(pair, 0) + 1
+    parts: list[str] = []
+    for (before, after), count in counts.items():
+        if before == floor:
+            key, params = "notes.change.added", {"tile": get_tile_label(after, locale)}
+        elif after == floor:
+            key, params = "notes.change.removed", {"tile": get_tile_label(before, locale)}
+        else:
+            key, params = (
+                "notes.change.replaced",
+                {
+                    "before": get_tile_label(before, locale),
+                    "after": get_tile_label(after, locale),
+                },
+            )
+        parts.append(get_message(key, locale, count=count, **params))
+    return ("、" if locale == "zh-CN" else ", ").join(parts)
 
 
 def format_map_claim_correction(

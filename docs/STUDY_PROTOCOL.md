@@ -41,19 +41,19 @@ Unity 侧入口见[共创控制器](../Assets/Scripts/Online/CoCreationEntryCont
 ## Stage、试玩与最终交接
 
 - 一个共创会话只有一张关卡。Stage 地图是该关卡的不可变快照（`level_versions`），子版本保留 `parent_version_id` 链。人工编辑草稿在通过 `server/core/` 的 12×10 尺寸、符号、实体数量、外框封闭（`OPEN_OUTER_WALL`）和求解检查并成功保存后，才创建 `human_edit`。AI 候选仅允许 `add_wall`、`remove_wall`、`add_water`、`remove_water` 操作，严禁移动玩家/箱子/目标及修改外轮廓墙体（`outer_shell`，即画布外缘或八邻接外部空白 `' '` 的墙，连在外墙上的内部隔断墙允许编辑），且须经授权、真实差异复验及明确采用，细则见[提案履约与紫卡](REPLY_RELIABILITY.md#提案履约与紫卡)。
-- 试玩只针对已保存 Stage，使用该版本的票据并分别记录加载、开始、移动、推动、重开、完成或中断等指标（`play_attempts`）。试玩不编辑地图、不创建版本，也不提交对手关卡。历史 Stage 的聊天和编辑只读，按权限可试玩、恢复或直接作为定稿。恢复创建一个新子版本并保留恢复来源和被替代版本；直接定稿历史 Stage 则引用原版本并归档受影响的待审候选。
+- 试玩只针对已保存 Stage，使用该版本的票据并分别记录加载、开始、移动、推动、重开、完成或中断等指标（`play_attempts`）。试玩不编辑地图、不创建版本，也不提交对手关卡。历史 Stage 的聊天和编辑只读，按权限可试玩、恢复或直接作为定稿。恢复创建一个新子版本并保留恢复来源和被替代版本；直接定稿历史 Stage 则引用原版本并归档受影响的待审候选。设计笔记属于整个会话：恢复后玩家确认过的想法继续有效；采纳或不采纳某张地图上方案的笔记，只对从那张地图改出来的 Stage 生效，其余 Stage 的进度面板标为“未沿用”。Stage 2 起的开场点评（包括快照兜底和人工编辑点评）在模型正文之后由服务端确定性追加“延续自 Stage N：……”（最多 3 条更早 Stage 确认过的想法），这一行不经过模型，也不参与正文校验。
 - 保存、恢复、试玩创建、定稿与同步通过数据库原子表 `idempotency_keys` 保证幂等语义，短写事务（`BEGIN IMMEDIATE`）绝不跨越求解器或外部 LLM 调用。
 - 最终 Stage 需由设计者显式确认。填写自报告意图（`POST /api/sessions/{session_id}/intention`）后，正式会话才完成并在**进程内 ACID 事务**（`server/application/rooms/` 与 `server/application/sessions/{lifecycle,stage,read_model}/`）中同步至在线房间事件；Unity 从授权的 `GET /api/integrations/sessions/{session_id}` 取得最终 rows 和意图，再提交匹配挑战。浏览器使用 `HttpOnly` 会话 cookie，Unity 的 integration token 用于限定范围内的状态读取及草稿重生成回报；各会话密钥均随机生成并以哈希持久化（`secret_hash` / `access_token_hash` / `integration_token_hash` / `bootstrap_token_hash`），保留过期和不匹配请求的拦截。
 
 ## 统一数据存储与研究记录
 
-所有在线匹配、研究事件与共创数据统一存储在单库 SQLite WAL（默认 `server/data/sokoban.sqlite3`，DDL 见 [schema.py](../server/persistence/schema.py)，`PRAGMA user_version = 1`）：
+所有在线匹配、研究事件与共创数据统一存储在单库 SQLite WAL（默认 `server/data/sokoban.sqlite3`，DDL 见 [schema.py](../server/persistence/schema.py)，`PRAGMA user_version = 2`）：
 
 | 数据域 | 持久化表与交接规则 |
 | --- | --- |
 | 在线房间与挑战 | `online_rooms`、`online_room_events`：保留玩家、房间码、状态、双方挑战地图与结果、原始 `draft` 事件及进程内同步的共创节点。`coCreationDurationSeconds` 按进入共创至定稿的服务端计时（默认 0–1200 秒）；`result_submitted.durationSeconds` 为对手挑战用时。 |
 | 通用研究记录 | `study_records`：持久化 `POST /record-{survey-response,level-start,level-end,journey-event}` 的四类研究记录（其中 `survey` 在单个 `BEGIN IMMEDIATE` 事务内按 `responseId` 原子幂等去重）；`GET /export/study-logs.jsonl` 保持原始 JSONL 兼容导出（含 `standalone` 测试问卷），`GET /export/matchmaking-research.jsonl` 按场次导出匹配事件、正式共创会话及自动关联的正式问卷 `surveys`（严格排除 `standalone` 与 Demo）。`GET /survey-analytics-data`（纯数据驱动模块 `server/application/analytics/_survey_analytics.py`）支持 `active_matches`（默认）/ `formal` / `standalone` / `all` 四个统计范围，`n < 2` 时样本标准差 `sd` 返回 `null`，分节均值汇总 `likertSummary` 显式标注 `"Raw scores (unreversed)"`（不做硬编码反向计分）。`GET /export/surveys.csv` 导出带 UTF-8 BOM 与 CRLF 的动态宽表 CSV，自动为关联到的赛前问卷回填缺失的 `match_id`、`room_code`、`player_slot` 元数据，纯数值列直接输出不加前导引号，仅对非数值字符串单元格执行公式注入前缀转义。 |
-| 共创会话与关卡 | `design_sessions`、`level_versions`、`play_attempts`、`draft_regenerations`：保留会话身份哈希、匹配关联、期限、当前/定稿版本、不可变地图快照、求解指标、实体绑定、父链与各自的 `design_context_json`。 |
+| 共创会话与关卡 | `design_sessions`、`level_versions`、`play_attempts`、`draft_regenerations`：保留会话身份哈希、匹配关联、期限、当前/定稿版本、不可变地图快照、求解指标、实体绑定、父链与各自的 `design_context_json`（自 2026-12-09 起只作为模型推测与问题进度的逐版记录，跨 Stage 的设计记忆改由 `design_notes` 承担；旧记录只读保留）。会话级 `design_notes` 只在玩家操作的同一写事务内确定性写入：确认或修订橙色想法卡（`confirmed_intent`，替代的旧想法标为 `superseded`，拒绝不写入）、采纳 AI 方案（`accepted`，记在新 Stage）、不采纳 AI 方案（`rejected`，记在原 Stage）。文本不带地图坐标（方案笔记从格子差异统计，如“新增 2 格墙”），并记录产生它的 Stage 编号和版本；文字为空时跳过并记 `design_note_skipped` 审计，不影响玩家操作。笔记只记录 schema v2 之后的操作，旧会话不回填。 |
 | 对话、提案与运维状态 | `conversation_turns`、`change_proposals`、`revision_challenges`；独立索引运维表 `idempotency_keys`、`binary_discovery_topics`、`component_recovery_tasks`；以及严格只追加的 `audit_events` 审计表。公开 Session 投影经权限与字段白名单过滤，内部上下文、凭据和原始模型字段留在边界内。 |
 | 历史数据迁移 | 通过独立 CLI [migrations.py](../server/persistence/migrations.py)（`python -m server.persistence.migrations`）导入历史 JSONL 日志或旧版 8010 SQLite 库；服务启动时不做冷启动全表扫描或隐式回填。 |
 

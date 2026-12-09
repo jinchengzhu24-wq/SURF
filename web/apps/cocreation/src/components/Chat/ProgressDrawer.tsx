@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { t } from "../../i18n";
+import { t, type TranslationKey } from "../../i18n";
 import { localStore, storageKeys } from "../../storage/safeStorage";
 import { questionFeedbackBusyKeys } from "../../store/chatStore";
 import {
@@ -13,7 +13,7 @@ import {
   unityPlayActive,
 } from "../../store/sessionStore";
 import { submitQuestionFeedback } from "../../store/workflows";
-import type { DesignInclination, QuestionRecord } from "../../types";
+import type { DesignNote, QuestionRecord } from "../../types";
 import { hideTooltip, tooltipHandlers } from "../Common/Tooltip";
 
 function QuestionList({
@@ -95,50 +95,53 @@ function QuestionList({
   );
 }
 
-function InclinationsList({ items }: { items: DesignInclination[] }): JSX.Element {
+const NOTE_KIND_KEYS: Record<string, TranslationKey> = {
+  confirmed_intent: "noteKindConfirmedIntent",
+  challenge_reason: "noteKindChallengeReason",
+  accepted: "noteKindAccepted",
+  rejected: "noteKindRejected",
+  open_question: "noteKindOpenQuestion",
+};
+
+function DesignNotesList({ items }: { items: DesignNote[] }): JSX.Element {
   const lang = language.value;
 
   if (items.length === 0) {
     return (
       <div class="progress-items" aria-live="polite">
-        <p class="progress-empty">{t(lang, "noDesignInclinations")}</p>
+        <p class="progress-empty">{t(lang, "noDesignNotes")}</p>
       </div>
     );
   }
 
+  const stages = [...new Set(items.map((item) => item.originStageNumber))].sort((a, b) => a - b);
+
   return (
     <div class="progress-items" aria-live="polite">
-      {items.map((item, idx) => (
-        <article
-          key={item.hypothesisId || item.inclinationId || `${item.statement}:${idx}`}
-          class="progress-item progress-item-inclination"
-        >
-          <p class="progress-item-title progress-item-text">{String(item.statement || "").trim()}</p>
-          <div class="progress-evidence">
-            <strong class="inclination-why">{t(lang, "whyUnderstand")}</strong>
-            <ol class="inclination-evidence">
-              {(Array.isArray(item.evidenceTrail) ? item.evidenceTrail : []).map((ev, evIdx) => (
-                <li key={evIdx}>
-                  <span class="progress-evidence-stage">
-                    {t(lang, "stage")} {ev.stageNumber}
-                  </span>
-                  <span class="progress-evidence-text">{String(ev.text || "")}</span>
-                  {ev.kind === "manual_edit" && ev.detailedText ? (
-                    <details class="manual-observation-detail">
-                      <summary>{t(lang, "viewDetailedObservation")}</summary>
-                      <p>{String(ev.detailedText)}</p>
-                    </details>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
-          </div>
-          <footer class="progress-item-footer progress-item-footer-confirmed">
-            <small class="progress-item-meta">
-              {t(lang, "confirmedAtStage", { stage: item.confirmedAtStageNumber ?? "" })}
-            </small>
-          </footer>
-        </article>
+      {stages.map((stage) => (
+        <section key={stage} class="note-stage-group" aria-label={`${t(lang, "stage")} ${stage}`}>
+          <h4 class="note-stage-heading">
+            <span class="progress-evidence-stage">
+              {t(lang, "stage")} {stage}
+            </span>
+          </h4>
+          {items
+            .filter((item) => item.originStageNumber === stage)
+            .map((item) => (
+              <article
+                key={item.noteId}
+                class={`progress-item progress-item-note note-${item.kind}${item.carried ? "" : " not-carried"}`}
+              >
+                <span class="note-kind">{t(lang, NOTE_KIND_KEYS[item.kind] ?? "noteKindOther")}</span>
+                <p class="progress-item-title progress-item-text">{String(item.text || "").trim()}</p>
+                {item.carried ? null : (
+                  <footer class="progress-item-footer progress-item-footer-confirmed">
+                    <small class="progress-item-meta">{t(lang, "noteNotCarried")}</small>
+                  </footer>
+                )}
+              </article>
+            ))}
+        </section>
       ))}
     </div>
   );
@@ -168,7 +171,8 @@ export function ProgressDrawer(): JSX.Element | null {
   const processed = questions.filter(
     (item) => item?.status === "answered" || item?.status === "ignored",
   );
-  const inclinations = Array.isArray(context.designInclinations) ? context.designInclinations : [];
+  const notes = Array.isArray(context.designNotes) ? context.designNotes : [];
+  const carriedNotes = notes.filter((item) => item?.carried);
 
   return (
     <details
@@ -196,8 +200,8 @@ export function ProgressDrawer(): JSX.Element | null {
           <span class={`progress-summary-badge is-questions${unresolved.length > 0 ? " has-items" : ""}`}>
             {t(lang, "progressBadgeQuestions", { count: unresolved.length })}
           </span>
-          <span class={`progress-summary-badge is-ideas${inclinations.length > 0 ? " has-items" : ""}`}>
-            {t(lang, "progressBadgeIdeas", { count: inclinations.length })}
+          <span class={`progress-summary-badge is-ideas${carriedNotes.length > 0 ? " has-items" : ""}`}>
+            {t(lang, "progressBadgeIdeas", { count: carriedNotes.length })}
           </span>
           <span class="progress-help-chip" aria-hidden="true">
             ?
@@ -247,23 +251,20 @@ export function ProgressDrawer(): JSX.Element | null {
           ) : null}
         </section>
 
-        <section
-          class="progress-section progress-section-inclinations"
-          aria-labelledby="designInclinationsTitle"
-        >
+        <section class="progress-section progress-section-notes" aria-labelledby="designNotesTitle">
           <h3
-            id="designInclinationsTitle"
+            id="designNotesTitle"
             tabIndex={0}
             {...tooltipHandlers({
               kind: "action",
-              helpKey: "designInclinations",
-              titleKey: "designInclinations",
+              helpKey: "designNotes",
+              titleKey: "designNotes",
             })}
           >
-            <span>{t(lang, "designInclinations")}</span>
-            <span class="progress-section-count">{inclinations.length}</span>
+            <span>{t(lang, "designNotes")}</span>
+            <span class="progress-section-count">{carriedNotes.length}</span>
           </h3>
-          <InclinationsList items={inclinations} />
+          <DesignNotesList items={notes} />
         </section>
       </div>
     </details>

@@ -49,7 +49,9 @@ def _apply_schema(conn: sqlite3.Connection) -> None:
     try:
         version_row = conn.execute("PRAGMA user_version").fetchone()
         current_version = int(version_row[0]) if version_row is not None else 0
-        if current_version == 0:
+        if current_version < SCHEMA_VERSION:
+            # Every statement is CREATE ... IF NOT EXISTS, so replaying the full DDL both
+            # creates a fresh database and adds the tables introduced after `current_version`.
             for statement in SCHEMA_STATEMENTS:
                 conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from server.application.sessions import (
@@ -19,6 +19,7 @@ from server.application.sessions import (
     request_digest,
     solve_stage_async,
 )
+from server.application.sessions.design_notes import record_proposal_decision_tx
 from server.application.sessions.stage.stage_ops import supersede_active_stage_artifacts_tx
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.core.grid import map_fingerprint
@@ -47,6 +48,18 @@ from ._shared import (
     stale_before_iso,
 )
 from .handlers.binary_discovery import BinaryDiscoveryHandler
+
+
+def _proposal_diff(base_rows: Sequence[str], proposed_rows: Any) -> list[dict[str, Any]]:
+    """Tile diff of a stored proposal against its base; a malformed proposal yields no changes."""
+    if not isinstance(proposed_rows, Sequence) or isinstance(proposed_rows, str):
+        return []
+    rows = [str(row) for row in proposed_rows]
+    if len(rows) != len(base_rows) or any(
+        len(row) != len(base) for row, base in zip(rows, base_rows, strict=True)
+    ):
+        return []
+    return describe_diff(base_rows, rows)
 
 
 class ProposalService:
@@ -275,6 +288,17 @@ class ProposalService:
                         ),
                     )
                     supersede_active_stage_artifacts_tx(conn, session_id, now_iso)
+                    record_proposal_decision_tx(
+                        conn,
+                        session_id=session_id,
+                        proposal_id=proposal_id,
+                        decision="accept",
+                        changes=diff,
+                        language=cur_session.language,
+                        origin_version_id=new_vid,
+                        origin_stage_number=new_num,
+                        now_iso=now_iso,
+                    )
                     append_audit_event_tx(
                         conn,
                         session_id,
@@ -364,6 +388,19 @@ class ProposalService:
                             ),
                             proposal_id,
                         ),
+                    )
+                    record_proposal_decision_tx(
+                        conn,
+                        session_id=session_id,
+                        proposal_id=proposal_id,
+                        decision="reject",
+                        changes=_proposal_diff(
+                            base_ver.rows, cur_prop.proposal.get("proposedRows")
+                        ),
+                        language=cur_session.language,
+                        origin_version_id=base_ver.version_id,
+                        origin_stage_number=base_ver.version_number,
+                        now_iso=now_iso,
                     )
                     append_audit_event_tx(
                         conn,

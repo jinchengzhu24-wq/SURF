@@ -434,7 +434,7 @@ describe("dashboard App UI against real backend contract fixture", () => {
     expect(inspectorText).toContain("Reviewed");
     expect(inspectorText).toContain("Added right flank wall");
     expect(inspectorText).toContain("(8, 4): . -> #");
-    expect(inspectorText).toContain("llm-challenge:dis_0000001220264000");
+    expect(inspectorText).toContain("llm-challenge:dis_0000001320264000");
 
     // Clicking linked child node button navigates directly to LLM Challenge
     fireEvent.click(
@@ -444,7 +444,7 @@ describe("dashboard App UI against real backend contract fixture", () => {
     );
     inspectorText = getInspectorPanel().textContent ?? "";
     expect(inspectorText).toContain("Responded · proposal block released");
-    expect(inspectorText).toContain("manual-review:0000000e20264000800000000000000e");
+    expect(inspectorText).toContain("manual-review:0000000f20264000800000000000000f");
     expect(inspectorText).toContain("LET'S DISCUSS");
 
     // 6. P1 second LLM Challenge: manual_reedit + parent linkage
@@ -455,7 +455,7 @@ describe("dashboard App UI against real backend contract fixture", () => {
     fireEvent.click(p1LlmChallenges[1]);
     inspectorText = getInspectorPanel().textContent ?? "";
     expect(inspectorText).toContain("Ended through a new manual edit");
-    expect(inspectorText).toContain("manual-review:00000015202640008000000000000015");
+    expect(inspectorText).toContain("manual-review:00000016202640008000000000000016");
 
     // 7. P1 Proposal (Q1+Q2 binary discovery, replaced) -> child Player Challenge -> child Proposal (accepted)
     const p1Proposals = within(p1Lane).getAllByRole("button", {
@@ -467,23 +467,23 @@ describe("dashboard App UI against real backend contract fixture", () => {
     expect(inspectorText).toContain("Replaced");
     expect(inspectorText).toContain("Remove internal wall");
     expect(inspectorText).toContain("Also clear lower flank wall");
-    expect(inspectorText).toContain("player-challenge:chg_0000002c20264000");
+    expect(inspectorText).toContain("player-challenge:chg_0000002d20264000");
 
     fireEvent.click(
       within(p1Lane).getByRole("button", { name: /Player Challenge/i }),
     );
     inspectorText = getInspectorPanel().textContent ?? "";
     expect(inspectorText).toContain("New plan from the player's reason selected");
-    expect(inspectorText).toContain("proposal:top_0000001e20264000");
+    expect(inspectorText).toContain("proposal:top_0000001f20264000");
     expect(inspectorText).toContain(
       "I prefer to remove the water tile instead of the wall.",
     );
-    expect(inspectorText).toContain("proposal:challenge:chg_0000002c20264000");
+    expect(inspectorText).toContain("proposal:challenge:chg_0000002d20264000");
 
     fireEvent.click(p1Proposals[1]);
     inspectorText = getInspectorPanel().textContent ?? "";
     expect(inspectorText).toContain("Accepted");
-    expect(inspectorText).toContain("player-challenge:chg_0000002c20264000");
+    expect(inspectorText).toContain("player-challenge:chg_0000002d20264000");
     expect(inspectorText).toContain("(5, 4): @ -> .");
     expect(inspectorText).toContain("Accepted candidate map · saved as Stage 5");
 
@@ -545,7 +545,7 @@ describe("dashboard App UI against real backend contract fixture", () => {
     );
     inspectorText = getInspectorPanel().textContent ?? "";
     expect(inspectorText).toContain("Original proposal selected");
-    expect(inspectorText).toContain("proposal:top_0000004120264000");
+    expect(inspectorText).toContain("proposal:top_0000004320264000");
 
     const p2Proposals = within(p2Lane).getAllByRole("button", {
       name: /Proposal/i,

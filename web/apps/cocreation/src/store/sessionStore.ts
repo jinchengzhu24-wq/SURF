@@ -137,7 +137,7 @@ export const selectedProgressContext = computed<ProgressContext | null>(() => {
     s.progressContexts.find((item) => item.versionId === selectedVersionId.value) ?? {
       versionId: selectedVersionId.value,
       questionRecords: [],
-      designInclinations: [],
+      designNotes: [],
     }
   );
 });

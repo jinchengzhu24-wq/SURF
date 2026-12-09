@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -316,5 +316,25 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
     CREATE INDEX IF NOT EXISTS idx_component_recovery_tasks_session_updated
         ON component_recovery_tasks(session_id, updated_at)
+    """,
+    # Schema v2: session-level design notes written only by deterministic player actions.
+    """
+    CREATE TABLE IF NOT EXISTS design_notes (
+        note_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES design_sessions(session_id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        origin_version_id TEXT NOT NULL REFERENCES level_versions(version_id) ON DELETE CASCADE,
+        origin_stage_number INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        source_ref TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(session_id, kind, source_ref)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_design_notes_session_created
+        ON design_notes(session_id, created_at)
     """,
 )

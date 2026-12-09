@@ -1004,7 +1004,7 @@ async def test_shared_context_patch_resilience_evidence_trail_and_binary_guards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify invalid context patch tolerance, evidenceTrail, BinaryDiscoveryState & guards."""
+    """Verify invalid context patch tolerance, design notes, BinaryDiscoveryState & guards."""
     bad_patch_chat = json.dumps(
         {
             "assistantMessage": "Center opening helps push clarity.",
@@ -1105,7 +1105,7 @@ async def test_shared_context_patch_resilience_evidence_trail_and_binary_guards(
     v1 = p1["currentVersionId"]
 
     # 1. Invalid optional designContextPatch does NOT roll back valid chat turn,
-    #    and _intentReviewState + supporting_evidence_ids drive evidenceTrail.
+    #    and confirming the intent card writes a session design note.
     after_chat = await env["orchestrator"].send_message(
         sid, access, base_version_id=v1, idempotency_key="c1", content="Keep the center open"
     )
@@ -1123,13 +1123,9 @@ async def test_shared_context_patch_resilience_evidence_trail_and_binary_guards(
         idempotency_key="int-c1",
     )
     ctx_summary = confirmed["progressContexts"][0]
-    inclination = next(
-        item
-        for item in ctx_summary["designInclinations"]
-        if item["hypothesisId"] == hyp_id
-    )
-    assert len(inclination["evidenceTrail"]) >= 1
-    assert inclination["evidenceTrail"][0]["kind"] == "expressed_direction"
+    assert [(n["kind"], n["originStageNumber"]) for n in ctx_summary["designNotes"]] == [
+        ("confirmed_intent", 1)
+    ]
     # IntentService DB idempotency replay + conflict
     replayed_int = await env["intent"].submit_intent_feedback(
         sid,

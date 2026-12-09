@@ -323,13 +323,10 @@ class SessionReadModelService:
                 build_progress_context(
                     v,
                     context=contexts_by_version.get(v.version_id, {}),
-                    session_language=session.language,
+                    notes=read_model.design_notes,
                     stage_numbers=stage_numbers,
                     parent_by_version=parent_by_version,
                     turn_created_at=turn_created_at,
-                    intent_evidence_by_id=ev_idx["intent_evidence"],
-                    latest_intent_feedback=ev_idx["intent_feedback"],
-                    progress_rewrites=ev_idx["rewrites"],
                 )
                 for v in read_model.versions
             ],

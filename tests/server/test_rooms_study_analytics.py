@@ -1012,23 +1012,15 @@ async def test_assess_version_human_edit_review_idempotency_sweep_and_cas(
     v1 = p1["currentVersionId"]
     await stage.assess_version(sid, v1, access, idempotency_key="as-1")
 
-    # Seed confirmed direction into v1 DesignContext so v2 inherits it for conflict adjudication
+    # Seed a confirmed-intent design note on Stage 1; the Stage 2 manual edit is reviewed
+    # against it because confirmed intents are session-level.
     with db.write_tx() as conn:
-        ctx = {
-            "schemaVersion": 6,
-            "userGoals": [
-                {
-                    "id": "dir-goal-1",
-                    "goal": "Keep center open",
-                    "authority": "confirmed",
-                    "status": "active",
-                    "confidence": 1.0,
-                }
-            ],
-        }
         conn.execute(
-            "UPDATE level_versions SET design_context_json = ? WHERE version_id = ?",
-            (json.dumps(ctx), v1),
+            "INSERT INTO design_notes(note_id, session_id, kind, text, origin_version_id, "
+            "origin_stage_number, status, source_ref, created_at, updated_at) "
+            "VALUES ('dir-goal-1', ?, 'confirmed_intent', 'Keep center open', ?, 1, "
+            "'active', 'hyp-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            (sid, v1),
         )
 
     # Save manual edit -> Stage 2

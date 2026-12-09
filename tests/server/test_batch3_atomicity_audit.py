@@ -550,25 +550,6 @@ async def test_audit_prose_boundary_preserves_progress_drawer_and_projection_wit
     )
     v2 = saved["currentVersionId"]
 
-    # Link manual_edit evidence onto confirmed hypothesis so ProgressDrawer projects detailedText
-    with bundle.container.db.write_tx() as conn:
-        ev_row = conn.execute(
-            "SELECT payload_json FROM audit_events "
-            "WHERE session_id = ? AND event_type = 'intent_evidence_recorded' "
-            "ORDER BY id DESC LIMIT 1",
-            (sid,),
-        ).fetchone()
-        manual_ev_id = json.loads(ev_row["payload_json"])["evidenceId"]
-        ver_row = conn.execute(
-            "SELECT design_context_json FROM level_versions WHERE version_id = ?", (v2,)
-        ).fetchone()
-        ctx = json.loads(ver_row["design_context_json"])
-        ctx["intentHypotheses"][0]["supportingEvidenceIds"].append(manual_ev_id)
-        conn.execute(
-            "UPDATE level_versions SET design_context_json = ? WHERE version_id = ?",
-            (dump_json(ctx), v2),
-        )
-
     def _conflict_classify(kwargs: dict[str, Any]) -> str:
         payload = json.loads(kwargs["messages"][-1]["content"])
         dirs = payload.get("directions") or payload.get("confirmedDirections") or []
@@ -608,15 +589,17 @@ async def test_audit_prose_boundary_preserves_progress_drawer_and_projection_wit
     )
     assessed = await stage_svc.assess_version(sid, v2, access, idempotency_key="audit-assess-v2")
 
-    # A. Progress drawer projection STILL works 100% (including manual_edit detailedText <= 500)
+    # A. The Stage 1 confirmed intent is a session-level design note: the Stage 2 progress
+    #    drawer still shows it, and the Stage 2 opening restates it deterministically.
     v2_progress = next(pc for pc in assessed["progressContexts"] if pc["versionId"] == v2)
-    assert len(v2_progress["designInclinations"]) == 1
-    trail = v2_progress["designInclinations"][0]["evidenceTrail"]
-    manual_trail = next(item for item in trail if item["kind"] == "manual_edit")
-    assert manual_trail["text"]
-    assert manual_trail["detailedText"] is not None
-    assert manual_trail["detailedText"].startswith("LONG_REVIEW_PROSE_")
-    assert len(manual_trail["detailedText"]) <= 500
+    notes = v2_progress["designNotes"]
+    assert [(n["kind"], n["originStageNumber"], n["carried"]) for n in notes] == [
+        ("confirmed_intent", 1, True)
+    ]
+    v2_opening = next(
+        t for t in assessed["turns"] if t["versionId"] == v2 and t["role"] == "assistant"
+    )
+    assert f"Carried over from Stage 1: {notes[0]['text']}" in v2_opening["content"]
 
     # B. Dashboard authoritative projection STILL emits BOTH manual_edit_review AND llm_challenge
     bundles = load_formal_session_bundles(bundle.container.db, match_ids={match_id})

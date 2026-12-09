@@ -135,6 +135,21 @@ class RevisionChallengeRecord(_FrozenRecord):
     updated_at: str
 
 
+class DesignNoteRecord(_FrozenRecord):
+    """One session-level design note written by a deterministic player action."""
+
+    note_id: str
+    session_id: str
+    kind: str
+    text: str
+    origin_version_id: str
+    origin_stage_number: int
+    status: str
+    source_ref: str
+    created_at: str
+    updated_at: str
+
+
 class PlayAttemptRecord(_FrozenRecord):
     attempt_id: str
     session_id: str
@@ -221,3 +236,4 @@ class SessionReadModel(_FrozenRecord):
     challenges: list[RevisionChallengeRecord] = Field(default_factory=list)
     play_attempts: list[PlayAttemptRecord] = Field(default_factory=list)
     draft_regenerations: list[DraftRegenerationRecord] = Field(default_factory=list)
+    design_notes: list[DesignNoteRecord] = Field(default_factory=list)

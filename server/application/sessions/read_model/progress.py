@@ -2,29 +2,23 @@
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from server.application.sessions.design_notes import project_design_notes
 from server.core.clock import parse_iso
 from server.domain.memory import ensure_design_context
+from server.domain.notes import version_lineage
 from server.domain.proposals import BINARY_ACTIVE_STATUSES, BinaryDiscoveryState
 from server.persistence.models import (
     AuditEventRecord,
     ComponentRecoveryTaskRecord,
+    DesignNoteRecord,
     LevelVersionRecord,
     PlayAttemptRecord,
     SessionReadModel,
 )
-
-_COORD_PAREN_RE = re.compile(r"[\(（]\s*\d{1,2}\s*[,，]\s*\d{1,2}\s*[\)）]")
-
-
-def clean_evidence_text(value: Any) -> str:
-    text = " ".join(str(value or "").split())
-    text = _COORD_PAREN_RE.sub("", text)
-    return " ".join(text.split())[:500]
 
 
 def serialize_play_attempt(attempt: PlayAttemptRecord) -> dict[str, Any]:
@@ -48,107 +42,24 @@ def build_progress_context(
     version: LevelVersionRecord,
     *,
     context: Mapping[str, Any],
-    session_language: str,
+    notes: Sequence[DesignNoteRecord],
     stage_numbers: Mapping[str, int],
     parent_by_version: Mapping[str, str | None],
     turn_created_at: Mapping[str, str],
-    intent_evidence_by_id: Mapping[str, dict[str, Any]],
-    latest_intent_feedback: Mapping[tuple[str, str], dict[str, Any]],
-    progress_rewrites: Mapping[tuple[str, str], dict[str, Any]],
 ) -> dict[str, Any]:
+    """Progress drawer for one Stage: session design notes plus this Stage's open questions."""
     state = ensure_design_context(context)
 
     def _stage_num(vid: str | None) -> int:
         return stage_numbers.get(vid or "", version.version_number)
 
-    lineage: set[str] = set()
-    cursor: str | None = version.version_id
-    while cursor and cursor not in lineage:
-        lineage.add(cursor)
-        cursor = parent_by_version.get(cursor)
-
-    expressed: list[dict[str, Any]] = []
-    for item in state.user_goals:
-        if item.status == "active" and item.authority == "explicit" and item.goal.strip():
-            expressed.append(
-                {
-                    "kind": "goal",
-                    "text": item.goal.strip(),
-                    "sourceStageNumber": _stage_num(item.source_stage_id),
-                    "updatedAt": turn_created_at.get(item.source_turn_id or ""),
-                    "label": "explicit",
-                }
-            )
-    for item in state.design_constraints:
-        if item.status == "active" and item.authority == "explicit" and item.constraint.strip():
-            expressed.append(
-                {
-                    "kind": "constraint",
-                    "text": item.constraint.strip(),
-                    "sourceStageNumber": _stage_num(item.source_stage_id),
-                    "updatedAt": turn_created_at.get(item.source_turn_id or ""),
-                    "label": "explicit",
-                }
-            )
-
-    inclinations: list[dict[str, Any]] = []
-    for hyp in (h for h in state.intent_hypotheses if h.status == "confirmed"):
-        ev_records = [
-            intent_evidence_by_id[eid]
-            for eid in dict.fromkeys(hyp.supporting_evidence_ids)
-            if eid in intent_evidence_by_id
-            and intent_evidence_by_id[eid].get("versionId") in lineage
-            and intent_evidence_by_id[eid].get("kind")
-            in {"expressed_direction", "proposal_accept", "disagreement_resolved", "manual_edit"}
-        ]
-        ev_records.sort(key=lambda r: (str(r.get("createdAt") or ""), int(r.get("auditId") or 0)))
-        trail = [
-            _evidence_projection(ev, session_language, stage_numbers, progress_rewrites)
-            for ev in ev_records[-12:]
-        ]
-        fb = latest_intent_feedback.get((version.version_id, hyp.id), {})
-        inclinations.append(
-            {
-                "hypothesisId": hyp.id,
-                "statement": hyp.display_statement or hyp.statement,
-                "confirmedAtStageNumber": _stage_num(
-                    hyp.confirmed_at_stage_id or hyp.source_stage_id
-                ),
-                "updatedAt": fb.get("createdAt")
-                or (trail[-1]["createdAt"] if trail else None)
-                or turn_created_at.get(hyp.source_turn_id or ""),
-                "evidenceTrail": trail,
-            }
-        )
-
     return {
         "versionId": version.version_id,
         "stageNumber": version.version_number,
         "parentVersionId": version.parent_version_id,
-        "expressedDirections": expressed[-16:],
-        "designInclinations": inclinations[-16:],
-        "confirmedDecisions": [
-            {
-                "decision": d.decision,
-                "reason": d.reason or None,
-                "sourceStageNumber": _stage_num(d.source_stage_id),
-                "updatedAt": turn_created_at.get(d.source_turn_id or ""),
-                "label": "confirmed",
-            }
-            for d in state.confirmed_decisions
-            if d.status == "active"
-        ],
-        "unresolvedQuestions": [
-            {
-                "question": q.question,
-                "sourceStageNumber": _stage_num(q.source_stage_id),
-                "updatedAt": turn_created_at.get(
-                    q.updated_from_turn_id or q.resolved_by_turn_id or q.source_turn_id or ""
-                ),
-                "label": "open",
-            }
-            for q in state.design_level_open_questions()
-        ],
+        "designNotes": project_design_notes(
+            notes, lineage=version_lineage(version.version_id, parent_by_version)
+        ),
         "questionRecords": [
             {
                 "questionId": q.id,
@@ -177,59 +88,6 @@ def build_progress_context(
             for q in state.open_questions
             if q.source_kind in {"visible_output", "legacy"}
         ],
-    }
-
-
-def _evidence_projection(
-    evidence: Mapping[str, Any],
-    language: str,
-    stage_numbers: Mapping[str, int],
-    progress_rewrites: Mapping[tuple[str, str], dict[str, Any]],
-) -> dict[str, Any]:
-    kind = str(evidence.get("kind") or "feedback")
-    public_kind = {
-        "expressed_direction": "expressed_direction",
-        "proposal_accept": "confirmed_decision",
-        "disagreement_resolved": "confirmed_decision",
-        "manual_edit": "manual_edit",
-    }.get(kind, kind)
-    details = evidence.get("details") if isinstance(evidence.get("details"), Mapping) else {}
-    text = clean_evidence_text(evidence.get("observation"))
-    if public_kind == "confirmed_decision":
-        pid = str(evidence.get("proposalId") or "")
-        rewrite = progress_rewrites.get(("confirmed_decision", pid)) or {}
-        if rewrite.get("summaryText"):
-            text = clean_evidence_text(rewrite["summaryText"])
-    if kind == "manual_edit":
-        vid = str(evidence.get("versionId") or "")
-        rewrite = progress_rewrites.get(("manual_edit", vid)) or {}
-        if rewrite.get("summaryText"):
-            text = clean_evidence_text(rewrite["summaryText"])
-        changed = len(details.get("diff") or [])
-        suffix = (
-            f"确定性 diff 记录了 {changed} 个格子变化，且保存时已通过验证。"
-            if language == "zh-CN"
-            else (
-                f"The deterministic diff recorded {changed} changed tiles "
-                "and validation passed on save."
-            )
-        )
-        text = " ".join(p for p in (text, suffix) if p)
-    return {
-        "evidenceId": evidence.get("evidenceId"),
-        "stageNumber": stage_numbers.get(str(evidence.get("versionId") or ""), 1),
-        "kind": public_kind,
-        "text": text,
-        "createdAt": evidence.get("createdAt"),
-        "detailedText": (
-            clean_evidence_text(
-                (progress_rewrites.get(("manual_edit", str(evidence.get("versionId") or ""))) or {})
-                .get("detailedText")
-            )
-            or None
-            if kind == "manual_edit"
-            else None
-        ),
     }
 
 

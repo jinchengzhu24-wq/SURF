@@ -803,12 +803,14 @@ describe("Coordinate route BFS & Chat components", () => {
         {
           versionId: "v1",
           questionRecords: [],
-          designInclinations: [
+          designNotes: [
             {
-              hypothesisId: "hyp_1",
-              statement: "Keep tight corridor",
-              confirmedAtStageNumber: 1,
-              evidenceTrail: [],
+              noteId: "note_1",
+              kind: "confirmed_intent",
+              text: "Keep tight corridor",
+              originStageNumber: 1,
+              status: "active",
+              carried: true,
             },
           ],
         },
@@ -839,7 +841,7 @@ describe("Coordinate route BFS & Chat components", () => {
     );
 
     expect(container.querySelector(".disagreement-card")?.textContent).toContain("Use original plan?");
-    expect(container.querySelector(".progress-item-inclination")?.textContent).toContain("Keep tight corridor");
+    expect(container.querySelector(".progress-item-note")?.textContent).toContain("Keep tight corridor");
 
     // Focus a tile in MapPanel -> TooltipOverlay opens immediately and sets aria-describedby="uiTooltip"
     const tileBtn = container.querySelector<HTMLButtonElement>('.map-grid button[data-x="2"][data-y="2"]')!;
@@ -1734,12 +1736,22 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
               askedAtStageNumber: 1,
             },
           ],
-          designInclinations: [
+          designNotes: [
             {
-              inclinationId: "inc1",
-              statement: "Keep challenge moderately tight",
-              confirmedAtStageNumber: 1,
-              evidenceTrail: [{ stageNumber: 1, text: "Player confirmed tighter corridor" }],
+              noteId: "n1",
+              kind: "confirmed_intent",
+              text: "Keep challenge moderately tight",
+              originStageNumber: 1,
+              status: "active",
+              carried: true,
+            },
+            {
+              noteId: "n2",
+              kind: "accepted",
+              text: "Widen the middle lane",
+              originStageNumber: 2,
+              status: "active",
+              carried: false,
             },
           ],
         },
@@ -1763,6 +1775,20 @@ describe("Co-creation hover tooltips and ProgressDrawer", () => {
     expect(container.querySelector(".progress-introduction")).toBeNull();
     expect(container.querySelector(".progress-summary-badge.is-questions")?.textContent).toContain("1");
     expect(container.querySelector(".progress-summary-badge.is-ideas")?.textContent).toContain("1");
+
+    // Design notes are grouped by origin Stage; a note from a map this Stage was not built from
+    // is shown as not carried over.
+    const groups = [...container.querySelectorAll(".note-stage-group")];
+    expect(groups.map((g) => g.querySelector(".note-stage-heading")?.textContent?.trim())).toEqual([
+      "Stage 1",
+      "Stage 2",
+    ]);
+    const notCarried = container.querySelector(".progress-item-note.not-carried");
+    expect(notCarried?.textContent).toContain("Widen the middle lane");
+    expect(notCarried?.textContent).toContain("Not carried over");
+    expect(container.querySelector(".progress-item-note.note-confirmed_intent .note-kind")?.textContent).toBe(
+      "Your confirmed idea",
+    );
 
     // Disabled save button triggers tooltip on pointermove hit-test without losing disabled state
     const saveBtn = container.querySelector<HTMLButtonElement>(".map-actions .primary-button")!;

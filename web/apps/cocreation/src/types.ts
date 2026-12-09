@@ -376,25 +376,29 @@ export interface QuestionRecord {
   ignoredAtStageNumber?: number;
 }
 
-export interface InclinationEvidence {
-  stageNumber: number;
-  text: string;
-  kind?: string;
-  detailedText?: string;
-}
+export type DesignNoteKind =
+  | "confirmed_intent"
+  | "challenge_reason"
+  | "accepted"
+  | "rejected"
+  | "open_question";
 
-export interface DesignInclination {
-  hypothesisId?: string;
-  inclinationId?: string;
-  statement: string;
-  confirmedAtStageNumber?: number;
-  evidenceTrail?: InclinationEvidence[];
+export interface DesignNote {
+  noteId: string;
+  kind: DesignNoteKind | string;
+  text: string;
+  originStageNumber: number;
+  status: string;
+  /** False when the note belongs to a map this Stage was not built from (e.g. after a restore). */
+  carried: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ProgressContext {
   versionId: string;
   questionRecords: QuestionRecord[];
-  designInclinations: DesignInclination[];
+  designNotes: DesignNote[];
 }
 
 export interface Assessment {

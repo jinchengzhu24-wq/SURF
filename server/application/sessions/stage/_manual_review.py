@@ -21,60 +21,21 @@ from ..config import (
 )
 
 
-def extract_confirmed_directions(version: LevelVersionRecord) -> list[dict[str, Any]]:
-    """Collect active explicit/confirmed goals, constraints, and decisions from DesignContext.
-
-    Decisions recorded by accepting an AI proposal (`proposal_id` set) are skipped: their
-    text is the already-applied AI cell diff, not a direction the designer stated, so a later
-    manual edit that touches other cells must not be reviewed as "conflicting" with it.
-    """
-    state = ensure_design_context(version.design_context)
-    directions: list[dict[str, Any]] = []
-    for goal in state.user_goals:
-        if goal.status == "active" and goal.authority in {"explicit", "confirmed"}:
-            directions.append(
-                {
-                    "id": goal.id,
-                    "kind": "goal",
-                    "authority": goal.authority,
-                    "fact": goal.goal,
-                }
-            )
-    for constraint in state.design_constraints:
-        if constraint.status == "active" and constraint.authority in {"explicit", "confirmed"}:
-            directions.append(
-                {
-                    "id": constraint.id,
-                    "kind": "constraint",
-                    "authority": constraint.authority,
-                    "fact": constraint.constraint,
-                }
-            )
-    for decision in state.confirmed_decisions:
-        if decision.status == "active" and not decision.proposal_id:
-            directions.append(
-                {
-                    "id": decision.id,
-                    "kind": "decision",
-                    "authority": "confirmed",
-                    "fact": decision.decision,
-                }
-            )
-    return directions
-
-
 async def run_manual_edit_review(
     understanding_pipeline: UnderstandingPipeline,
     *,
     version: LevelVersionRecord,
+    directions: list[dict[str, Any]],
     parent: LevelVersionRecord | None,
     change_summary: dict[str, Any] | None,
     language: str,
     deadline: float | None,
     request_id: str,
 ) -> tuple[ManualEditConflictResult, ManualEditReviewResult, dict[str, Any]]:
-    """Run manual-edit conflict adjudication and review OUTSIDE SQLite write_tx."""
-    directions = extract_confirmed_directions(version)
+    """Run manual-edit conflict adjudication and review OUTSIDE SQLite write_tx.
+
+    `directions` are the player's confirmed design notes (see `confirmed_directions`).
+    """
     solver_delta: dict[str, Any] = {}
     if parent is not None:
         solver_delta = {
@@ -130,6 +91,7 @@ def commit_manual_edit_review_tx(
     ver: LevelVersionRecord,
     model_name: str,
     opening_turn_id: str,
+    opening_text: str,
     review_turn_id: str,
     seq: int,
     idempotency_key: str,
@@ -161,7 +123,7 @@ def commit_manual_edit_review_tx(
         "coordinateLinks": [],
     }
     for offset, turn_id, content, guidance in (
-        (0, opening_turn_id, review_res.opening_message, opening_guidance),
+        (0, opening_turn_id, opening_text, opening_guidance),
         (1, review_turn_id, review_res.review_message, review_guidance),
     ):
         conn.execute(

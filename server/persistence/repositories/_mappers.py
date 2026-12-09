@@ -12,6 +12,7 @@ from ..models import (
     ChangeProposalRecord,
     ComponentRecoveryTaskRecord,
     ConversationTurnRecord,
+    DesignNoteRecord,
     DesignSessionRecord,
     DraftRegenerationRecord,
     IdempotencyRecord,
@@ -159,6 +160,21 @@ def row_to_challenge(row: sqlite3.Row) -> RevisionChallengeRecord:
         status=row["status"],
         current_reason_turn_id=row["current_reason_turn_id"],
         reviews=load_json(row["reviews_json"], []),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def row_to_design_note(row: sqlite3.Row) -> DesignNoteRecord:
+    return DesignNoteRecord(
+        note_id=row["note_id"],
+        session_id=row["session_id"],
+        kind=row["kind"],
+        text=row["text"],
+        origin_version_id=row["origin_version_id"],
+        origin_stage_number=int(row["origin_stage_number"]),
+        status=row["status"],
+        source_ref=row["source_ref"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

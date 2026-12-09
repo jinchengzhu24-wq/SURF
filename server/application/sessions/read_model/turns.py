@@ -22,42 +22,15 @@ def index_audit_events(events: list[AuditEventRecord]) -> dict[str, Any]:
     """Index audit events by kind/entity for zero-N+1 read projection."""
     proposal_request_keys: set[str] = set()
     execution_outcomes: dict[str, dict[str, Any]] = {}
-    intent_evidence: dict[str, dict[str, Any]] = {}
-    intent_feedback: dict[tuple[str, str], dict[str, Any]] = {}
-    rewrites: dict[tuple[str, str], dict[str, Any]] = {}
     for ev in events:
         p = ev.payload
         if ev.event_type == "proposal_request_requested" and p.get("messageKey"):
             proposal_request_keys.add(str(p["messageKey"]))
         elif ev.event_type == "revision_execution_outcome" and p.get("versionId"):
             execution_outcomes[str(p["versionId"])] = dict(p)
-        elif ev.event_type == "intent_evidence_recorded" and p.get("evidenceId"):
-            intent_evidence[str(p["evidenceId"])] = {
-                **p,
-                "auditId": ev.id,
-                "createdAt": ev.created_at,
-            }
-        elif ev.event_type == "intent_progress_rewrite":
-            atype, aid = p.get("artifactType"), p.get("artifactId")
-            if atype and aid:
-                rewrites[(str(atype), str(aid))] = dict(p)
-        elif ev.event_type in {
-            "intent_hypothesis_feedback_applied",
-            "intent_hypothesis_feedback_pending",
-        }:
-            hid, vid = p.get("hypothesisId"), p.get("versionId")
-            if hid and vid:
-                intent_feedback[(str(vid), str(hid))] = {
-                    **p,
-                    "eventType": ev.event_type,
-                    "createdAt": ev.created_at,
-                }
     return {
         "proposal_request_keys": proposal_request_keys,
         "execution_outcomes": execution_outcomes,
-        "intent_evidence": intent_evidence,
-        "intent_feedback": intent_feedback,
-        "rewrites": rewrites,
     }
 
 

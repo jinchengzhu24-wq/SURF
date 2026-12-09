@@ -13,6 +13,7 @@ from server.application.sessions import (
     append_audit_event_tx,
     request_digest,
 )
+from server.application.sessions.design_notes import record_intent_feedback_tx
 from server.core.clock import SYSTEM_CLOCK, Clock
 from server.domain.errors import ConflictError, IdempotencyConflictError
 from server.domain.memory import apply_question_feedback, resolve_intent_hypothesis
@@ -235,6 +236,22 @@ class IntentService:
                     (h for h in next_ctx.intent_hypotheses if h.id == resolved_id), None
                 )
                 resolved_statement = resolved_hyp.statement if resolved_hyp is not None else ""
+                record_intent_feedback_tx(
+                    conn,
+                    session_id=session_id,
+                    version_id=cur_ver.version_id,
+                    stage_number=cur_ver.version_number,
+                    action=action,
+                    hypothesis_id=hypothesis_id,
+                    resolved_id=resolved_id,
+                    resolved_text=(
+                        (resolved_hyp.display_statement or resolved_hyp.statement)
+                        if resolved_hyp is not None
+                        else ""
+                    ),
+                    superseded_ids=list(supersedes_ids),
+                    now_iso=now_iso,
+                )
                 append_audit_event_tx(
                     conn,
                     session_id,

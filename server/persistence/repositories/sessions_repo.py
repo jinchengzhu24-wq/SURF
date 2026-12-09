@@ -5,11 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 from ..database import SQLiteDatabase, dump_json
-from ..models import DesignSessionRecord, LevelVersionRecord, SessionReadModel
+from ..models import (
+    DesignNoteRecord,
+    DesignSessionRecord,
+    LevelVersionRecord,
+    SessionReadModel,
+)
 from ._attempt_draft_ops import _AttemptDraftMixin
 from ._mappers import (
     build_update_clause,
     row_to_challenge,
+    row_to_design_note,
     row_to_draft_regeneration,
     row_to_play_attempt,
     row_to_proposal,
@@ -17,6 +23,7 @@ from ._mappers import (
     row_to_turn,
     row_to_version,
 )
+from .design_notes_ops import list_design_notes_tx
 
 _SESSION_JSON_FIELDS = {
     "final_intention": "final_intention_json",
@@ -250,6 +257,10 @@ class SessionsRepository(_AttemptDraftMixin):
             ).fetchone()
             return row_to_version(row) if row is not None else None
 
+    def list_design_notes(self, session_id: str) -> list[DesignNoteRecord]:
+        with self._db.read_conn() as conn:
+            return list_design_notes_tx(conn, session_id)
+
     def get_version_by_idempotency(
         self, session_id: str, idempotency_key: str
     ) -> LevelVersionRecord | None:
@@ -333,6 +344,11 @@ class SessionsRepository(_AttemptDraftMixin):
                 "ORDER BY requested_at DESC",
                 (session_id,),
             ).fetchall()
+            note_rows = conn.execute(
+                "SELECT * FROM design_notes WHERE session_id = ? "
+                "ORDER BY created_at ASC, rowid ASC",
+                (session_id,),
+            ).fetchall()
             return SessionReadModel(
                 session=row_to_session(session_row),
                 versions=[row_to_version(r) for r in version_rows],
@@ -341,4 +357,5 @@ class SessionsRepository(_AttemptDraftMixin):
                 challenges=[row_to_challenge(r) for r in challenge_rows],
                 play_attempts=[row_to_play_attempt(r) for r in attempt_rows],
                 draft_regenerations=[row_to_draft_regeneration(r) for r in regen_rows],
+                design_notes=[row_to_design_note(r) for r in note_rows],
             )

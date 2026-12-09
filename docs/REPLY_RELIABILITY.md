@@ -69,11 +69,20 @@
 - 标准 `REVISION` 卡允许执行、质疑或替代。首次质疑邀请说明理由；清晰理由复核后生成 `ai_revision_challenge` 选择卡（`challengeCardSchemaVersion=2`）。`ChallengeReasonReviewPayload` 同时输出 `comparison`（内部比较，仅写入审查记录与看板的挑战卡数据）和 `reply`（第二人称复述玩家理由、不提问、不出现假设等内部用语）；聊天回复与分歧卡 `coreDisagreement` 只使用 `reply`。`choice_pending` 选择“是”重验原冻结差异，“否”在排除旧候选的前提下生成仅允许 `execute_revision` 的新紫卡；`retain_current` 结束分歧且不创建 Stage。
 - 手工编辑通过保存校验即创建新 `human_edit` Stage。`UnderstandingPipeline` 产出 `ManualEditReviewNoConflictPayload` / `ManualEditReviewWithConflictPayload`（第二人称告诉玩家改了哪些格子及经验证的路线影响；仅在提供了已确认方向时以“你之前的想法”进行比较，没有已确认方向时不推测修改动机；采纳 AI 方案时记录的已确认决定（带 `proposalId`，内容是已落地的 AI 差异）不算玩家的方向，不参与比较），仅在存在具体冲突时增加一次 `LET'S DISCUSS`，不附带 `WARNING`，也不自动撤回编辑。`humanEditEngagement` 在绑定最新用户原话后记为 `acknowledged` 并解除提案阻塞。
 
-## DesignContext、意图与问题进度
+## 设计笔记、意图与问题进度
 
-- `level_versions.design_context_json` 由服务端维护。子 Stage 克隆父 Stage 快照后再记录新证据或决定，历史快照不回溯吸收后代状态。`explicit`（用户明说）、`confirmed`（正式确认）与 `inferred`（可纠正推测）严格分层，推测不得覆盖明确记忆或变为执行硬约束。用户自报告的最终设计意图（持久化于 `design_sessions.final_intention_json` 并同步至 `online_rooms` / `online_room_events`）与这套记忆完全独立。
+- **设计笔记（`design_notes`，2026-12-09 起）**：跨 Stage 的设计记忆是会话级的笔记表，只在玩家操作的同一个写事务内确定性写入，从不调用模型，也没有会触发重试的校验。写入点：
+  - 橙卡确认或修订写 `confirmed_intent`（被替代的旧想法改为 `superseded`；拒绝不写入）；
+  - 采纳 AI 方案写 `accepted`，记在新 Stage；不采纳写 `rejected`，记在原 Stage。
+  - 笔记不带地图坐标，因为后续 Stage 同一位置可能已经不是原来的格子：想法笔记由 `server/domain/notes.py` 的 `clean_note_text` 去掉坐标并限长；方案笔记由 `format_note_change_summary` 从结构化格子差异直接统计（如“新增 2 格墙、移除 1 格水面”），不复用带坐标的已核对改动说明。
+  - 笔记是附加记录：文字为空（如方案地图损坏、差异为空）时跳过这条笔记，并追加只含元数据（`kind` / `sourceRef` / `reason`，不含正文）的 `design_note_skipped` 审计事件，玩家的操作照常完成。
+  - 只对 schema v2 之后发生的玩家操作生效：升级不回填旧会话 `design_context_json` 里已确认的目标或橙卡（回填需用户另行授权）。回答或忽略问题写 `open_question` 笔记留到后续步骤（与移除 `designContextPatch` 一起设计），目前没有写入点。
+- **恢复语义**：确认过的想法跨恢复保留。`accepted` / `rejected` 只对从那张地图派生的 Stage 有效（按父链判断，不改存储），其余 Stage 的进度面板标为“未沿用”。
+- **开场延续行**：Stage 2 起的开场（普通开场、快照兜底、人工编辑点评）在模型正文之后，由服务端追加“延续自 Stage N：……”/“Carried over from Stage N: …”（`notes.carry_over`），列出最多 3 条更早 Stage 确认过的想法。这一行在正文校验之后拼接，不进入坐标核对，也不影响开场成败。
+- **人工编辑冲突检查**：`confirmed_directions` 只读取仍有效的 `confirmed_intent` 笔记；采纳 AI 方案的笔记是已落地的 AI 差异，不算玩家方向。
+- **逐版 `level_versions.design_context_json`**：仍记录橙卡推测、问题进度和分歧状态，子 Stage 克隆父 Stage 快照；旧记录只读保留，不再承担跨 Stage 记忆。用户自报告的最终设计意图（`design_sessions.final_intention_json`）与这两套记录都独立。
 - 橙色 `TENTATIVE INTENT` 仅在普通轮中可选显示，需通过专用反馈接口确认、修订或拒绝（拒绝不调用模型）。
-- 进度抽屉分为 `Unresolved questions`（来源为非橙卡助手内容，已回答或忽略进入 `Processed`）与确认/修订后的 `Design inclinations`（证据轨迹最多 12 条）。忽略与恢复均为确定性接口，不写额外聊天且不调用模型；Stage 开场不推进问题或已确认决定。
+- **进度抽屉**分为两部分：`Unresolved questions`（来源为非橙卡助手内容，已回答或忽略进入 `Processed`）和按产生 Stage 分组的“设计笔记”。忽略与恢复均为确定性接口，不写额外聊天，也不调用模型；Stage 开场不推进问题或已确认决定。
 
 ## 局部修复、翻译与必要状态恢复
 
@@ -84,10 +93,10 @@
 ## 审计与离线验证
 
 - `audit_events` 为严格只追加、按 `(session_id, event_type, id)` 建索引的审计表，不承载实时运维状态，并严格遵守两类载荷边界：
-  - **进度与分歧证据类审计事件**（如 `intent_evidence_recorded`、`intent_progress_rewrite`、`intent_hypothesis_recorded`、`revision_execution_outcome`、`human_edit_reviewed`、`disagreement_started` / `disagreement_acknowledged` / `disagreement_resolved`）：为进度抽屉与读时投影提供确定性证据轨迹，允许保留必要的短文本证据摘录（如 `<= 500` 字符的 `observation` / `summaryText` / `detailedText`）与结构化决策字段，严禁写入系统提示词、原始模型 JSON 输出、完整 12×10 地图或凭据。
+  - **进度与分歧证据类审计事件**（如 `intent_evidence_recorded`、`intent_progress_rewrite`、`intent_hypothesis_recorded`、`revision_execution_outcome`、`human_edit_reviewed`、`disagreement_started` / `disagreement_acknowledged` / `disagreement_resolved`）：为研究看板与读时投影提供确定性证据（进度抽屉自 2026-12-09 起改读设计笔记，不再展示证据轨迹），允许保留必要的短文本证据摘录（如 `<= 500` 字符的 `observation` / `summaryText` / `detailedText`）与结构化决策字段，严禁写入系统提示词、原始模型 JSON 输出、完整 12×10 地图或凭据。
   - **方案入口**：`proposal_request_requested` 与 Policy 2 的 `reply_delivery_outcome` 记录 `entry`（`preset` 为快捷方向按钮，`free_text` 为开关加自由描述）与主题 `direction`，用于第 5 阶段按使用情况取舍做法。
   - **地图链接计数**：`ordinary_chat` 与 `stage_opening` 的 `reply_delivery_outcome` 记 `coordinateLinks: {count, error, kinds: {walk, push, locate}}`（确定性受保护拒绝不记）。`reliability_report` 的 `coordinateLinks` 段按任务汇总带链接的回复数、链接总数、各种类数量与生成出错次数，用于观察链接数量是否明显减少。
-  - **纯遥测元数据审计事件**（如 `reply_delivery_outcome`、`message_generation_failed`、`reply_generation_failed`、`challenge_reason_review_pending`、`component_recovery`、`room_sync_missing_room` 等）：严格仅记录状态码、计数、耗时、标识与结构化元数据，不写入对话正文、提示词、原始模型输出、地图或凭据。
+  - **纯遥测元数据审计事件**（如 `reply_delivery_outcome`、`message_generation_failed`、`reply_generation_failed`、`challenge_reason_review_pending`、`component_recovery`、`room_sync_missing_room`、`design_note_skipped` 等）：严格仅记录状态码、计数、耗时、标识与结构化元数据，不写入对话正文、提示词、原始模型输出、地图或凭据。
   - **逐次尝试失败**：`call_structured` 把每次失败尝试的 `{task, attempt, code}` 返回给调用方（成功时为 `StructuredCallResult.attempt_failures`，最终失败时为 `LLMError.attempt_failures`），并对会重试的失败在 `server.log` 记一行 `Structured LLM attempt failed task=… request_id=… attempt=n/N code=…`（WARNING，不含模型输出；上游给出时附 `provider_error_type`、`retry_after`，等待时附 `backoff`，快速失败中附 `upstream_degraded=true`）。上游错误类型同时写入该次尝试记录的 `providerErrorType`（只取错误类型标识，不含错误正文）。多阶段管线（需求、计划、地图操作）把各阶段失败依次拼接，并把被放弃的地图操作调用计入 `attemptsUsed`。`reply_delivery_outcome`、`reply_generation_failed` 与 `message_generation_failed` 的 `details` 写入 `attemptFailures`（一次成功时为空列表，以便与旧记录区分）。`reliability_report` 的 `modelAttemptsByTask` 按原始任务给出一次成功率、尝试次数分布与常见失败码；真实模型抽测必须同时报告一次成功率，而不仅是最终成功率。
 - 只读可靠性统计与离线语义评测工具位于 [reliability_report.py](../server/tools/reliability_report.py) 和 [semantic_eval.py](../server/tools/semantic_eval.py)（评测用例集位于 [server/evaluations/](../server/evaluations/)），可直接从仓库根目录执行（零真实模型调用）：
 

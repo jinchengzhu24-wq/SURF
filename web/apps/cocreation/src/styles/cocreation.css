@@ -967,7 +967,6 @@
 
   .progress-panel > summary:focus-visible,
   .answered-questions > summary:focus-visible,
-  .manual-observation-detail > summary:focus-visible,
   .progress-section h3:focus-visible {
     outline: 3px solid #ffe188;
     outline-offset: -3px;
@@ -1227,39 +1226,6 @@
     opacity: 1;
   }
 
-  .progress-evidence {
-    margin-top: 9px;
-    padding: 8px 10px;
-    border: 2px solid #d7c39a;
-    border-radius: 2px;
-    background: #f3ead4;
-    box-shadow: inset 0 1px 0 #fcf7ea;
-  }
-
-  .inclination-why {
-    display: block;
-    color: #7c5118;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: 0.02em;
-  }
-
-  .inclination-evidence {
-    display: grid;
-    gap: 6px;
-    margin: 6px 0 0;
-    padding-left: 18px;
-    color: #3f362b;
-    font-size: 12px;
-    line-height: 1.5;
-  }
-
-  .inclination-evidence li::marker {
-    color: #7c5118;
-    font-weight: 900;
-  }
-
   .progress-evidence-stage {
     display: inline-block;
     margin: 0 6px 2px 0;
@@ -1274,27 +1240,50 @@
     font-weight: 900;
   }
 
-  .progress-evidence-text {
-    color: #3f362b;
+  .note-stage-group {
+    display: grid;
+    gap: 6px;
   }
 
-  .manual-observation-detail {
-    margin-top: 5px;
+  .note-stage-heading {
+    margin: 0;
+    font-size: inherit;
   }
 
-  .manual-observation-detail > summary {
-    color: #614511;
-    cursor: pointer;
+  .note-kind {
+    display: inline-block;
+    margin-bottom: 4px;
+    padding: 1px 6px;
+    border: 1px solid #b38c4a;
+    border-radius: 2px;
+    color: #5a3c0f;
+    background: #f7e7bf;
+    font-family: var(--font-mono);
     font-size: 10px;
-    font-weight: 850;
+    font-weight: 900;
   }
 
-  .manual-observation-detail > p {
-    margin: 5px 0 0;
-    color: #4b514e;
-    font-size: 11px;
-    line-height: 1.5;
-    white-space: pre-wrap;
+  .progress-item-note.note-accepted .note-kind {
+    border-color: #5e8a4a;
+    color: #2f4a22;
+    background: #e3f0d6;
+  }
+
+  .progress-item-note.note-rejected .note-kind {
+    border-color: #a7735f;
+    color: #5a2e1f;
+    background: #f6e2d8;
+  }
+
+  .progress-item-note.not-carried {
+    border-style: dashed;
+    color: #60584c;
+    background: #f2ece0;
+    box-shadow: none;
+  }
+
+  .progress-item-note.not-carried .progress-item-text {
+    color: #60584c;
   }
 
   /* Message feed & cards */
