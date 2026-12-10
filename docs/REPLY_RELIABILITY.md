@@ -130,4 +130,4 @@
 4. **发布后核验**：验证源站及公网 `GET /health`、`GET /ready`、`/frontend/`、`/cocreation/`、`/survey/`、`/tutorial/` 静态资源及预期的未授权/密码拦截响应（注意只做只读静态核验，不要通过直接打开无会话 `/cocreation/` 或在 `/survey/` 提交未授权正式问卷污染研究记录，核验只读接口或已授权测试会话）。
 5. **代码回滚**：恢复上一版本的代码与构建产物并重启 `sokoban.service`，执行同范围健康与只读检查。保留发布期间新采集的研究数据；数据库备份仅用于单独获准的数据恢复。
 
-经授权的 WebGL 更新须额外核对本地兼容构建与 `/game/` 下的 loader、data、framework、wasm 及 `TemplateData/sokoban-bridge.js` 响应。环境状态与本地运维细节见 Git 忽略的 `docs/archive/logic/SERVER.md`（现行运维参考，仍在使用，不属于 archive 下的历史资料）。
+经授权的 WebGL 更新须额外核对本地兼容构建与 `/game/` 下的 loader、data、framework、wasm 及 `TemplateData/sokoban-bridge.js` 响应。环境状态与本地运维细节见 Git 忽略的现行运维参考 `docs/ops/SERVER.md`。

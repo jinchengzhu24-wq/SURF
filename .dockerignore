@@ -11,6 +11,7 @@ AI_Exchange/
 .env
 .env.*
 docs/archive/logic/
+docs/ops/
 *.db
 *.db-wal
 *.db-shm

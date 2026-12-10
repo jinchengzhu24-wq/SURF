@@ -2,7 +2,7 @@
 
 本文件维护跨 Unity/WebGL 客户端与统一 `:8000` FastAPI 平台（`server/` + `web/`）的现行研究协议。修改正式路线、问卷、DG、WebGL 桥接、Stage 生命周期、定稿或研究数据前应阅读本文件。系统分层架构见[系统架构](ARCHITECTURE.md)；涉及共创对话、设计记忆、Policy 2 方案发现和失败恢复时，还应查阅[共创回复可靠性](REPLY_RELIABILITY.md)。
 
-研究流程或条件变更需要用户明确确认，并同步更新受影响的现行规范和规划资料。`Assets/EssayBase/8-3/SURF_Feedback.pdf`、`Assets/EssayBase/8-3/Feedback_Action_Plan.md` 是不随 Git 分发的本地研究资料；缺失时保留原有已确认设计，按需核实来源。
+研究问题、实验设计（熟人与陌生人的被试内对照）与数据分析计划见[研究概况与改进方向](RESEARCH_OVERVIEW.md)。研究流程或条件变更需要用户明确确认，并同步更新受影响的现行规范和规划资料。`Assets/EssayBase/` 下是不随 Git 分发的**历史**研究资料：`2026-08_OldDirection/` 是已被替代的早期方向（竞争性/支持性目标 × 两种 AI 辅助方式，含当时的 RQ 与反馈），`Old/` 为更早的路线图与参考文献。它们不代表现行设计；现行研究设计以研究概况与本文为准。
 
 ## 正式在线路线
 

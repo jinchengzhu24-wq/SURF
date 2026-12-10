@@ -71,13 +71,13 @@ uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
 
 模拟模型返回固定的测试回复，只能验证界面与流程；需要观察真实回复内容时使用 `-Live`。`/game/` 在该模式下是替身页面，不加载真实 WebGL 构建。
 
-如需将历史 JSONL 研究日志或旧版共创 SQLite 数据导入统一数据库，运行独立迁移 CLI：
+旧版 `Backend/` 与 `CoCreationPrototype/` 目录已在 2026-11-26 的统一重构中移除，原始历史数据（JSONL 研究日志、旧版共创 SQLite 库、旧日志与评测记录）归档在 Git 忽略的 `server/data/legacy_archive/`。迁移 CLI 仍可用于把这些历史数据导入统一数据库，但这属于历史回填，**需要用户明确授权**后才能运行，且应先在副本上试跑：
 
 ```powershell
 & .\.venv\Scripts\python.exe -m server.persistence.migrations `
     --db server/data/sokoban.sqlite3 `
-    --import-study-logs Backend/study_logs `
-    --migrate-cocreation-db CoCreationPrototype/Backend/data/cocreation.sqlite3
+    --import-study-logs server/data/legacy_archive/study_logs `
+    --migrate-cocreation-db server/data/legacy_archive/cocreation_db/cocreation.sqlite3
 ```
 
 本地启动后的统一入口（全部位于 `http://127.0.0.1:8000`）：
@@ -114,6 +114,8 @@ Unity 场景与正式路线的验收在 Unity Editor（Game view）和对应 Web
 - [现行研究流程](docs/STUDY_PROTOCOL.md) 记录正式双人路线、模型隔离、Stage 生命周期与研究数据边界。
 - [共创回复可靠性](docs/REPLY_RELIABILITY.md) 记录结构化对话、Policy 2 二选一提案、履约校验、局部恢复与统一发布回滚流程。
 - [E2E 测试设计](docs/E2E_TESTING.md) 定义真实浏览器测试的分层（含新手全流程真实模型测试）、场景目录与判定规则；命令与环境见 [E2E 运行手册](tests/e2e_browser/README.md)。
+- [研究概况与改进方向](docs/RESEARCH_OVERVIEW.md) 说明研究问题、被试内实验设计、计划收集的数据与现行实现的对照、分析方法所需数据的就绪情况，以及后续改进的优先级。
+- [上线前清单](docs/RELEASE_CHECKLIST.md) 规定正式招募参与者前必须完成的上线门槛、并发容量测试、生产试跑与研究数据核对，以及运维准备（草稿）。
 - [历史提示词归档](docs/archive/multi-agent/) 保留早期角色与提示词参考资料。
 - [入口语义评测](server/evaluations/README.md) 说明离线语义评测用例与可选真实模型采样。
-- Git 忽略的本地 `AI_Exchange/` 保留开发日志与问题交接；`docs/archive/logic/`（同样 Git 忽略）存放给开发者本人阅读的本地资料，其中 `SERVER.md` 是**现行**运维参考（虽然放在 archive 目录下，但并未过时，仍在使用）。
+- Git 忽略的本地 `AI_Exchange/` 保留开发日志与问题交接；`docs/ops/SERVER.md`（同样 Git 忽略）是现行运维参考；`docs/archive/logic/`（同样 Git 忽略）存放给开发者本人阅读的笔记。

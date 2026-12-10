@@ -94,8 +94,10 @@ crashlytics-build.properties
 # Unity WebGL build output
 /WebGLBuild/
 
-# Local documentation (personal reading copies; SERVER.md, NODES.md, STRATEGY.md live here)
+# Local documentation: docs/ops/ holds the current ops runbook (SERVER.md);
+# docs/archive/logic/ holds personal notes (NODES.md, STRATEGY.md, old diagrams)
 /AI_Exchange/
+/docs/ops/
 /docs/archive/logic/
 
 # Local image assets

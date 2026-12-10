@@ -1,5 +1,7 @@
 # Draft首版理解助手（8000）
 
+> **历史资料，不是现行规格。** 这是早期双服务（8000 / 8010）时期的角色提示词，仅供追溯。现行提示词在 `server/llm/prompts/`，现行规则见 [共创回复可靠性](../../REPLY_RELIABILITY.md) 与 [现行研究流程](../../STUDY_PROTOCOL.md)。
+
 **使用模型：** DeepSeek v4 Flash (`deepseek-v4-flash`)
 
 ## English Prompt
