@@ -1110,15 +1110,15 @@ async def test_chat_pipeline_strips_unbound_revision_offer_in_ordinary_chat() ->
         "preserve": ["boxes", "targets", "player"],
         "expectedEffect": "Shorter route",
     }
-    clean_payload = _chat_payload("We can open the center lane.")
-    transport = FakeAsyncTransport([bad_payload, clean_payload])
+    transport = FakeAsyncTransport([bad_payload])
     pipeline = ChatPipeline(transport, model="kimi-k2.6", clock=clock)
     reply = await pipeline.generate_chat_reply(
         conversation=[{"role": "user", "content": "Any thoughts?"}],
         grid_or_rows=grid,
         language="en",
     )
-    assert reply.attempts_used == 2
+    # revisionOffer is not part of the ordinary chat schema: dropped on the first attempt.
+    assert reply.attempts_used == 1
     assert reply.guidance["proposalOffer"] is None
     assert transport.calls[0]["max_tokens"] == 3200
 

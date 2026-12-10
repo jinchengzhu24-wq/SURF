@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +27,8 @@ from server.llm.schemas import (
     TranslationPayload,
     TranslationVerificationPayload,
 )
+
+logger = logging.getLogger(__name__)
 
 _SCALAR_FIELDS: tuple[str, ...] = (
     "followUpQuestion",
@@ -72,9 +75,8 @@ def _validate_text(
 ) -> str | None:
     if source_value is None:
         if value is not None:
-            raise LLMValidationError(
-                "TRANSLATION_NULL_VIOLATION", f"{field_name} must remain null."
-            )
+            # Nothing to translate: text the model filled in is not shown, so drop it.
+            logger.warning("Translation filled a null source field; ignored field=%s", field_name)
         return None
     if not isinstance(value, str):
         raise LLMValidationError(
@@ -113,15 +115,9 @@ def _validate_proposal_question(
             f"got {len(tr_choices)}.",
         )
     norm_choices: list[dict[str, Any]] = []
+    # Choices are matched by position and keep the server's choiceId, so an id the model
+    # rewrote changes nothing.
     for idx, (sc, tc) in enumerate(zip(src_choices, tr_choices, strict=True)):
-        expected_cid = sc.get("choiceId")
-        actual_cid = tc.get("choiceId")
-        if actual_cid != expected_cid:
-            raise LLMValidationError(
-                "TRANSLATION_CHOICE_ID_MUTATED",
-                f"{turn_id}.proposalQuestion.choices[{idx}].choiceId expected "
-                f"{expected_cid!r}, got {actual_cid!r}.",
-            )
         label = _validate_text(
             tc.get("label"),
             sc.get("label"),
@@ -155,8 +151,8 @@ def _validate_disagreement(
 ) -> dict[str, Any] | None:
     if src_dis is None:
         if tr_dis is not None:
-            raise LLMValidationError(
-                "TRANSLATION_DISAGREEMENT_NULL", f"{turn_id}.disagreement must remain null."
+            logger.warning(
+                "Translation filled a null source field; ignored field=%s.disagreement", turn_id
             )
         return None
     if not isinstance(tr_dis, Mapping):

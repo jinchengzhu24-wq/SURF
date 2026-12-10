@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
@@ -56,6 +57,9 @@ _OP_TO_TRANSITION: dict[str, tuple[str, str]] = {
     "remove_wall": ("#", "."),
     "add_water": (".", "@"),
     "remove_water": ("@", "."),
+}
+_TRANSITION_TO_OP: dict[tuple[str, str], str] = {
+    transition: op for op, transition in _OP_TO_TRANSITION.items()
 }
 _REQUIRED_TRANSITION_OPS: dict[tuple[str, str], tuple[str, ...]] = {
     (".", "#"): ("add_wall",),
@@ -120,24 +124,24 @@ class RevisionStrategyPayload(StrictSchema):
     play_objective: str | None = Field(default=None, alias="playObjective", max_length=120)
     display_reason: str | None = Field(default=None, alias="displayReason", max_length=600)
 
+    @field_validator("operators", "preserve", "anchor_entities", mode="before")
+    @classmethod
+    def _dedupe_sets(cls, value: Any) -> Any:
+        return _dedupe_list(value)
+
+    @field_validator("play_objective", mode="before")
+    @classmethod
+    def _single_line_objective(cls, value: Any) -> Any:
+        return " ".join(value.split()) if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def _validate_strategy(self) -> RevisionStrategyPayload:
-        if len(set(self.operators)) != len(self.operators):
-            raise ValueError(f"operators must not contain duplicates; got {self.operators}.")
-        if len(set(self.preserve)) != len(self.preserve):
-            raise ValueError(f"preserve must not contain duplicates; got {self.preserve}.")
-        if len(set(self.anchor_entities)) != len(self.anchor_entities):
-            raise ValueError(
-                f"anchorEntities must not contain duplicates; got {self.anchor_entities}."
-            )
-        seen_metrics: set[str] = set()
-        for goal in self.metric_goals:
-            if goal.metric in seen_metrics:
-                raise ValueError(
-                    f"metricGoals repeats metric {goal.metric!r}; "
-                    "each metric may appear at most once."
-                )
-            seen_metrics.add(goal.metric)
+        self.metric_goals = _drop_identical_repeats(
+            self.metric_goals, lambda goal: goal.metric, "metricGoals"
+        )
+        self.required_transitions = _drop_identical_repeats(
+            self.required_transitions, lambda tr: (tr.row, tr.column), "requiredTransitions"
+        )
 
         usable_operators = [
             op for op in self.operators if OPERATOR_COMPONENT.get(op) not in self.preserve
@@ -160,15 +164,9 @@ class RevisionStrategyPayload(StrictSchema):
                 f"requiredTransitions has {len(self.required_transitions)} items, exceeding "
                 f"editBudget={self.edit_budget}."
             )
-        seen_coords: set[tuple[int, int]] = set()
         usable_set = set(usable_operators)
         for tr in self.required_transitions:
             coord = (tr.row, tr.column)
-            if coord in seen_coords:
-                raise ValueError(
-                    f"requiredTransitions repeats coordinate {coord}; each cell may appear once."
-                )
-            seen_coords.add(coord)
             needed_ops = _REQUIRED_TRANSITION_OPS.get((tr.before, tr.after))
             if needed_ops is None or not set(needed_ops).issubset(usable_set):
                 raise ValueError(
@@ -188,11 +186,52 @@ class RevisionStrategyPayload(StrictSchema):
                     )
 
         if self.play_objective is not None:
-            if "\n" in self.play_objective or "\r" in self.play_objective:
-                raise ValueError("playObjective must be a single line without newline characters.")
-            stripped_objective = self.play_objective.strip()
-            self.play_objective = stripped_objective or None
+            self.play_objective = self.play_objective.strip() or None
         return self
+
+
+# "减少到 3 格" / "down to 3" name the total after the change; "加两格" names the change.
+_TARGET_AMOUNT_RE = re.compile(
+    r"(?:到|至|变成|剩下?|总共|一共|只留|只保留)\s*[0-9一二两三四五六七八九十]"
+    r"|\b(?:down|up)\s+to\s+\d|\b(?:leave|keep)\s+only\s+\d|\d+\s+\w+\s+in\s+total\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_unit(relation: str, evidence_span: str) -> str | None:
+    """Unit for a stated number written with unit='none': 'absolute' for keep/equal and for
+    a total ("减少到 3 格"), 'delta' for a change ("加两格墙"); None when the relation has no
+    obvious reading."""
+    if relation in {"preserve", "equal"}:
+        return "absolute"
+    if relation in {"increase", "decrease"}:
+        return "absolute" if _TARGET_AMOUNT_RE.search(evidence_span) else "delta"
+    return None
+
+
+def _dedupe_list(value: Any) -> Any:
+    """Set-like lists (operators, preserve, entity ids): a repeated value adds nothing."""
+    if not isinstance(value, list):
+        return value
+    try:
+        return list(dict.fromkeys(value))
+    except TypeError:
+        return value
+
+
+def _drop_identical_repeats(items: list[Any], key: Callable[[Any], Any], label: str) -> list[Any]:
+    """Keep the first of exact repeats (same key, same content); a key repeated with
+    different content is a real conflict and still fails."""
+    kept: dict[Any, Any] = {}
+    for item in items:
+        k = key(item)
+        if k not in kept:
+            kept[k] = item
+        elif kept[k] != item:
+            raise ValueError(
+                f"{label} repeats {k} with different content; each may appear once."
+            )
+    return list(kept.values())
 
 
 def _filter_valid_backup_items(value: Any, item_cls: type[StrictSchema]) -> Any:
@@ -292,6 +331,16 @@ class RequirementItemPayload(StrictSchema):
             raise ValueError("statement must be a non-blank string.")
         if len(set(self.entities)) != len(self.entities):
             raise ValueError(f"entities must not contain duplicates; got {self.entities}.")
+        if self.value is not None and self.unit == "none":
+            inferred = _infer_unit(self.relation, self.evidence_span)
+            if inferred is not None:
+                self.unit = inferred
+        if (
+            self.value == 0 and self.unit == "delta" and self.relation in {"increase", "decrease"}
+        ) or (self.property == "appearance" and self.value is not None):
+            # "change by 0" and an amount on a look-and-feel wish carry no measurable amount:
+            # keep the wish qualitative, like an unstated number.
+            self.value = None
         if self.value is None:
             # "减少一些水" has no amount, so a unit carries nothing to measure; models write
             # 'delta' for such relative wishes, and rejecting it failed the whole turn.
@@ -324,6 +373,15 @@ class RequirementItemPayload(StrictSchema):
                 f"component='gameplay' cannot use map property {self.property!r}; "
                 "select a map component ('water', 'wall', 'player', 'box', 'target')."
             )
+        if (
+            self.strength == "invariant"
+            and self.relation not in {"preserve", "equal"}
+            and self.component in {"water", "wall", "gameplay"}
+        ):
+            # An invariant can only keep something as it is; a directional wish on an
+            # editable component labelled invariant is a goal. Directional "invariants" on
+            # player, boxes or targets still fail: they may be protected-edit requests.
+            self.strength = "goal"
         if self.strength == "invariant" and not (
             (
                 self.property in {"count", "positions", "distribution"}
@@ -449,14 +507,9 @@ class RequirementRecordPayload(StrictSchema):
 
     @model_validator(mode="after")
     def _validate_record(self) -> RequirementRecordPayload:
-        seen_coords: set[tuple[int, int]] = set()
-        for tr in self.exact_transitions:
-            coord = (tr.row, tr.column)
-            if coord in seen_coords:
-                raise ValueError(
-                    f"exactTransitions repeats coordinate {coord}; each cell may appear once."
-                )
-            seen_coords.add(coord)
+        self.exact_transitions = _drop_identical_repeats(
+            self.exact_transitions, lambda tr: (tr.row, tr.column), "exactTransitions"
+        )
         if self.automatic_bindings and not any(not req.entities for req in self.requirements):
             self.automatic_bindings = []
         return self
@@ -473,13 +526,15 @@ class MapOperationItemPayload(StrictSchema):
 
     @model_validator(mode="after")
     def _validate_op_transition(self) -> MapOperationItemPayload:
-        expected_before, expected_after = _OP_TO_TRANSITION[self.op]
-        if (self.before, self.after) != (expected_before, expected_after):
+        # from/to say what changes; an op name that disagrees is a label slip, and `from`
+        # is still checked against the saved Stage when the operations are applied.
+        op = _TRANSITION_TO_OP.get((self.before, self.after))
+        if op is None:
             raise ValueError(
-                f"operation {self.op!r} at ({self.row}, {self.column}) requires "
-                f"from={expected_before!r} and to={expected_after!r}, "
-                f"got from={self.before!r}, to={self.after!r}."
+                f"from={self.before!r} -> to={self.after!r} at ({self.row}, {self.column}) is "
+                f"not an editable operation; allowed: {sorted(_TRANSITION_TO_OP)}."
             )
+        self.op = op
         return self
 
 
@@ -490,14 +545,9 @@ class MapOperationCandidatePayload(StrictSchema):
 
     @model_validator(mode="after")
     def _validate_unique_coords(self) -> MapOperationCandidatePayload:
-        seen: set[tuple[int, int]] = set()
-        for op in self.operations:
-            coord = (op.row, op.column)
-            if coord in seen:
-                raise ValueError(
-                    f"candidate repeats coordinate {coord}; each cell may appear at most once."
-                )
-            seen.add(coord)
+        self.operations = _drop_identical_repeats(
+            self.operations, lambda op: (op.row, op.column), "candidate"
+        )
         return self
 
 
@@ -523,19 +573,22 @@ class BinaryStrategyPayload(StrictSchema):
     @classmethod
     def _strip_platform_fixed_preserve(cls, value: Any) -> Any:
         if isinstance(value, list):
-            return [
-                item
-                for item in value
-                if not (isinstance(item, str) and item in _PLATFORM_FIXED_PRESERVE)
-            ]
+            return _dedupe_list(
+                [
+                    item
+                    for item in value
+                    if not (isinstance(item, str) and item in _PLATFORM_FIXED_PRESERVE)
+                ]
+            )
         return value
+
+    @field_validator("operators", mode="before")
+    @classmethod
+    def _dedupe_operators(cls, value: Any) -> Any:
+        return _dedupe_list(value)
 
     @model_validator(mode="after")
     def _validate_binary_strategy(self) -> BinaryStrategyPayload:
-        if len(set(self.operators)) != len(self.operators):
-            raise ValueError(f"operators must not contain duplicates; got {self.operators}.")
-        if len(set(self.preserve)) != len(self.preserve):
-            raise ValueError(f"preserve must not contain duplicates; got {self.preserve}.")
         usable = [op for op in self.operators if OPERATOR_COMPONENT.get(op) not in self.preserve]
         if not usable:
             raise ValueError(
@@ -746,21 +799,25 @@ def _validate_binary_discovery_step(
     action: str = model.action
     question: str = getattr(model, "question", "") if can_ask else ""
     note: str = model.note
-    branches: list[BinaryBranchPayload] = getattr(model, "branches", []) if can_ask else []
-    plan_strategies: list[BinaryStrategyPayload] = model.plan_strategies
     protected_entities: list[str] = model.protected_entities
     initial_requirements: RequirementRecordPayload | None = (
         getattr(model, "initial_requirements", None) if is_initial else None
     )
 
+    # Fields the chosen action does not use are cleared, not rejected: the action decides
+    # what happens. protectedEntities is the exception, because a non-empty list outside
+    # 'protected_refusal' may mean the request touches a fixed object.
+    if action != "ask" and can_ask:
+        model.question = ""
+        model.branches = []
+    if action != "plan":
+        model.plan_strategies = []
+    protected_entities = list(dict.fromkeys(protected_entities))
+    model.protected_entities = protected_entities
+
     if action == "ask":
-        unused: list[str] = []
-        if plan_strategies:
-            unused.append("planStrategies (must be [])")
         if protected_entities:
-            unused.append("protectedEntities (must be [])")
-        if unused:
-            raise ValueError(f"action='ask' forbids non-empty {', '.join(unused)}.")
+            raise ValueError("action='ask' forbids non-empty protectedEntities (must be []).")
         if not question.strip():
             raise ValueError("action='ask' requires a non-blank 'question'.")
         # Branch count and distinctness are judged per branch by the binary discovery pipeline
@@ -773,15 +830,8 @@ def _validate_binary_discovery_step(
         return
 
     if action == "plan":
-        unused = []
-        if can_ask and question:
-            unused.append("question (must be '')")
-        if can_ask and branches:
-            unused.append("branches (must be [])")
         if protected_entities:
-            unused.append("protectedEntities (must be [])")
-        if unused:
-            raise ValueError(f"action='plan' forbids non-empty {', '.join(unused)}.")
+            raise ValueError("action='plan' forbids non-empty protectedEntities (must be []).")
         if is_initial and initial_requirements is None:
             raise ValueError(
                 "action='plan' on the initial turn requires non-null 'initialRequirements'."
@@ -790,42 +840,18 @@ def _validate_binary_discovery_step(
         return
 
     if action == "protected_refusal":
-        unused = []
-        if can_ask and question:
-            unused.append("question (must be '')")
-        if can_ask and branches:
-            unused.append("branches (must be [])")
-        if plan_strategies:
-            unused.append("planStrategies (must be [])")
-        if unused:
-            raise ValueError(
-                f"action='protected_refusal' forbids non-empty {', '.join(unused)}."
-            )
         if is_initial:
             model.initial_requirements = None
         if not protected_entities:
             raise ValueError(
                 "action='protected_refusal' requires 1 to 4 unique items in 'protectedEntities'."
             )
-        if len(set(protected_entities)) != len(protected_entities):
-            raise ValueError(
-                f"protectedEntities must not contain duplicates; got {protected_entities}."
-            )
         model.note = ""
         return
 
     # action == "blocked"
-    unused = []
-    if can_ask and question:
-        unused.append("question (must be '')")
-    if can_ask and branches:
-        unused.append("branches (must be [])")
-    if plan_strategies:
-        unused.append("planStrategies (must be [])")
     if protected_entities:
-        unused.append("protectedEntities (must be [])")
-    if unused:
-        raise ValueError(f"action='blocked' forbids non-empty {', '.join(unused)}.")
+        raise ValueError("action='blocked' forbids non-empty protectedEntities (must be []).")
     if is_initial:
         model.initial_requirements = None
     if not note.strip():

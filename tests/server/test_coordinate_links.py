@@ -311,9 +311,9 @@ def test_schemas_ignore_link_fields_a_model_still_emits() -> None:
     for model in (OrdinaryChatReplyPayload, StageOpeningPayload, TranslatedTurnItemPayload):
         props = model.model_json_schema()["properties"]
         assert "coordinateLinks" not in props and "coordinateLinkTexts" not in props
-    # Other unknown fields are still rejected.
-    with pytest.raises(ValueError):
-        OrdinaryChatReplyPayload.model_validate(_chat_payload("Hi.", somethingElse=1))
+    # Other unknown fields are dropped too (logged by name), never costing a retry.
+    other = OrdinaryChatReplyPayload.model_validate(_chat_payload("Hi.", somethingElse=1))
+    assert "somethingElse" not in other.model_dump(by_alias=True)
 
 
 def test_prompts_keep_route_wording_guidance_without_a_link_field() -> None:

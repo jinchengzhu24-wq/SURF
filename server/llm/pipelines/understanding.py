@@ -16,6 +16,7 @@ from server.core.llm_client import (
     LLMValidationError,
     call_structured,
 )
+from server.core.text_spans import align_span
 from server.i18n.messages import normalize_language
 from server.llm.grounding import (
     build_stage_facts,
@@ -250,29 +251,37 @@ class UnderstandingPipeline:
         )
 
         def _validate(parsed: TurnRoutingPayload) -> TurnRoutingPayload:
-            if parsed.evidence_span and parsed.evidence_span not in latest:
-                raise LLMValidationError(
-                    "EVIDENCE_SPAN_MISMATCH",
-                    f"evidenceSpan {parsed.evidence_span!r} must appear verbatim in "
-                    "latestUserMessage.",
-                )
+            # Spans differing from the message only in spacing, full/half width or case are
+            # snapped back to the player's own characters (`align_span`).
+            if parsed.evidence_span:
+                aligned = align_span(parsed.evidence_span, latest)
+                if aligned is None:
+                    raise LLMValidationError(
+                        "EVIDENCE_SPAN_MISMATCH",
+                        f"evidenceSpan {parsed.evidence_span!r} must appear verbatim in "
+                        "latestUserMessage.",
+                    )
+                parsed.evidence_span = aligned
             for idx, change in enumerate(parsed.changes):
-                if not change.evidence_span or change.evidence_span not in latest:
+                aligned = align_span(change.evidence_span, latest)
+                if aligned is None:
                     raise LLMValidationError(
                         "CHANGE_EVIDENCE_MISMATCH",
                         f"changes[{idx}].evidenceSpan {change.evidence_span!r} must appear "
                         "verbatim in latestUserMessage.",
                     )
+                change.evidence_span = aligned
             if isinstance(parsed, TurnRoutingWithHumanEditPayload):
                 eng = parsed.human_edit_engagement
-                if eng.decision == "engage" and (
-                    not eng.evidence_span or eng.evidence_span not in latest
-                ):
-                    raise LLMValidationError(
-                        "ENGAGEMENT_EVIDENCE_MISMATCH",
-                        f"humanEditEngagement.evidenceSpan {eng.evidence_span!r} must appear "
-                        "verbatim in latestUserMessage when decision='engage'.",
-                    )
+                if eng.decision == "engage":
+                    aligned = align_span(eng.evidence_span, latest)
+                    if aligned is None:
+                        raise LLMValidationError(
+                            "ENGAGEMENT_EVIDENCE_MISMATCH",
+                            f"humanEditEngagement.evidenceSpan {eng.evidence_span!r} must "
+                            "appear verbatim in latestUserMessage when decision='engage'.",
+                        )
+                    eng.evidence_span = aligned
             return parsed
 
         result = await call_structured(

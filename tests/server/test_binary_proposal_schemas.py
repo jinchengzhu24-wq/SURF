@@ -350,16 +350,28 @@ def test_binary_discovery_model_validators() -> None:
             }
         )
 
-    # ask with unused planStrategies
-    with pytest.raises(ValidationError, match="planStrategies"):
+    # ask with unused planStrategies: the action decides, the stray strategies are cleared
+    ask_with_plan = BinaryDiscoveryFollowupPayload.model_validate(
+        {
+            "action": "ask",
+            "question": "Which obstacle?",
+            "note": "",
+            "branches": [_wall_branch(), _water_branch()],
+            "planStrategies": [_wall_branch()["strategy"]],
+            "protectedEntities": [],
+        }
+    )
+    assert ask_with_plan.plan_strategies == []
+    # ...but protectedEntities outside protected_refusal still fails: it may flag a fixed object
+    with pytest.raises(ValidationError, match="protectedEntities"):
         BinaryDiscoveryFollowupPayload.model_validate(
             {
                 "action": "ask",
                 "question": "Which obstacle?",
                 "note": "",
                 "branches": [_wall_branch(), _water_branch()],
-                "planStrategies": [_wall_branch()["strategy"]],
-                "protectedEntities": [],
+                "planStrategies": [],
+                "protectedEntities": ["boxes"],
             }
         )
 
@@ -417,18 +429,18 @@ def test_binary_discovery_model_validators() -> None:
     assert refusal_with_note.note == ""
     assert refusal_with_note.initial_requirements is None
 
-    with pytest.raises(ValidationError, match="duplicates"):
-        BinaryDiscoveryInitialPayload.model_validate(
-            {
-                "action": "protected_refusal",
-                "question": "",
-                "note": "",
-                "branches": [],
-                "planStrategies": [],
-                "protectedEntities": ["boxes", "boxes"],
-                "initialRequirements": None,
-            }
-        )
+    deduped_refusal = BinaryDiscoveryInitialPayload.model_validate(
+        {
+            "action": "protected_refusal",
+            "question": "",
+            "note": "",
+            "branches": [],
+            "planStrategies": [],
+            "protectedEntities": ["boxes", "boxes"],
+            "initialRequirements": None,
+        }
+    )
+    assert deduped_refusal.protected_entities == ["boxes"]
 
     # blocked requires non-blank note and clears stray initialRequirements on initial turn
     blocked_ok = BinaryDiscoveryInitialPayload.model_validate(
@@ -480,18 +492,20 @@ def test_binary_strategy_and_tagged_promise_payloads() -> None:
             }
         )
 
-    # BinaryStrategyPayload forbids metricGoals, but silently strips platform-fixed preserve keys
-    with pytest.raises(ValidationError):
-        BinaryStrategyPayload.model_validate(
-            {
-                "effect": "open_route",
-                "focus": None,
-                "operators": ["remove_wall"],
-                "preserve": [],
-                "editBudget": 2,
-                "metricGoals": [],
-            }
-        )
+    # BinaryStrategyPayload ignores metricGoals (not in its schema) and silently strips
+    # platform-fixed preserve keys
+    no_goals = BinaryStrategyPayload.model_validate(
+        {
+            "effect": "open_route",
+            "focus": None,
+            "operators": ["remove_wall"],
+            "preserve": [],
+            "editBudget": 2,
+            "metricGoals": [{"metric": "solutionSteps", "direction": "decrease"}],
+        }
+    )
+    assert "metricGoals" not in no_goals.model_dump(by_alias=True)
+    assert "additionalProperties" in json.dumps(BinaryStrategyPayload.model_json_schema())
     stripped_strat = BinaryStrategyPayload.model_validate(
         {
             "effect": "open_route",
@@ -694,17 +708,18 @@ def test_revision_strategy_and_plan_validators() -> None:
     )
     assert strat.play_objective is None
 
-    with pytest.raises(ValidationError, match="newline"):
-        RevisionStrategyPayload.model_validate(
-            {
-                "effect": "open_route",
-                "focus": None,
-                "operators": ["remove_wall"],
-                "preserve": [],
-                "editBudget": 1,
-                "playObjective": "Line 1\nLine 2",
-            }
-        )
+    joined = RevisionStrategyPayload.model_validate(
+        {
+            "effect": "open_route",
+            "focus": None,
+            "operators": ["remove_wall", "remove_wall"],
+            "preserve": [],
+            "editBudget": 1,
+            "playObjective": "Line 1\nLine 2",
+        }
+    )
+    assert joined.play_objective == "Line 1 Line 2"
+    assert joined.operators == ["remove_wall"]
 
     # Required transition outside focus rejected
     with pytest.raises(ValidationError, match="outside focus"):
@@ -771,11 +786,26 @@ def test_requirement_and_exact_transition_validators() -> None:
             }
         )
 
-    # invariant + directional goal rejected
+    # invariant on a directional wall wish is read as a goal; on a box it still fails
+    directional = RequirementItemPayload.model_validate(
+        {
+            "component": "wall",
+            "property": "count",
+            "relation": "decrease",
+            "strength": "invariant",
+            "entities": [],
+            "value": None,
+            "unit": "none",
+            "sourceTurnId": "t1",
+            "evidenceSpan": "remove walls",
+            "statement": "Remove walls",
+        }
+    )
+    assert directional.strength == "goal"
     with pytest.raises(ValidationError, match="strength='invariant'"):
         RequirementItemPayload.model_validate(
             {
-                "component": "wall",
+                "component": "box",
                 "property": "count",
                 "relation": "decrease",
                 "strength": "invariant",
@@ -783,42 +813,42 @@ def test_requirement_and_exact_transition_validators() -> None:
                 "value": None,
                 "unit": "none",
                 "sourceTurnId": "t1",
-                "evidenceSpan": "remove walls",
-                "statement": "Remove walls",
+                "evidenceSpan": "remove boxes",
+                "statement": "Remove boxes",
             }
         )
 
-    # value/unit mismatch and delta=0 rejected
-    with pytest.raises(ValidationError, match="unit cannot be 'none'"):
-        RequirementItemPayload.model_validate(
-            {
-                "component": "wall",
-                "property": "count",
-                "relation": "decrease",
-                "strength": "goal",
-                "entities": [],
-                "value": 2,
-                "unit": "none",
-                "sourceTurnId": "t1",
-                "evidenceSpan": "remove 2 walls",
-                "statement": "Remove 2 walls",
-            }
-        )
-    with pytest.raises(ValidationError, match="value >= 1"):
-        RequirementItemPayload.model_validate(
-            {
-                "component": "wall",
-                "property": "count",
-                "relation": "decrease",
-                "strength": "goal",
-                "entities": [],
-                "value": 0,
-                "unit": "delta",
-                "sourceTurnId": "t1",
-                "evidenceSpan": "remove 0 walls",
-                "statement": "Remove 0 walls",
-            }
-        )
+    # a stated change without unit is a delta; delta=0 becomes qualitative
+    no_unit = RequirementItemPayload.model_validate(
+        {
+            "component": "wall",
+            "property": "count",
+            "relation": "decrease",
+            "strength": "goal",
+            "entities": [],
+            "value": 2,
+            "unit": "none",
+            "sourceTurnId": "t1",
+            "evidenceSpan": "remove 2 walls",
+            "statement": "Remove 2 walls",
+        }
+    )
+    assert (no_unit.value, no_unit.unit) == (2, "delta")
+    zero_delta = RequirementItemPayload.model_validate(
+        {
+            "component": "wall",
+            "property": "count",
+            "relation": "decrease",
+            "strength": "goal",
+            "entities": [],
+            "value": 0,
+            "unit": "delta",
+            "sourceTurnId": "t1",
+            "evidenceSpan": "remove 0 walls",
+            "statement": "Remove 0 walls",
+        }
+    )
+    assert (zero_delta.value, zero_delta.unit) == (None, "none")
 
     # scope='original_cells' outside (water|wall, count) downgrades cleanly to 'all'
     downgraded_scope = RequirementItemPayload.model_validate(
@@ -977,10 +1007,15 @@ def test_requirement_and_exact_transition_validators() -> None:
 
 
 def test_map_operation_and_failure_analysis_validators() -> None:
-    # Mismatched (op, from, to) rejected
-    with pytest.raises(ValidationError, match="requires from='#' and to='.'"):
+    # from/to decide the operation; a mismatched op name is corrected
+    relabeled = MapOperationItemPayload.model_validate(
+        {"row": 4, "column": 6, "op": "remove_wall", "from": ".", "to": "#"}
+    )
+    assert relabeled.op == "add_wall"
+    # A from/to pair that is no editable operation is still rejected
+    with pytest.raises(ValidationError, match="not an editable operation"):
         MapOperationItemPayload.model_validate(
-            {"row": 4, "column": 6, "op": "remove_wall", "from": ".", "to": "#"}
+            {"row": 4, "column": 6, "op": "add_water", "from": "#", "to": "@"}
         )
 
     # Perimeter coords rejected
@@ -989,14 +1024,24 @@ def test_map_operation_and_failure_analysis_validators() -> None:
             {"row": 1, "column": 6, "op": "remove_wall", "from": "#", "to": "."}
         )
 
-    # Duplicate coordinate in candidate rejected
-    with pytest.raises(ValidationError, match="repeats coordinate"):
+    # An exact repeat of an operation is dropped; the same cell with two edits still fails
+    repeated = MapOperationCandidatePayload.model_validate(
+        {
+            "strategyIndex": 1,
+            "operations": [
+                {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."},
+                {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."},
+            ],
+        }
+    )
+    assert len(repeated.operations) == 1
+    with pytest.raises(ValidationError, match="different content"):
         MapOperationCandidatePayload.model_validate(
             {
                 "strategyIndex": 1,
                 "operations": [
                     {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."},
-                    {"row": 4, "column": 6, "op": "remove_wall", "from": "#", "to": "."},
+                    {"row": 4, "column": 6, "op": "add_water", "from": ".", "to": "@"},
                 ],
             }
         )
@@ -1941,19 +1986,34 @@ def test_requirement_qualitative_seek_avoid_and_protection_normalization() -> No
     )
     assert app_ok.component == "water"
     assert app_ok.property == "appearance"
+    app_amount = RequirementItemPayload.model_validate(
+        {
+            "component": "water",
+            "property": "appearance",
+            "relation": "seek",
+            "strength": "preference",
+            "entities": [],
+            "value": 2,
+            "unit": "absolute",
+            "sourceTurnId": "t1",
+            "evidenceSpan": "2 nice ponds",
+            "statement": "2 nice ponds",
+        }
+    )
+    assert (app_amount.value, app_amount.unit) == (None, "none")
     with pytest.raises(ValidationError, match="property='appearance'"):
         RequirementItemPayload.model_validate(
             {
                 "component": "water",
                 "property": "appearance",
-                "relation": "seek",
+                "relation": "increase",
                 "strength": "preference",
                 "entities": [],
-                "value": 2,
-                "unit": "absolute",
+                "value": None,
+                "unit": "none",
                 "sourceTurnId": "t1",
-                "evidenceSpan": "2 nice ponds",
-                "statement": "2 nice ponds",
+                "evidenceSpan": "nicer ponds",
+                "statement": "Nicer ponds",
             }
         )
 
@@ -2655,7 +2715,7 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
         RevisionPlanPayload.model_validate({"strategies": [valid_rev_strat] * 4})
     assert "at most 3 items" in str(exc_rev_too_many.value)
 
-    # MapOperationsPayload keeps valid primary candidate when backup op/from/to mismatches
+    # MapOperationsPayload keeps valid primary candidate when a backup's from/to is no op
     valid_cand = {
         "strategyIndex": 1,
         "rationale": "valid remove wall",
@@ -2664,7 +2724,7 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
     invalid_cand = {
         "strategyIndex": 1,
         "rationale": "invalid op pair",
-        "operations": [{"row": 3, "column": 5, "op": "remove_wall", "from": ".", "to": "#"}],
+        "operations": [{"row": 3, "column": 5, "op": "remove_wall", "from": "#", "to": "@"}],
     }
     ops_filtered = MapOperationsPayload.model_validate({"candidates": [valid_cand, invalid_cand]})
     assert len(ops_filtered.candidates) == 1
@@ -2728,7 +2788,7 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
             schema_cls.model_validate({**base_plan, "planStrategies": [valid_bin_strat] * 4})
         assert "at most 3 items" in str(exc_bin_too_many.value)
 
-        # Non-'plan' action ('blocked') STILL rejects non-empty planStrategies
+        # Non-'plan' actions ('blocked', 'ask') clear stray planStrategies instead of failing
         blocked_payload: dict[str, Any] = {
             "action": "blocked",
             "note": "No safe editable path",
@@ -2740,9 +2800,7 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
             blocked_payload["branches"] = []
         if needs_init:
             blocked_payload["initialRequirements"] = None
-        with pytest.raises(ValidationError) as exc_blocked:
-            schema_cls.model_validate(blocked_payload)
-        assert "planStrategies (must be [])" in str(exc_blocked.value)
+        assert schema_cls.model_validate(blocked_payload).plan_strategies == []
 
         if can_ask:
             ask_payload: dict[str, Any] = {
@@ -2755,9 +2813,7 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
             }
             if needs_init:
                 ask_payload["initialRequirements"] = init_req
-            with pytest.raises(ValidationError) as exc_ask:
-                schema_cls.model_validate(ask_payload)
-            assert "planStrategies (must be [])" in str(exc_ask.value)
+            assert schema_cls.model_validate(ask_payload).plan_strategies == []
 
     # Both prompts expose explicit (effect -> required usable operators) mapping
     grid = parse_grid(SAMPLE_ROWS)

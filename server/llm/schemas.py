@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
 from typing import Any, ClassVar, Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -37,6 +37,7 @@ from ._schemas_proposals import (
     RevisionStrategyPayload,
     ShorterSolutionPromisePayload,
     WidenCorridorPromisePayload,
+    _dedupe_list,
     select_binary_discovery_schema,
 )
 from ._schemas_tasks import (
@@ -79,6 +80,10 @@ OrdinaryChatMove = Literal[
 ]
 
 
+logger = logging.getLogger(__name__)
+_MAX_UI_CUES = 2
+
+
 class GridCoordinate(StrictSchema):
     """One-based (row 1..10, column 1..12) map coordinate."""
 
@@ -87,22 +92,13 @@ class GridCoordinate(StrictSchema):
 
 
 class _DropsRetiredFields(StrictSchema):
-    """Strict schema that silently drops fields the model is no longer asked for.
+    """Strict schema with keys the model is no longer asked for (`_retired_fields`).
 
     Map links are derived by the server from the validated prose (see
     `server.llm.grounding.extract_coordinate_links`), so `coordinateLinks` and
     `coordinateLinkTexts` left the prompts and the schemas. A model that still emits one
-    out of habit must not cost a retry: the key is removed before strict validation.
+    out of habit must not cost a retry: `StrictSchema` drops the key without a log line.
     """
-
-    _retired_fields: ClassVar[frozenset[str]] = frozenset()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_retired_fields(cls, data: Any) -> Any:
-        if isinstance(data, Mapping) and not cls._retired_fields.isdisjoint(data):
-            return {key: value for key, value in data.items() if key not in cls._retired_fields}
-        return data
 
 
 class _ChatReplyBase(_DropsRetiredFields):
@@ -111,6 +107,20 @@ class _ChatReplyBase(_DropsRetiredFields):
     _retired_fields: ClassVar[frozenset[str]] = frozenset(
         {"coordinateLinks", "coordinate_links", "designContextPatch", "design_context_patch"}
     )
+
+    @field_validator("ui_cues", mode="before", check_fields=False)
+    @classmethod
+    def _keep_first_ui_cues(cls, value: Any) -> Any:
+        """uiCues are optional extras: past the limit, keep the first ones."""
+        if isinstance(value, list) and len(value) > _MAX_UI_CUES:
+            logger.warning(
+                "Model output kept %d of %d uiCues schema=%s",
+                _MAX_UI_CUES,
+                len(value),
+                cls.__name__,
+            )
+            return value[:_MAX_UI_CUES]
+        return value
 
 
 class _TranslatedItemBase(_DropsRetiredFields):
@@ -257,7 +267,9 @@ class OrdinaryChatReplyPayload(_CitesNotes):
     intent_confidence: Literal["low", "medium", "high"] | None = Field(
         default=None, alias="intentConfidence"
     )
-    ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
+    ui_cues: list[UICuePayload] = Field(
+        default_factory=list, alias="uiCues", max_length=_MAX_UI_CUES
+    )
 
     @model_validator(mode="after")
     def _validate_reply(self) -> OrdinaryChatReplyPayload:
@@ -286,7 +298,9 @@ class ChatReplyPayload(_ChatReplyBase):
     )
     revision_offer: RevisionOfferPayload | None = Field(default=None, alias="revisionOffer")
     disagreement: DisagreementCardPayload | None = None
-    ui_cues: list[UICuePayload] = Field(default_factory=list, alias="uiCues", max_length=2)
+    ui_cues: list[UICuePayload] = Field(
+        default_factory=list, alias="uiCues", max_length=_MAX_UI_CUES
+    )
     assessment: StageAssessmentPayload | None = None
 
 
@@ -373,6 +387,11 @@ class TurnRoutingPayload(StrictSchema):
     route_target: Literal["ordinary", "binary_discovery"] = Field(alias="routeTarget")
     evidence_span: str = Field(default="", alias="evidenceSpan", max_length=400)
     changes: list[RequestedChangeRecord] = Field(default_factory=list, max_length=8)
+
+    @field_validator("acts", "elements", mode="before")
+    @classmethod
+    def _dedupe_labels(cls, value: Any) -> Any:
+        return _dedupe_list(value)
 
     @model_validator(mode="after")
     def _validate_evidence_span(self) -> TurnRoutingPayload:

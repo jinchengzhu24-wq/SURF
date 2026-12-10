@@ -8,6 +8,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from server.core.text_spans import align_span
 from server.i18n.messages import format_tradeoff_notice, get_message
 
 from .models import (
@@ -121,6 +122,14 @@ def normalize_requirement_record(
             item["unit"] = "none"
             audit_notes.append("downgraded_unstated_numeric_value")
         if (
+            item.get("value") == 0
+            and item.get("unit") == "delta"
+            and item.get("relation") in {"increase", "decrease"}
+        ) or (item.get("property") == "appearance" and item.get("value") is not None):
+            item["value"] = None
+            item["unit"] = "none"
+            audit_notes.append("downgraded_amountless_value")
+        if (
             item.get("property") == "change_scope"
             and item.get("value") is None
             and item.get("relation") in {"preserve", "equal", "decrease"}
@@ -187,6 +196,11 @@ def normalize_requirement_record(
             item["sourceTurnId"] = default_turn_id
             audit_notes.append("bound_single_source_turn")
         source_text = sources.get(str(item.get("sourceTurnId") or ""))
+        if source_text and isinstance(item.get("evidenceSpan"), str):
+            aligned = align_span(item["evidenceSpan"], source_text)
+            if aligned is not None and aligned != item["evidenceSpan"]:
+                item["evidenceSpan"] = aligned
+                audit_notes.append("aligned_evidence_span")
         raw_span = item.get("evidenceSpan")
         clean_span = raw_span.strip() if isinstance(raw_span, str) else ""
         if (

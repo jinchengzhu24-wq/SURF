@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from functools import cache
+from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from server.domain.blueprints import (
     BLUEPRINT_LIMITS,
@@ -30,10 +41,61 @@ PreserveKey = Literal[
 EffectKind = Literal["open_route", "narrow_route", "adjust_internal_walls", "reshape_water"]
 
 
+logger = logging.getLogger(__name__)
+_KEY_TOKEN = re.compile(r"[^A-Za-z0-9_]")
+
+
+@cache
+def _known_keys(cls: type[BaseModel]) -> frozenset[str]:
+    keys: set[str] = set()
+    for name, field in cls.model_fields.items():
+        keys.add(name)
+        if field.alias:
+            keys.add(field.alias)
+        alias = field.validation_alias
+        if isinstance(alias, str):
+            keys.add(alias)
+        elif isinstance(alias, AliasChoices):
+            keys.update(choice for choice in alias.choices if isinstance(choice, str))
+    return frozenset(keys)
+
+
 class StrictSchema(BaseModel):
-    """Base strict Pydantic v2 schema forbidding extra fields and using enum values."""
+    """Base Pydantic v2 schema for model output, using enum values.
+
+    The JSON schema sent to the model still forbids extra keys, but a key the model adds
+    anyway (e.g. `unit_` next to `unit`) is dropped instead of failing the whole output: a
+    missing or misspelled required field still fails. Unknown keys are logged by name
+    (identifier characters only, never values); `_retired_fields` are keys the model is no
+    longer asked for and are dropped without a log line.
+    """
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid", use_enum_values=True)
+    _retired_fields: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unknown_keys(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        known = _known_keys(cls)
+        unknown = [key for key in data if key not in known]
+        if not unknown:
+            return data
+        logged = sorted(
+            {
+                _KEY_TOKEN.sub("", str(key))[:40] or "?"
+                for key in unknown
+                if key not in cls._retired_fields
+            }
+        )
+        if logged:
+            logger.warning(
+                "Model output ignored unknown keys schema=%s keys=%s",
+                cls.__name__,
+                ",".join(logged[:5]),
+            )
+        return {key: value for key, value in data.items() if key in known}
 
 
 class StageAssessmentPayload(StrictSchema):

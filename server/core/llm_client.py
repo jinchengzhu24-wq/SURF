@@ -86,17 +86,59 @@ class LLMError(Exception):
 
 _FIELD_TOKEN = re.compile(r"[^A-Za-z0-9_]")
 _MAX_FIELD_ERRORS = 5
+_RULE_QUOTED = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+_RULE_TOKEN = re.compile(r"[A-Za-z0-9_.#@-]{0,32}")
+_RULE_NON_ASCII = re.compile(r"[^\x20-\x7e]+")
+_RULE_MESSAGE_LIMIT = 120
+
+
+def _rule_message(error: Mapping[str, Any], limit: int = _RULE_MESSAGE_LIMIT) -> str:
+    """The broken rule of a custom validator (`value_error`), e.g. "unit cannot be 'none'
+    when value=2 is set". The rules quote only enum values, tiles and coordinates; any quoted
+    text that is not a short identifier and every non-ASCII run is masked, so a rule that
+    ever echoes free text still cannot carry model or player words into the log."""
+    if error.get("type") != "value_error":
+        return ""
+    message = str(error.get("msg") or "").removeprefix("Value error, ")
+    message = _RULE_QUOTED.sub(
+        lambda m: m.group(0)
+        if _RULE_TOKEN.fullmatch(m.group(1) if m.group(1) is not None else m.group(2))
+        else "'…'",
+        message,
+    )
+    message = _RULE_NON_ASCII.sub("…", message)
+    message = " ".join(message.replace(";", ",").replace("(", "[").replace(")", "]").split())
+    return message[:limit]
+
+
+def schema_error_text(exc: ValidationError) -> str:
+    """`loc: message` for every error, never the input values pydantic prints by default.
+
+    This is the MODEL_SCHEMA_INVALID message: it reaches the repair prompt, server.log and
+    error bodies, so it must not carry model output (the repair prompt already quotes the
+    model's own output separately). Custom-rule messages are masked like in
+    `schema_error_fields`.
+    """
+    parts: list[str] = []
+    for error in exc.errors(include_url=False, include_input=False):
+        loc = ".".join(_FIELD_TOKEN.sub("", str(part))[:40] or "?" for part in error["loc"])
+        message = _rule_message(error, limit=300) or str(error.get("msg") or "")
+        parts.append(f"{loc or '<root>'}: {message}")
+    return "; ".join(parts)
 
 
 def schema_error_fields(exc: ValidationError) -> str:
     """`branches.0.promise:literal_error;…` from a pydantic error: locations and error
-    types only, never the offending values, so a log line cannot carry model or player text.
+    types, never the offending values, so a log line cannot carry model or player text.
     Each location part is reduced to identifier characters and capped, because an
-    `extra_forbidden` location is a key the model chose."""
+    `extra_forbidden` location is a key the model chose. A `value_error` (a custom rule)
+    also names the rule: `requirements.0:value_error(delta 'decrease' requirement …)`."""
     parts: list[str] = []
     for error in exc.errors()[:_MAX_FIELD_ERRORS]:
         loc = ".".join(_FIELD_TOKEN.sub("", str(part))[:40] or "?" for part in error.get("loc", ()))
-        parts.append(f"{loc or '<root>'}:{_FIELD_TOKEN.sub('', str(error.get('type', '')))[:40]}")
+        part = f"{loc or '<root>'}:{_FIELD_TOKEN.sub('', str(error.get('type', '')))[:40]}"
+        rule = _rule_message(error)
+        parts.append(f"{part}({rule})" if rule else part)
     extra = len(exc.errors()) - _MAX_FIELD_ERRORS
     if extra > 0:
         parts.append(f"+{extra}")
@@ -1074,7 +1116,10 @@ async def call_structured[T: BaseModel](
             except ValidationError as exc:
                 schema_err = LLMValidationError(
                     "MODEL_SCHEMA_INVALID",
-                    redact_secrets(f"Model output failed schema validation: {exc}", secret_tuple),
+                    redact_secrets(
+                        f"Model output failed schema validation: {schema_error_text(exc)}",
+                        secret_tuple,
+                    ),
                     request_id=resolved_request_id,
                     attempts_used=attempt,
                 )
