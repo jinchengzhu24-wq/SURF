@@ -177,7 +177,9 @@ def normalize_requirement_record(
         if "scope" not in item or item.get("scope") is None:
             item["scope"] = "all"
         if item.get("scope") == "original_cells" and (
-            item.get("property") != "count" or item.get("component") not in {"water", "wall"}
+            item.get("property") != "count"
+            or item.get("component") not in {"water", "wall"}
+            or item.get("relation") == "increase"
         ):
             item["scope"] = "all"
             audit_notes.append("coerced_scope_all")
@@ -313,12 +315,16 @@ def validate_requirement_record(
                 f"{prefix}.scope={scope!r} is invalid; allowed values: ['all', 'original_cells']."
             )
         if scope == "original_cells" and (
-            item["property"] != "count" or item["component"] not in {"water", "wall"}
+            item["property"] != "count"
+            or item["component"] not in {"water", "wall"}
+            or item["relation"] == "increase"
         ):
+            # Original cells can only be kept or lost: an increase of them never shows.
             raise ValueError(
                 f"{prefix}.scope='original_cells' is only supported for component in "
-                f"('water', 'wall') and property='count'; got component={item['component']!r}, "
-                f"property={item['property']!r}."
+                f"('water', 'wall'), property='count' and a relation other than 'increase'; "
+                f"got component={item['component']!r}, property={item['property']!r}, "
+                f"relation={item['relation']!r}."
             )
         source_id = item.get("sourceTurnId")
         source = sources.get(source_id) if isinstance(source_id, str) else None

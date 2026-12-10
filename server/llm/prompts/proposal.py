@@ -8,6 +8,15 @@ from typing import Any
 
 from server.i18n.messages import normalize_language
 
+# Shared by the proposal and binary-discovery requirement prompts: a wish without a number
+# ("减少一些水") must still come back as value=null, unit='none'.
+REQUIREMENT_VALUE_RULE = (
+    "Use value=null with unit='none' unless the designer stated an explicit number; then use "
+    "unit='delta' for a change ('add two walls' -> increase, value=2) or 'absolute' for a final "
+    "total (delta increase/decrease requires value >= 1). Keep scope='all' unless the count "
+    "concerns the original water/wall cells. "
+)
+
 _REQUIREMENTS_SYSTEM = (
     "Compile the designer's authorized proposal topic into RequirementRecordPayload JSON ONLY.\n"
     "Rules: Every requirement MUST cite a real sourceTurnId and exact verbatim substring "
@@ -25,7 +34,8 @@ _REQUIREMENTS_SYSTEM = (
     "timing -> early|later|seek|avoid. Set direction: 'harder' when the designer wants the "
     "level harder/more challenging or the route longer, 'easier' when easier/simpler or the "
     "route shorter, 'roomier' for more open space, 'cramped' for a tighter layout, otherwise "
-    "'none'; the platform derives the matching goal from it (harder -> solutionSteps "
+    "'none' (judge it from designerTurns only; designNotes never set it); the platform "
+    "derives the matching goal from it (harder -> solutionSteps "
     "increase, easier -> decrease, roomier/cramped -> more/fewer open 2x2 floor areas), and "
     "any solutionSteps/solutionPushes goal you write MUST point the same way. Write each "
     "statement as a short "
@@ -33,10 +43,9 @@ _REQUIREMENTS_SYSTEM = (
     "(e.g. 'fewer walls in the middle'), never mentioning 'the designer', 'the user' or the "
     "platform. "
     "Use strength='invariant' ONLY for explicit prohibitions, fixed counts, or explicit edit "
-    "scope; directional wishes are strength='goal'. Use value=null with unit='none' unless the "
-    "designer stated an explicit number (when value is set, use unit='absolute' or 'delta'; "
-    "delta increase/decrease requires value >= 1). Keep scope='all' unless component is "
-    "water/wall and property is count. component='gameplay' cannot use count/positions/"
+    "scope; directional wishes are strength='goal'. "
+    + REQUIREMENT_VALUE_RULE
+    + "component='gameplay' cannot use count/positions/"
     "distribution/distance. entities accepts ONLY unique snapshot IDs (P, B1, B2, T1, T2). "
     "exactTransitions must be empty unless the designer explicitly typed interior 1-based "
     "coordinates (row 2..9, column 2..11) with distinct from/to tiles ('.', '#', '@'). "

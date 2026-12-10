@@ -25,7 +25,9 @@ from server.core.llm_client import (
 )
 from server.domain.proposals import (
     BinaryError,
+    build_tradeoff_notice,
     check_promises,
+    evaluate_requirements,
     normalize_requirement_record,
     parse_binary_step,
     parse_revision_plan,
@@ -56,6 +58,7 @@ from server.llm.pipelines import binary as binary_pipeline_mod
 from server.llm.pipelines.binary import BinaryDiscoveryPipeline, BinaryDiscoveryResult
 from server.llm.pipelines.proposal import ProposalPipeline
 from server.llm.prompts.binary import build_binary_discovery_messages
+from server.llm.prompts.proposal import _REQUIREMENTS_SYSTEM, REQUIREMENT_VALUE_RULE
 from server.persistence import (
     DialogueRepository,
     OperationalRepository,
@@ -2777,3 +2780,114 @@ def test_backup_item_filtering_and_effect_operator_prompts() -> None:
         assert "narrow_route -> add_wall|add_water" in sys_prompt
         assert "adjust_internal_walls -> add_wall|remove_wall" in sys_prompt
         assert "reshape_water -> add_water|remove_water" in sys_prompt
+
+
+def _relative_water_req(unit: str) -> dict[str, Any]:
+    return {
+        "component": "water",
+        "property": "count",
+        "relation": "decrease",
+        "strength": "goal",
+        "entities": [],
+        "value": None,
+        "unit": unit,
+        "priorityEvidenceSpan": "",
+        "focused": False,
+        "sourceTurnId": "t1",
+        "evidenceSpan": "请把地图里的水域减少一些",
+        "statement": "减少水域",
+        "scope": "all",
+    }
+
+
+async def test_binary_pipeline_accepts_relative_amount_without_number_on_first_attempt() -> None:
+    """"减少一些水" has no amount; a unit written next to value=null (8/10 first-attempt
+    MODEL_SCHEMA_INVALID on 2026-12-09) is dropped instead of failing the turn."""
+    clock = FakeClock()
+    grid = parse_grid(SAMPLE_ROWS)
+    request = "请把地图里的水域减少一些"
+    transport = FakeAsyncTransport(
+        [
+            {
+                "action": "ask",
+                "question": "先清理哪里？",
+                "note": "",
+                "branches": [_water_branch("清掉中间的水"), _wall_branch("拆掉中间的墙")],
+                "planStrategies": [],
+                "protectedEntities": [],
+                "initialRequirements": {
+                    "requirements": [_relative_water_req("delta")],
+                    "automaticBindings": [],
+                    "exactTransitions": [],
+                },
+            }
+        ]
+    )
+    pipe = BinaryDiscoveryPipeline(transport, model="kimi-k2.6", clock=clock)
+    res = await pipe.run_step(
+        grid_or_rows=grid,
+        initial_request=request,
+        initial_designer_turns=[{"id": "t1", "content": request}],
+        language="zh-CN",
+    )
+    assert res.attempts_used == 1
+    assert res.initial_requirements is not None
+    requirement = res.initial_requirements["requirements"][0]
+    assert (requirement["value"], requirement["unit"], requirement["relation"]) == (
+        None,
+        "none",
+        "decrease",
+    )
+    # The binary prompt carries the same value/unit/scope rule as the proposal prompt.
+    system = transport.calls[0]["messages"][0]["content"]
+    assert REQUIREMENT_VALUE_RULE in system
+    assert REQUIREMENT_VALUE_RULE in _REQUIREMENTS_SYSTEM
+    # An earlier note ("保持中间开阔，路线一目了然") turned "减少水域" into roomier/easier in 8/10
+    # live calls; the topic's direction comes from the player's own words only.
+    assert "initialDesignerTurns only; designNotes never set it" in system
+    assert "designerTurns only; designNotes never set it" in _REQUIREMENTS_SYSTEM
+
+
+def test_original_cells_scope_never_hides_an_increase() -> None:
+    """Original cells can only be kept or lost: "加两格墙" with scope='original_cells' showed
+    "墙体 +0 格" under verified although a wall was added."""
+    grid = parse_grid(SAMPLE_ROWS)
+    snapshot = build_stage_facts(grid, None).to_prompt_dict()
+    turns = [{"id": "t1", "content": "右下角那一块加两格墙"}]
+    raw = {
+        "component": "wall",
+        "property": "count",
+        "relation": "increase",
+        "strength": "goal",
+        "entities": [],
+        "value": 2,
+        "unit": "delta",
+        "priorityEvidenceSpan": "",
+        "focused": False,
+        "sourceTurnId": "t1",
+        "evidenceSpan": "右下角那一块加两格墙",
+        "statement": "在右下角增加两格墙",
+        "scope": "original_cells",
+    }
+    assert RequirementItemPayload.model_validate(raw).scope == "all"
+    payload = {"requirements": [raw], "automaticBindings": [], "exactTransitions": []}
+    with pytest.raises(ValueError, match="other than 'increase'"):
+        validate_requirement_record(payload, turns, snapshot)
+    normalized, notes = normalize_requirement_record(payload, turns, snapshot)
+    assert "coerced_scope_all" in notes
+    record = validate_requirement_record(normalized, turns, snapshot)
+    assert record["requirements"][0]["scope"] == "all"
+
+    candidate = list(SAMPLE_ROWS)
+    candidate[7] = "#.........##"
+    outcomes = evaluate_requirements(SAMPLE_ROWS, candidate, record)
+    assert outcomes[0]["status"] == "partial"
+    notice = build_tradeoff_notice(record, outcomes, "zh-CN")
+    assert "+1 格" in notice
+    assert "+0" not in notice
+
+    # Keeping or removing original cells still uses the original-cells count.
+    kept = RequirementItemPayload.model_validate(
+        {**raw, "relation": "decrease", "evidenceSpan": "右下角那一块加两格墙"}
+    )
+    assert kept.scope == "original_cells"

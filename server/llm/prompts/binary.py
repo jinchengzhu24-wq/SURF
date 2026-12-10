@@ -9,6 +9,8 @@ from typing import Any
 from server.domain.proposals.strategies import promise_kinds_prompt, wish_guidance_prompt
 from server.i18n.messages import normalize_language
 
+from .proposal import REQUIREMENT_VALUE_RULE
+
 
 def _build_binary_discovery_system(
     *,
@@ -131,11 +133,14 @@ def _build_binary_discovery_system(
             "experience/dependency -> seek|avoid (use component='gameplay', "
             "property='experience', relation='seek', value=null, unit='none' for qualitative "
             "corridor/route/feel wishes); timing -> early|later|seek|avoid. "
-            "Set initialRequirements.direction: 'harder' when the designer wants this level "
+            + REQUIREMENT_VALUE_RULE
+            + "Set initialRequirements.direction: 'harder' when the designer wants this level "
             "harder/more challenging or the route longer, 'easier' when they want it easier/"
             "simpler or the route shorter, 'roomier' for more open space, 'cramped' for a "
-            "tighter, more cramped layout, otherwise 'none'. The platform derives the matching "
-            "goal from it (harder -> solutionSteps increase, easier -> solutionSteps decrease, "
+            "tighter, more cramped layout, otherwise 'none' (judge it from "
+            "initialDesignerTurns only; designNotes never set it). The platform derives the "
+            "matching goal from it (harder -> solutionSteps increase, easier -> solutionSteps "
+            "decrease, "
             "roomier/cramped -> more/fewer open 2x2 floor areas); any solutionSteps/"
             "solutionPushes goal you write MUST point the same way (harder is NEVER "
             "'decrease'). "

@@ -292,6 +292,10 @@ class RequirementItemPayload(StrictSchema):
             raise ValueError("statement must be a non-blank string.")
         if len(set(self.entities)) != len(self.entities):
             raise ValueError(f"entities must not contain duplicates; got {self.entities}.")
+        if self.value is None:
+            # "减少一些水" has no amount, so a unit carries nothing to measure; models write
+            # 'delta' for such relative wishes, and rejecting it failed the whole turn.
+            self.unit = "none"
         if (
             self.value is None
             and self.relation in {"seek", "avoid"}
@@ -304,8 +308,11 @@ class RequirementItemPayload(StrictSchema):
             if self.strength == "invariant":
                 self.strength = "goal"
         if self.scope == "original_cells" and (
-            self.property != "count" or self.component not in {"water", "wall"}
+            self.property != "count"
+            or self.component not in {"water", "wall"}
+            or self.relation == "increase"
         ):
+            # Original cells can only be kept or lost, so an increase counts all cells.
             self.scope = "all"
         if self.component == "gameplay" and self.property in {
             "count",
@@ -352,10 +359,6 @@ class RequirementItemPayload(StrictSchema):
         if self.value is not None and self.unit == "none":
             raise ValueError(
                 f"unit cannot be 'none' when value={self.value} is set; use 'absolute' or 'delta'."
-            )
-        if self.value is None and self.unit != "none":
-            raise ValueError(
-                f"unit must be 'none' when value is null; got unit={self.unit!r}."
             )
         if (
             self.unit == "delta"
